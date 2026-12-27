@@ -15,7 +15,7 @@ test('临时切换、撤销及保存默认模型和推理强度沿用同一个 C
   const config = (await readFile(file,'utf8')).replace('model_reasoning_effort = "high"',
     'model_supports_reasoning_summaries = true')
   await writeFile(file, config)
-  const chat = { id:randomUUID(), profile, history:[], revision:0, route:'' }
+  const chat = { id:randomUUID(), profile, revision:0, route:'' }
   async function ask(model, effort, expectedModel, expectedEffort) {
     const prompt = '问题' + chat.revision
     const response = await post('ask', { ...chat, prompt, model, effort })
@@ -30,11 +30,7 @@ test('临时切换、撤销及保存默认模型和推理强度沿用同一个 C
     const payload = payloads.at(-1)
     assert.equal(payload.model, expectedModel)
     assert.equal(payload.reasoning?.effort, expectedEffort || undefined)
-    // Native assistant items survive a switch. Browser history is only a
-    // fallback and would appear as a single serialized user message.
     assert.equal(payload.input.filter(item => item.role === 'assistant').length, chat.revision)
-    assert.doesNotMatch(local.requests.at(-1).text, /浏览器副本/)
-    chat.history.push({role:'user', text:prompt}, {role:'assistant', text:'浏览器副本'})
     chat.revision = events.at(-1).revision
     chat.route = ready.route
   }
@@ -84,13 +80,12 @@ test('隔离 HOME + 真实 codex-profile / Codex + 本地模拟中转站', {time
   assert.deepEqual(Object.keys(settings.providers[0]).sort(),['editable','host','id','keyMode','name','route'])
   assert.doesNotMatch(JSON.stringify(settings),/\/demo\/v1|config\.toml|auth|credential|envKey/i)
   assert.equal(local.requests.length, 0)
-  const start = { id: randomUUID(), profile, prompt:'第一次', history:[], revision:0, route:'', effort:'', model:'' }
+  const start = { id: randomUUID(), profile, prompt:'第一次', revision:0, route:'', effort:'', model:'' }
   const first = await ask(start)
   assert.equal(first.text, '收到，这里是 demo。')
   assert.ok(first.events.filter(e=>e.type==='delta').length > 1)
   assert.deepEqual(local.requests[0].tools, [])
-  const followup = { ...start, route:first.ready.route, revision:1, prompt:'再追问',
-    history:[{role:'user',text:start.prompt},{role:'assistant',text:first.text}] }
+  const followup = { ...start, route:first.ready.route, revision:1, prompt:'再追问' }
   const next = await ask(followup)
   assert.equal(next.events[0].fresh, false)
   assert.equal(next.text, first.text)
@@ -113,6 +108,8 @@ test('隔离 HOME + 真实 codex-profile / Codex + 本地模拟中转站', {time
   assert.equal(edited.effort, 'medium')
   assert.equal(edited.verbosity, 'low')
   assert.equal((await api('settings',{profile:'ocean'})).model, 'demo-model')
+  assert.match(await (await post('ask',followup)).text(), /historyChanged/)
+  followup.revision = 2
   const resume = await ask(followup)
   assert.equal(resume.ready.resumed, true)
   assert.equal(local.requests.at(-1).model,'other-model')

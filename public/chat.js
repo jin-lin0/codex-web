@@ -1,5 +1,4 @@
 import { api, readEvents } from './api.js'
-import { recentContext } from './storage.js'
 import { defaultMode } from './rules.js'
 
 export function projectRef(project) {
@@ -11,7 +10,6 @@ export function projectRef(project) {
 export function newChat(profile = '', project = null, mode) {
   return {
     id: crypto.randomUUID(), profile, mode, model: '', effort: '', revision: 0, route: '', messages: [],
-    // Keep absolute paths and transient approvals out of the browser's history records.
     project: projectRef(project)
   }
 }
@@ -28,19 +26,16 @@ export function beginTurn(chat, prompt, retry = false) {
     prompt = chat.messages.at(-2).text
     chat.messages.splice(-2)
   }
-  const history = recentContext(chat.messages)
   const answer = { role: 'assistant', text: '', stopped: true }
   chat.messages.push({ role: 'user', text: prompt }, answer)
   chat.updated = Date.now()
-  const { id, profile, model, effort, revision } = chat
-  // Older records stored only the destination digest, alongside the pinned profile.
-  const route = /^[a-f0-9]{64}$/.test(chat.route) ? profile + ':' + chat.route : chat.route
+  const { id, profile, model, effort, route, revision } = chat
   return {
     answer, controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
     status: '正在连接 ' + profile + '…',
     request: { id, profile, model, effort, route, revision, mode:chat.mode || defaultMode(chat.project),
       enhancedRoute: chat.enhancedRoute, projectId: chat.project?.id,
-      additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt, history }
+      additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt }
   }
 }
 
@@ -56,8 +51,10 @@ export async function runTurn(chat, job, changed, request = api) {
           answer.provider = data.providerName || data.provider
           answer.model = data.model
           answer.effort = data.effort
-          job.status = data.resumed ? '已恢复近期上下文，正在回答…' : '正在等待回答…'
+          job.status = data.restored === 'native' ? '已恢复 Codex 线程，正在回答…'
+            : data.resumed ? '已恢复历史问答，正在回答…' : '正在等待回答…'
           break
+        case 'warning': job.warning = data.message; break
         case 'delta': job.status = ''; answer.text += data.text; break
         case 'replace': job.status = ''; answer.text = data.text; job.replacements++; break
         case 'retry': job.status = '连接中断，Codex 正在重试…'; break
@@ -74,6 +71,8 @@ export async function runTurn(chat, job, changed, request = api) {
           break
         case 'done':
           chat.revision = data.revision
+          chat.stored = data.stored
+          chat.native = data.native
           answer.usage = data.usage
           answer.stopped = false
           return
@@ -86,7 +85,8 @@ export async function runTurn(chat, job, changed, request = api) {
   } catch (error) {
     if (controller.signal.aborted) return
     if (error.code === 'projectExpired') job.projectExpired = true
-    if (error.code === 'routeChanged') answer.needsNewChat = true
+    if (error.code === 'historyChanged') chat.stale = true
+    if (error.code === 'routeChanged' || error.code === 'historyMissing') answer.needsNewChat = true
     answer.error = error instanceof TypeError || error instanceof SyntaxError
       ? '回答意外中断，可以重试。' : error.message
     answer.stopped = false

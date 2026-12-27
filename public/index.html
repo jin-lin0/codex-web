@@ -21,8 +21,9 @@
         <label class="search"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索对话或项目" aria-label="搜索对话、项目或配置"><kbd id="shortcut">⌘ K</kbd></label>
       </div>
       <section class="history">
-        <h2 id="historyTitle">最近对话</h2>
+        <div class="history-head"><h2 id="historyTitle">最近对话</h2><button class="icon-btn" id="reloadHistory" data-icon="refresh" aria-label="刷新会话" title="刷新会话"></button></div>
         <div id="historyList"></div>
+        <button class="text-btn" id="moreHistory" hidden>加载更多</button>
       </section>
       <footer class="side-bottom">
         <button id="about"><i data-icon="shield"></i>隐私与使用说明</button>
@@ -231,8 +232,8 @@
       <h3>如何切换配置？</h3>
       <p>点输入框下方的配置名称，可切换或刷新配置。首条消息发送前，切换配置保留草稿。已有消息时会新建对话。模型和推理强度默认同步到当前 CLI 配置，可在配置管理中改为仅当前对话生效，也可以单次取消勾选。</p>
       <h3>历史存在哪里？</h3>
-      <p>网页把消息、项目名和执行摘要（包括相对文件名）明文保存在当前浏览器。重启本机服务后，需要重新选择原目录才能继续项目对话。进程闲置 20 分钟后会释放，继续提问时可用最近 40 轮、最多 10 万字符恢复上下文。删除历史不会清除 CLI 或中转站的日志，也不会撤销文件改动。</p>
-      <button class="outline danger" id="clearAll">清空浏览器对话记录</button>
+      <p>原生会话保存在当前 CLI 配置中，可能包含路径和工具输出。归档会同步到 CLI。仅聊天记录单独保存在该配置目录。浏览器只保存界面偏好。</p>
+      <button class="outline danger" id="clearAll">清空当前配置的仅聊天记录</button>
     </div>
   </dialog>
   <dialog id="action" aria-labelledby="actionTitle">

@@ -24,14 +24,14 @@ export function hideMobile() {
 }
 
 function historyRow(chat, job, active, actions, text) {
-  const draft = !chat.messages.length
+  const draft = !chat.stored && !chat.messages.length
   const title = draft && !chat.name && text ? text.trim().replace(/\s+/g, ' ').slice(0, 55) : nameOf(chat)
   const waiting = !!job?.approvals.size
   const row = el('div', 'history-row' + (active ? ' active' : ''))
-  const status = waiting ? '待审批' : job ? '生成中' : draft ? '草稿' : ''
+  const status = waiting ? '待审批' : job ? '生成中' : chat.loading ? '读取中' : draft ? '草稿' : ''
   const extra = chat.project?.extra || []
   const label = [status, title, chat.project?.name, ...extra.map(p=>p.name), chat.profile].filter(Boolean).join(' · ')
-  const glyph = waiting ? 'alert' : job ? 'refresh' : draft ? 'edit' : 'chat'
+  const glyph = waiting ? 'alert' : job || chat.loading ? 'refresh' : draft ? 'edit' : chat.native ? 'terminal' : 'chat'
   const open = button(glyph, label, () => actions.show(chat))
   if (active) open.setAttribute('aria-current', 'true')
   if (job) open.className = waiting ? 'waiting' : 'running'
@@ -43,7 +43,8 @@ function historyRow(chat, job, active, actions, text) {
   lines.append(context)
   open.append(lines)
   const edit = button('edit', '重命名', () => actions.rename(chat))
-  const del = button('trash', '删除对话', () => actions.remove(chat))
+  const del = chat.native ? button('archive','归档对话',()=>actions.remove(chat)) : button('trash', '删除对话', () => actions.remove(chat))
+  edit.disabled = del.disabled = !!job || !!chat.loading
   edit.className = del.className = 'icon-btn'
   row.append(open, edit, del)
   return row
@@ -85,7 +86,7 @@ export function setupSidebar(actions) {
       const rows = document.createDocumentFragment()
       for (const chat of chats) {
         const draft = drafts.get(chat.id)
-        if (query && ![nameOf(chat), chat.profile, chat.project?.name, draft].some(matches)
+        if (query && chat.match !== query && ![nameOf(chat), chat.profile, chat.project?.name, draft].some(matches)
           && !chat.project?.extra?.some(p => matches(p.name))
           && !chat.messages.some(item => matches(item.text))) continue
         rows.append(historyRow(chat, jobs.get(chat.id), chat === current, actions, draft))

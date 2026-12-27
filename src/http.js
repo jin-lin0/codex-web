@@ -16,7 +16,8 @@ for (const [type, files] of [
 ]) {
   for (const file of files) assets.set('/' + file, [file, type])
 }
-const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'forget', 'projects', 'project', 'approval'])
+const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','attachChat'])
+const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'forget', 'projects', 'project', 'approval', ...historyRoutes])
 
 function json(res, value, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -26,9 +27,11 @@ function json(res, value, status = 200) {
 async function readJson(req) {
   const chunks = []
   let length = 0
+  const max = 1024 * 1024
+  check(Number(req.headers['content-length'] ?? 0) <= max, '请求过大，无法加载完整内容。', 413)
   for await (const chunk of req) {
     length += chunk.length
-    check(length < 1024 * 1024, '请求过大。', 413)
+    check(length <= max, '请求过大，无法加载完整内容。', 413)
     chunks.push(chunk)
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) }
@@ -77,6 +80,7 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
       check(routes.has(action), '不支持此操作。', 404)
       const body = await readJson(req)
       check(body && typeof body === 'object' && !Array.isArray(body))
+      if (historyRoutes.has(action)) return json(res,await desk.history(action,body,control.signal))
       switch (action) {
         case 'profiles':
           fields(body, [])
@@ -96,7 +100,7 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
           await desk.ask(body, control.signal, emit)
           return res.end()
         case 'forget':
-          fields(body, ['id'])
+          fields(body, ['id','profile'])
           chatId(body.id)
           desk.forget(body.id)
           return json(res, { ok: true })

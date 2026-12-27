@@ -86,6 +86,13 @@ export class Projects {
     return { browse: process.platform === 'darwin', projects: [...this.#roots.values()].reverse() }
   }
 
+  // Opening a transcript must not authorize the workspace recorded by the CLI.
+  async describe(path) {
+    if (!isAbsolute(path) || !allowedRoot(path,await realpath(this.#home))) return null
+    const id = await identify(path).catch(() => null)
+    return id ? {id,name:basename(path),extra:[]} : null
+  }
+
   async select(body, signal) {
     fields(body, ['path'])
     let path = body.path

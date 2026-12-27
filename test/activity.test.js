@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { projectActivity } from '../src/activity.js'
 import { Approvals } from '../src/approvals.js'
 import { beginTurn, newChat, runTurn } from '../public/chat.js'
-import { recentContext } from '../public/storage.js'
 
 // Pure metadata examples. None of these paths are opened.
 const root = '/test/project'
@@ -60,16 +59,21 @@ test('不接受目录外、内容不完整或含不可见控制符的审批，�
   assert.throws(()=>approvals.decide(preview.requestId,'accept'))
 })
 
-test('兼容旧历史，执行记录不会加入恢复上下文，断流会终止执行中状态', async () => {
+test('追问只发送新问题，断流会终止执行中状态', async () => {
   const chat = newChat('demo')
-  chat.route = 'a'.repeat(64)
+  chat.route = 'demo:' + 'a'.repeat(64)
   chat.messages.push({role:'user',text:'问题'}, {role:'assistant',text:'回答',steps:[{ label:'omitted' }]})
   const job = beginTurn(chat, '追问')
-  assert.equal(job.request.route, 'demo:' + chat.route)
-  assert.doesNotMatch(JSON.stringify(job.request.history), /omitted/)
   const event = {type:'step',index:0,step:{kind:'command',status:'inProgress',label:'pwd'}}
-  await runTurn(chat,job,()=>{},async()=>new Response(JSON.stringify(event)+'\n').body)
+  const bodies = []
+  await runTurn(chat,job,()=>{},async (_action,body)=>{
+    bodies.push(body)
+    return new Response(JSON.stringify(event)+'\n').body
+  })
   assert.equal(job.answer.steps[0].status,'unknown')
   assert.match(job.answer.error,/中断/)
-  assert.deepEqual(recentContext(chat.messages),job.request.history)
+  assert.equal(bodies.length,1)
+  assert.equal(bodies[0].prompt,'追问')
+  assert.equal(bodies[0].route,chat.route)
+  assert.doesNotMatch(JSON.stringify(bodies), /omitted|问题|回答|history/)
 })

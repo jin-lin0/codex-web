@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -7,9 +6,11 @@ import { CodexRpc, listProfiles, cliEnvironment, initProfile } from './rpc.js'
 import { canWrite, checkHome, managed, matchesKey, profileHome, profileSnapshot, profileStamp, validateKey } from './credentials.js'
 import { confirmedUrl, previewModels } from './models.js'
 import { runTurn } from './turn.js'
+import { checkThreadHome, checkThreadPath, readThread, saveThread, supplements } from './threads.js'
+import { conversationRoute, History, readNative, textHistory } from './history.js'
 import { Projects } from './projects.js'
 import { defaultMode, providerNote } from '../public/rules.js'
-import { check, fields, chatId, profileName, settingsChanges, validateChat, resumeText, WebError } from './validation.js'
+import { check, fields, chatId, profileName, settingsChanges, validateChat, WebError } from './validation.js'
 
 const maxLive = 6
 const idleMs = 20 * 60 * 1000
@@ -19,6 +20,8 @@ export class Desk {
   #options
   #projects
   #sessions = new Map()
+  #history = new History(this.#sessions)
+  #historyBusy = new Set()
   #settings = new Set()
   #writing = new Set()
   #creating = new Set()
@@ -50,7 +53,8 @@ export class Desk {
     if (!primary) return null
     const ids = [primary, ...additional]
     const projects = await Promise.all(ids.map(id => this.#resolveProject(id)))
-    return { ...projects[0], ids, paths: projects.map(item => item.path) }
+    const refs = projects.map(({id,name})=>({id,name}))
+    return { ...projects[0], ids, paths: projects.map(item => item.path),ref:{...refs[0],extra:refs.slice(1)} }
   }
 
   async decide(body) {
@@ -222,19 +226,22 @@ export class Desk {
     const { profile, id, model, effort, revision, route, projectId, additionalProjectIds: additional = [] } = body
     const mode = body.mode ?? defaultMode(projectId)
     const workspace = await this.#workspace(projectId, additional)
-    // Changing capabilities keeps the conversation pinned to its original
-    // project and provider, but never reuses a more privileged CLI thread.
+    // Each permission change launches a new sandbox and rechecks the roots.
     const project = mode === 'chat' ? null : {
       ...workspace, mode, path: workspace?.path ?? await realpath(this.#options.cwd),
       paths: workspace?.paths ?? [], home: await realpath(this.#options.env.HOME || homedir())
     }
     await this.#verify(profile)
     // A manual edit must take effect even when the old CLI thread is still live.
-    const stamp = await profileStamp(profileHome(profile, this.#options.env))
+    const home = profileHome(profile, this.#options.env)
+    await checkThreadHome(home)
+    const stamp = await profileStamp(home)
+    const saved = await readThread(home,id)
+    if (saved?.project !== undefined) check(saved.project?.id === projectId,routeNotice,409,'routeChanged')
     check(!signal.aborted, '已停止。')
     check(!this.#writing.has(profile), '正在更新配置，请稍后重试。', 409)
     let session = this.#sessions.get(id)
-    check(!session?.busy, '该对话已有问题正在回答。', 409)
+    check(!session?.busy && !this.#historyBusy.has(id), '该对话正在使用，请稍后重试。', 409)
     check(!session || session.projectId === projectId, '请新建对话以切换项目。', 409)
     check(!session || session.profile === profile, '请新建对话以切换配置。', 409)
     if (session && (session.stamp !== stamp || session.mode !== mode || session.enhancedRoute !== body.enhancedRoute
@@ -249,8 +256,8 @@ export class Desk {
         check(idle.length, '同时进行的对话过多，请稍后重试。', 429)
         this.forget(idle[0][0])
       }
-      session = { rpc: new CodexRpc(profile, this.#options, project), projectId, additional, project, profile,
-        stamp, revision, mode, enhancedRoute: body.enhancedRoute }
+      session = { rpc: new CodexRpc(profile, this.#options, project, true), projectId, additional, project, profile,
+        stamp, revision, mode, projectRef:workspace?.ref ?? null, enhancedRoute: body.enhancedRoute }
       this.#sessions.set(id, session)
     }
     clearTimeout(session.timer)
@@ -259,6 +266,7 @@ export class Desk {
     signal.addEventListener('abort', stop, { once: true })
     const { rpc } = session
     try {
+      let restored
       emit({ type: 'status', fresh })
       if (fresh) {
         await rpc.initialize()
@@ -270,19 +278,41 @@ export class Desk {
         }
         if (managed(provider.envKey)) check(matchesKey(profile, provider),
           'API Key 与当前配置或地址不匹配，请在配置管理中重新设置。', 409)
+        session.route = conversationRoute(profile,provider,workspace?.id)
+        if ((route || revision) && route !== session.route) {
+          throw new WebError(routeNotice, 409, 'routeChanged')
+        }
+        if (saved && saved.route !== session.route) throw new WebError(routeNotice,409,'routeChanged')
+        check(!revision || saved,'找不到原对话记录，请刷新列表或新建对话。',409,'historyMissing')
+        session.record = saved
+        const resume = project && saved?.threadId
+        let history
+        if (saved) check(saved.revision === revision,'会话已有更新，请从侧栏重新打开后继续。',409,'historyChanged')
+        if (resume) {
+          await readNative(rpc,home,saved.threadId,defaultProvider)
+          check(await rpc.atCheckpoint(saved.threadId,saved.turnId),
+            '原生会话已有更新，请从侧栏重新打开后继续。',409,'historyChanged')
+        } else if (saved) history = await textHistory(rpc,home,saved)
         // Keep the CLI's resolved defaults separate from per-chat overrides,
         // even if the first message already requests a temporary model.
-        const thread = await rpc.thread(defaultProvider)
+        const thread = await rpc.thread(defaultProvider, resume ? saved.threadId : undefined)
+        if (project) await checkThreadPath(home, thread.thread)
         session.threadId = thread.thread.id
         session.info = threadInfo(thread)
         session.providerRoute = provider.route
         session.info.mode = mode
         session.info.providerName = provider.name + ' (' + providerNote(provider) + ')'
         check(provider.id === session.info.provider, '当前服务商与所选配置不一致，请检查配置。', 502)
-        const destination = workspace
-          ? createHash('sha256').update(provider.route + workspace.id).digest('hex')
-          : provider.route
-        session.route = profile + ':' + destination
+        if (resume) {
+          if (saved.pending) {
+            const blocks = await supplements(home,saved)
+            await rpc.injectHistory(session.threadId,blocks.at(-1).messages)
+          }
+          restored = 'native'
+        } else if (history?.length) {
+          await rpc.injectHistory(session.threadId, history)
+          restored = 'messages'
+        }
       } else if (session.reloadDefaults) {
         // A trusted project may override the profile's new defaults.
         const { providers, defaultProvider } = await providerData(rpc)
@@ -294,26 +324,65 @@ export class Desk {
         session.info.effort = defaults.effort
         session.reloadDefaults = false
       }
-      if ((route || body.history.length) && route !== session.route) throw new WebError(routeNotice, 409, 'routeChanged')
+      if (!fresh && route !== session.route) throw new WebError(routeNotice, 409, 'routeChanged')
       if (workspace) await this.#workspace(projectId, additional)
       check(!signal.aborted && this.#sessions.get(id) === session, '已停止。')
       const options = { model: model || session.info.model, effort: effort || session.info.effort }
       emit({ type: 'ready', ...session.info, ...options,
-        route: session.route, resumed: fresh && body.history.length > 0 })
-      const prompt = fresh ? resumeText(body.history, body.prompt) : body.prompt
-      const usage = await runTurn(session, prompt, options, emit)
+        route: session.route, resumed: !!restored, restored })
+      const usage = await runTurn(session, body.prompt, options, emit)
       session.lastOptions = options
       session.revision++
-      session.last = Date.now()
-      session.busy = false
-      session.timer = setTimeout(stop, idleMs).unref()
-      rpc.onClose = stop
-      emit({ type: 'done', usage, revision: session.revision })
+      let stored = true
+      try { await saveThread(home, id, session, body.prompt) }
+      catch {
+        stored = false
+        emit({type:'warning',message:'对话记录未完整保存，请在刷新前复制重要内容。'})
+      }
+      if (this.#sessions.get(id) !== session) return
+      // The CLI only permits one writer per native thread. Release the
+      // writer immediately so the terminal can pick up the next turn.
+      if (project) stop()
+      else {
+        session.last = Date.now()
+        session.busy = false
+        session.timer = setTimeout(stop, idleMs).unref()
+        rpc.onClose = stop
+      }
+      emit({ type: 'done', usage, revision: session.revision, stored, native:!!session.record?.threadId })
     } catch (error) {
       stop()
       throw error
     } finally {
       signal.removeEventListener('abort', stop)
+    }
+  }
+
+  async history(action,body,signal) {
+    const {profile,id} = body
+    if (action !== 'listChats') chatId(id)
+    else fields(body,['profile','cursor','query'])
+    await this.#verify(profile)
+    const home = profileHome(profile,this.#options.env)
+    await checkThreadHome(home)
+    check(!signal.aborted && !this.#writing.has(profile) && this.#settings.size < 8,'服务忙，请稍后重试。',409)
+    const session = this.#sessions.get(id)
+    check(!session || session.profile === profile, '对话与配置不匹配。', 409)
+    check(!session?.busy && !this.#historyBusy.has(id),'对话正在使用，请稍后重试。',409)
+    if (session) this.forget(id)
+    const rpc = new CodexRpc(profile,this.#options,null,true)
+    this.#settings.add(rpc)
+    if (id) this.#historyBusy.add(id)
+    const abort = () => rpc.close()
+    signal.addEventListener('abort',abort,{once:true})
+    try {
+      await rpc.initialize()
+      return await this.#history.action(action,rpc,home,body,this.#projects)
+    } finally {
+      signal.removeEventListener('abort',abort)
+      this.#settings.delete(rpc)
+      this.#historyBusy.delete(id)
+      rpc.close()
     }
   }
 

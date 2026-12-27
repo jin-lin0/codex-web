@@ -8,7 +8,7 @@ import { withKeyUpdate, newKeyName } from '../src/credentials.js'
 import { cliEnvironment } from '../src/rpc.js'
 
 function question(profile) {
-  return { profile, id: randomUUID(), prompt:'隔离测试', history:[], revision:0, route:'', effort:'', model:'' }
+  return { profile, id: randomUUID(), prompt:'隔离测试', revision:0, route:'', effort:'', model:'' }
 }
 
 async function connection(api, profile, apiKey, url) {
@@ -64,11 +64,10 @@ test('手动编辑配置后，已有对话的下一轮使用新模型，切换�
     const events = stream.trim().split('\n').map(s => JSON.parse(s))
     assert.equal(events.at(-1).type,'done')
     body.route = events.find(e => e.type === 'ready').route
-    body.history.push({role:'user',text:'之前的问题'},{role:'assistant',text:'之前的回答'})
     body.revision++
     assert.equal(local.requests.at(-1).model,model)
   }
-  assert.match(local.requests.at(-1).text,/之前的回答/)
+  assert.deepEqual(local.requests.at(-1).replies,['收到，这里是 demo。'])
   await writeFile(file,config.replace('/demo/v1','/another/v1'))
   // Saving a model after an external route change must not revalidate an old thread.
   await api('save',{profile:'demo',changes:{model:'new-model'}})
@@ -160,7 +159,6 @@ test('同一中转的两份配置交替切换模型，原线程只用自己的 K
       assert.ok(!request.text.includes(profile === 'demo' ? 'default-initial' : 'demo-initial'))
       chat.route = events.find(e=>e.type === 'ready').route
       chat.revision++
-      chat.history.push({role:'user',text:chat.prompt},{role:'assistant',text:'已收到'})
       for (const [file,original] of originals) assert.deepEqual(await readFile(file), original)
     }
   }
@@ -358,13 +356,12 @@ test('项目切模型保留工具结果和项目默认值，工作区命令不�
     const events = stream.trim().split('\n').map(line => JSON.parse(line))
     assert.equal(events.at(-1).type,'done')
     const ready = events.find(e => e.type === 'ready')
-    assert.equal(ready.resumed,false)
+    assert.equal(ready.restored,body.revision ? 'native' : undefined)
     assert.equal(ready.effort,defaults.effort)
     assert.equal(local.requests.at(-1).model,model || defaults.model)
     assert.match(output,/key-absent/)
     body.route = ready.route
     body.revision++
-    body.history.push({role:'user',text:body.prompt},{role:'assistant',text:'之前的回答'})
   }
   assert.equal(requests.length,4)
   for (const req of requests) assert.deepEqual(req,['/demo/v1/responses','Bearer sk-scope'])

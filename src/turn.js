@@ -99,6 +99,9 @@ export function runTurn(session, prompt, options, emit) {
           }
         }
         if (!outputSize) return fail(new WebError('服务没有返回文本，请检查模型或重试。', 502))
+        session.turnId = event.turn.id
+        if (!session.project) session.answer = {role:'assistant',text:[...messages.values()].join('\n\n'),
+          provider:session.info.providerName,model:options.model,effort:options.effort,usage}
         clear()
         resolve(usage)
       }

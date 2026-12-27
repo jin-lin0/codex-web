@@ -122,6 +122,9 @@ export function setupProjects(select) {
   }
 
   dialog.onclose = () => {
+    // The close event is queued. A quick retry may already have reopened
+    // the picker with a new selection by the time it arrives.
+    if (dialog.open) return
     request?.abort()
     request = null
     input.value = ''
@@ -147,6 +150,9 @@ export function setupProjects(select) {
       browse.hidden = !result.browse
     },
     open(chat) {
+      request?.abort()
+      request = null
+      error()
       original = chat
       focused = input
       input.value = paths.get(chat.project?.id)?.path || ''
@@ -154,7 +160,7 @@ export function setupProjects(select) {
       for (const project of chat.project?.extra || []) add(project)
       $('noProject').hidden = !chat.project
       showRecent()
-      update()
+      pending(false)
       dialog.showModal()
       input.select()
     }

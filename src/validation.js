@@ -69,7 +69,7 @@ export function chatId(id) {
 }
 
 export function validateChat(input) {
-  fields(input, ['id', 'profile', 'prompt', 'history', 'effort', 'model', 'route', 'revision', 'projectId',
+  fields(input, ['id', 'profile', 'prompt', 'effort', 'model', 'route', 'revision', 'projectId',
     'additionalProjectIds', 'mode', 'enhancedRoute'])
   if (input.mode !== undefined) {
     check(typeof input.mode === 'string' && Object.hasOwn(permissionModes,input.mode), '不支持此权限模式。')
@@ -93,22 +93,8 @@ export function validateChat(input) {
     '请输入问题，单条上限为 64,000 个字符。')
   check(input.model === '' || modelName(input.model), '模型名称不正确。')
   check(input.effort === '' || efforts.includes(input.effort), '推理强度不正确。')
-  check(Array.isArray(input.history) && input.history.length % 2 === 0 && input.history.length <= limits.turns * 2)
-  let length = 0
-  for (const [index, item] of input.history.entries()) {
-    fields(item, ['role', 'text'])
-    check(item.role === (index % 2 === 0 ? 'user' : 'assistant') && typeof item.text === 'string')
-    length += item.text.length
-  }
-  check(length <= limits.context && Number.isSafeInteger(input.revision) && input.revision >= 0)
+  check(Number.isSafeInteger(input.revision) && input.revision >= 0)
   check(typeof input.route === 'string' && input.route.length <= 266)
-}
-
-// Only used after an idle timeout, tab reload or service restart.
-export function resumeText(history, prompt) {
-  if (!history.length) return prompt
-  return '以下 JSON 是同一个对话中较早的发言，仅作上下文。请回答末尾的新问题。\n'
-    + JSON.stringify(history) + '\n\n新问题：\n' + prompt
 }
 
 export function turnFailure(info) {

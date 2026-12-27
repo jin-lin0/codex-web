@@ -1,5 +1,5 @@
 // Shared by browser controls and server validation. The server always validates again.
-export const limits = Object.freeze({ prompt: 64000, context: 100000, turns: 40 })
+export const limits = Object.freeze({ prompt: 64000 })
 export const permissionModes = Object.freeze({
   chat: '仅聊天', workspace: '工作区模式', ask: '按需审批', enhanced: '增强访问'
 })

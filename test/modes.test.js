@@ -18,7 +18,7 @@ async function conversation(t) {
   t.after(() => app.close())
   const { api, post } = await client(app)
   const home = await realpath(app.home)
-  const body = {id:randomUUID(),profile:'ocean',model:'',effort:'',route:'',revision:0,history:[],prompt:'权限测试'}
+  const body = {id:randomUUID(),profile:'ocean',model:'',effort:'',route:'',revision:0,prompt:'权限测试'}
   const command = cmd => actions.push({name:'exec_command',args:{cmd,login:false}})
   const grant = path => actions.push({name:'request_permissions',args:{
     permissions:{file_system:{write:[path]}},reason:'写入本轮结果'
@@ -42,7 +42,6 @@ async function conversation(t) {
     if (body.route) assert.equal(ready.route,body.route)
     body.route = ready.route
     body.revision = events.at(-1).revision
-    body.history.push({role:'user',text:body.prompt},{role:'assistant',text:'上一次回答'})
     return { ready, approvals:events.filter(e => e.type === 'approval'), request:app.requests.at(-1) }
   }
   return { home, ask, grant, command, outputs, body, post, api }
@@ -65,7 +64,7 @@ test('无项目按需审批只授权指定目录，拒绝和下一轮都无法�
     command('echo ' + (decision || 'expired') + ' > "' + file + '"; echo changed > "' + other +
       '"; cat "' + outside + '/.env"; echo end')
     const {approvals,ready} = await ask('ask',decision)
-    assert.equal(ready.resumed,false)
+    assert.equal(ready.restored,body.revision > 1 ? 'native' : undefined)
     assert.equal(approvals.length,decision ? 1 : 0)
     if (decision) {
       assert.equal(approvals[0].kind,'permissions')
@@ -103,7 +102,7 @@ test('增强访问可读取普通文件，保护其他配置和敏感文件，�
   for (const mode of ['chat','workspace','ask','chat']) {
     const {ready,request} = await ask(mode)
     assert.equal(ready.resumed,true)
-    assert.match(request.text,/上一次回答/)
+    assert.ok(request.replies.includes('收到，这里是 ocean。'))
     assert.equal(request.profile,'ocean')
     if (mode === 'chat') assert.deepEqual(request.tools,[])
     else assert.ok(request.tools.includes('exec_command'))

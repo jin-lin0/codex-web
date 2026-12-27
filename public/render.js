@@ -1,6 +1,7 @@
 export const $ = id => document.getElementById(id)
 
 const paths = {
+  archive:'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
   key:'M14 13a6 6 0 1 0-3-3l-8 8v3h4v-3h3v-3h2ZM17 7h.01',
   fileCode:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M10 12l-3 3 3 3m4-6 3 3-3 3',
   external:'M14 4h6v6M20 4 9 15M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5',

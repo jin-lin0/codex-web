@@ -1,8 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { profileName, modelName, endpoint, origin, publicError, settingsChanges,
-  turnFailure, validateChat, resumeText, WebError } from '../src/validation.js'
-import { recentContext } from '../public/storage.js'
+  turnFailure, validateChat, WebError } from '../src/validation.js'
 
 test('配置名称和模型仅允许受支持的格式', () => {
   for (const value of ['default','work-2','abc.xyz','demo_1']) assert.ok(profileName(value))
@@ -40,19 +39,12 @@ test('原始 CLI 失败内容不会返回网页', () => {
   assert.match(turnFailure('modelNotFound'),/模型/)
 })
 
-test('恢复上下文只选完整轮次并遵守长度限制', () => {
-  const pair = [{role:'user',text:'提问'}, {role:'assistant',text:'回答'}]
-  const many = Array.from({length:50},()=>pair).flat()
-  assert.equal(recentContext(many).length,80)
-  assert.deepEqual(recentContext([...pair,pair[0],{...pair[1],error:'failed'}]),pair)
-  assert.deepEqual(recentContext([...pair,pair[0],{...pair[1],stopped:true}]),pair)
-  assert.deepEqual(recentContext([pair[0],{...pair[1],text:'a'.repeat(100001)}]),[])
-  assert.equal(resumeText([],'原文'),'原文')
-  assert.match(resumeText(pair,'新问题'),/回答/)
-  const valid = {id:'5ba40aab-0aa2-4379-8dd3-bf124f835f52',profile:'demo',prompt:'你好',history:pair,route:'',revision:0,model:'',effort:''}
+test('提问接口只接受当前问题，不接受客户端提供的历史、原生线程或路径', () => {
+  const valid = {id:'5ba40aab-0aa2-4379-8dd3-bf124f835f52',profile:'demo',prompt:'你好',route:'',revision:0,model:'',effort:''}
   validateChat(valid)
-  for (const invalid of [{prompt:''},{prompt:'a'.repeat(64001)},{history:[{role:'developer',text:'test'}]},
-    {command:'invalid'},{model:[]},{effort:'unsupported'},{id:'..'}]) {
+  for (const invalid of [{prompt:''},{prompt:'a'.repeat(64001)},{history:[]},
+    {history:[{role:'user',text:'旧问题'},{role:'assistant',text:'旧回答'}]},
+    {threadId:valid.id},{path:'/tmp'},{command:'invalid'},{model:[]},{effort:'unsupported'},{id:'..'}]) {
     assert.throws(()=>validateChat({...valid,...invalid}),WebError)
   }
 })

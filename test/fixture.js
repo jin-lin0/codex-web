@@ -28,8 +28,10 @@ export async function fixture({ choose, respond, onRequest, models, env, openEdi
     const payload = JSON.parse(Buffer.concat(chunks).toString())
     const text = payload.input.filter(item => item.role === 'user').flatMap(item => item.content)
       .map(part => part.text).join('\n')
+    const replies = payload.input.filter(item => item.role === 'assistant').flatMap(item => item.content)
+      .map(part => part.text)
     const profile = req.url.split('/')[1]
-    const n = requests.push({ text, profile, tools: (payload.tools ?? []).map(tool => tool.name || tool.type), model: payload.model })
+    const n = requests.push({ text, replies, profile, tools: (payload.tools ?? []).map(tool => tool.name || tool.type), model: payload.model })
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     function send(type, data) {
       res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...data }) + '\n\n')
@@ -70,10 +72,14 @@ export async function fixture({ choose, respond, onRequest, models, env, openEdi
       'base_url = "' + address + '/' + profile + '/v1"', 'wire_api = "responses"', ''
     ].join('\n'), { mode: 0o600 })
   }
-  const app = await start({ port: 0, choose, openEditor, env: {
+  const options = { port: 0, choose, openEditor, env: {
     PATH: process.env.PATH, HOME: home, CODEX_HOME: join(home, '.codex'), LANG:'en_US.UTF-8', ...env
-  } })
-  return { home, address, requests, url: app.url, async close() {
+  } }
+  let app = await start(options)
+  return { home, address, requests, get url() { return app.url }, async restart() {
+    await app.close()
+    app = await start(options)
+  }, async close() {
     await app.close()
     relay.close()
     relay.closeAllConnections()

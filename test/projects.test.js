@@ -9,7 +9,7 @@ import { readEvents } from '../public/api.js'
 
 function question(projectId) {
   return { id: randomUUID(), profile: 'ocean', projectId, prompt: '测试目录', model: '', effort: '',
-    history: [], route: '', revision: 0 }
+    route: '', revision: 0 }
 }
 
 test('选择项目支持取消、中文路径、空格和 ~/，问答只接受已登记且未替换的目录', async t => {
@@ -129,7 +129,6 @@ test('codex-profile 在指定目录运行，审批只生效一次，历史不能
   await mkdir(other)
   const second = (await api('project', { path: other })).project
   const followup = { ...body, route: events.find(e => e.type === 'ready').route,
-    history: [{ role: 'user', text: '第一次' }, { role: 'assistant', text: '回答' }],
     revision: 1, projectId: second.id }
   assert.equal((await post('ask', followup)).status, 409)
   await api('forget', { id: body.id })
@@ -194,7 +193,6 @@ test('同一对话增删工作目录，已授权的项目可以写入，移除�
     if (body.route) assert.equal(ready.resumed,true)
     body.route = ready.route
     body.revision++
-    body.history.push({role:'user',text:'之前的问题'}, {role:'assistant',text:'之前的回答'})
     assert.equal(await readFile(join(second,'touch.txt'),'utf8'),body.revision === 1 ? 'unchanged' : '3\n')
     assert.ok(outputs.at(-1)?.includes(first))
     assert.doesNotMatch(outputs.at(-1),/synthetic-private/)

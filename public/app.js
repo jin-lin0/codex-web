@@ -88,19 +88,20 @@ function show(chat, { discard = false, append = false } = {}) {
   if (!mobile.matches) composer.focus()
 }
 
-function create(profile = current.profile, project = current.project, discard = false) {
+function create({ profile = current.profile, project = current.project, discard = false, mode } = {}) {
   $('search').value = ''
   if (!profiles.includes(profile)) profile = profiles[0] || ''
-  show(newChat(profile, project), { discard })
+  show(newChat(profile, project, mode), { discard })
 }
 
 function chooseProfile(profile, connectionChanged = false) {
   if (profile !== current.profile || connectionChanged) {
-    if (current.messages.length || composer.text.trim()) return create(profile)
+    // Keep the chosen mode, but never transfer a provider confirmation.
+    if (current.messages.length) return create({ profile, mode: current.mode })
     current.profile = profile
-    current.mode = undefined
     current.enhancedRoute = undefined
     current.model = current.effort = ''
+    if (drafts.has(current.id)) drafts.set(current.id, composer.text)
     pref.set('profile', profile)
   }
   hideMobile()
@@ -111,7 +112,7 @@ function chooseProfile(profile, connectionChanged = false) {
 }
 
 function chooseProject(project) {
-  if (current.messages.length && current.project?.id !== project?.id) return create(current.profile, project)
+  if (current.messages.length && current.project?.id !== project?.id) return create({ project })
   const previous = current.project
   current.project = projectRef(project)
   if (!project || !previous) {
@@ -156,6 +157,9 @@ async function send(retry = false) {
   if (!profiles.includes(chat.profile)) return toast('请先选择可用的 CLI 配置。')
   const prompt = composer.text.trim()
   if (!retry && !prompt) return
+  if (chat.mode === 'enhanced' && !chat.enhancedRoute) {
+    return composer.confirmEnhanced(() => send(retry))
+  }
   const turn = beginTurn(chat, prompt, retry)
   jobs.set(chat.id, turn)
   if (!retry) {
@@ -216,7 +220,7 @@ const sidebar = setupSidebar({
   }, nameOf(chat)),
   remove: chat => confirmAction('删除对话', '将从此浏览器删除「' + nameOf(chat) + '」的所有消息。', () => {
     remove(chat)
-    if (chat === current) create(current.profile, current.project, true)
+    if (chat === current) create({ discard: true })
     else renderHistory()
   })
 })
@@ -226,7 +230,7 @@ $('clearAll').onclick = () => {
   confirmAction('清空浏览器对话记录', '所有对话都会从当前浏览器删除，正在生成的回答也会停止。', () => {
     for (const chat of chats) remove(chat)
     drafts.clear()
-    create(current.profile, null, true)
+    create({ project: null, discard: true })
     toast('本机浏览器对话已清空')
   })
 }

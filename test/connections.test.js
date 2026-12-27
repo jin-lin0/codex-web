@@ -54,7 +54,7 @@ test('编辑器只打开已登记配置的 config.toml，损坏的 TOML 仍可�
 test('手动编辑配置后，已有对话的下一轮使用新模型，切换地址阻止旧消息重放', async t => {
   const local = await fixture()
   t.after(() => local.close())
-  const {post} = await client(local)
+  const {api,post} = await client(local)
   const file = join(local.home,'.codex-demo','config.toml')
   const config = await readFile(file,'utf8')
   const body = question('demo')
@@ -70,6 +70,8 @@ test('手动编辑配置后，已有对话的下一轮使用新模型，切换�
   }
   assert.match(local.requests.at(-1).text,/之前的回答/)
   await writeFile(file,config.replace('/demo/v1','/another/v1'))
+  // Saving a model after an external route change must not revalidate an old thread.
+  await api('save',{profile:'demo',changes:{model:'new-model'}})
   assert.match(await (await post('ask',body)).text(),/routeChanged/)
   assert.equal(local.requests.length,2)
 })
@@ -121,6 +123,48 @@ test('两份配置使用同一服务商 ID 仍各自认证，换 Key 后不重�
   assert.equal(sent.at(-1)[1],undefined)
   await api('models',{profile:'ocean'})
   assert.equal(sent.at(-1)[1],'Bearer sk-test-ocean')
+})
+
+test('同一中转的两份配置交替切换模型，原线程只用自己的 Key，凭证文件保持不变', async t => {
+  const sent = []
+  const local = await fixture({ onRequest: req => sent.push([req.url, req.headers.authorization]) })
+  t.after(() => local.close())
+  const {api,post} = await client(local)
+  const chats = [question('default'), question('demo')]
+  const originals = new Map()
+  for (const { profile } of chats) {
+    const home = join(local.home, profile === 'default' ? '.codex' : '.codex-' + profile)
+    const auth = join(home,'auth.json')
+    await writeFile(auth, JSON.stringify({OPENAI_API_KEY:'sk-cli-' + profile}), {mode:0o600})
+    await api('save',await connection(api,profile,'sk-web-' + profile,local.address + '/shared/v1'))
+    for (const file of [auth, join(home,'.env')]) originals.set(file, await readFile(file))
+  }
+  for (const step of ['initial','temporary','persisted']) {
+    for (const chat of chats) {
+      const {profile} = chat
+      if (step === 'persisted') {
+        const {version} = await api('settings',{profile})
+        await api('save',{profile,version,changes:{model:'saved-' + profile,effort:'low'}})
+      }
+      chat.model = step === 'temporary' ? 'temporary' : ''
+      chat.prompt = profile + '-' + step
+      const stream = await (await post('ask',chat)).text()
+      assert.doesNotMatch(stream,/sk-web-|sk-cli-/)
+      const events = stream.trim().split('\n').map(line => JSON.parse(line))
+      assert.equal(events.at(-1).type,'done')
+      assert.equal(events[0].fresh, step === 'initial')
+      assert.deepEqual(sent.pop(),['/shared/v1/responses','Bearer sk-web-' + profile])
+      const request = local.requests.at(-1)
+      assert.equal(request.model, step === 'persisted' ? 'saved-' + profile : chat.model || 'demo-model')
+      assert.ok(request.text.includes(profile + '-initial'))
+      assert.ok(!request.text.includes(profile === 'demo' ? 'default-initial' : 'demo-initial'))
+      chat.route = events.find(e=>e.type === 'ready').route
+      chat.revision++
+      chat.history.push({role:'user',text:chat.prompt},{role:'assistant',text:'已收到'})
+      for (const [file,original] of originals) assert.deepEqual(await readFile(file), original)
+    }
+  }
+  assert.equal(sent.length,0)
 })
 
 test('新配置先预览再落盘，两份独立配置分别使用各自的地址、Key、模型和推理强度', async t => {
@@ -282,7 +326,7 @@ test('外部认证只允许通过 CLI 列模型，不能把原认证随地址转
   assert.equal(sent.length,0)
 })
 
-test('项目模式仍使用配置的站点，工作区命令不继承 API Key', async t => {
+test('项目切模型保留工具结果和项目默认值，工作区命令不继承 API Key', async t => {
   const requests = []
   let output
   const local = await fixture({
@@ -306,12 +350,23 @@ test('项目模式仍使用配置的站点，工作区命令不继承 API Key', 
   const defaults = await api('defaults',{profile:'demo',projectId:project.id})
   assert.equal(defaults.model,'project-model')
   assert.equal(defaults.effort,'low')
-  const events = await (await post('ask',{...question('demo'),projectId:project.id})).text()
-  assert.match(events,/"type":"done"/)
-  assert.doesNotMatch(events,/sk-scope/)
-  assert.equal(local.requests[0].model,defaults.model)
-  assert.match(output,/key-absent/)
-  assert.equal(requests.length,2)
+  const body = {...question('demo'),projectId:project.id}
+  for (const model of ['', 'temporary', '']) {
+    if (model) await api('save',{profile:'demo',version:defaults.version,changes:{model,effort:'high'}})
+    const stream = await (await post('ask',{...body,model})).text()
+    assert.doesNotMatch(stream,/sk-scope/)
+    const events = stream.trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(events.at(-1).type,'done')
+    const ready = events.find(e => e.type === 'ready')
+    assert.equal(ready.resumed,false)
+    assert.equal(ready.effort,defaults.effort)
+    assert.equal(local.requests.at(-1).model,model || defaults.model)
+    assert.match(output,/key-absent/)
+    body.route = ready.route
+    body.revision++
+    body.history.push({role:'user',text:body.prompt},{role:'assistant',text:'之前的回答'})
+  }
+  assert.equal(requests.length,4)
   for (const req of requests) assert.deepEqual(req,['/demo/v1/responses','Bearer sk-scope'])
 })
 

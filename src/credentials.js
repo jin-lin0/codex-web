@@ -33,11 +33,17 @@ export async function canWrite(home) {
 
 // Only use metadata as a freshness signal. Shared configs can change through
 // their target, so they never use a cached summary.
-export async function profileStamp(home) {
+export async function profileSnapshot(home) {
   const files = await Promise.all(['', 'config.toml', '.env', 'auth.json'].map(name => metadata(join(home, name))))
   if (!files[0]?.isDirectory() || files.slice(1).some(file => file && (!file.isFile() || file.nlink !== 1))) return null
   const stats = files.map((s, index) => s && [s.dev, s.ino, ...(index ? [s.size, s.mtimeMs, s.ctimeMs] : [])])
-  return createHash('sha256').update(JSON.stringify([home,stats])).digest('hex')
+  const digest = items => createHash('sha256').update(JSON.stringify([home, items])).digest('hex')
+  const [directory, , environment, auth] = stats
+  return { version: digest(stats), credentials: digest([directory, environment, auth]) }
+}
+
+export async function profileStamp(home) {
+  return (await profileSnapshot(home))?.version ?? null
 }
 
 // Only Desk-generated names can be resolved for /models. Never look up an arbitrary

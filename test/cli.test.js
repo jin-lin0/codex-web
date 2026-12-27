@@ -1,9 +1,55 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, symlink } from 'node:fs/promises'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fixture, client } from './fixture.js'
+
+test('临时切换、撤销及保存默认模型和推理强度沿用同一个 CLI 线程', async t => {
+  const payloads = []
+  const local = await fixture({ respond({payload}) { payloads.push(payload) } })
+  t.after(() => local.close())
+  const { api, post } = await client(local)
+  const profile = 'demo'
+  const file = join(local.home,'.codex-demo','config.toml')
+  const config = (await readFile(file,'utf8')).replace('model_reasoning_effort = "high"',
+    'model_supports_reasoning_summaries = true')
+  await writeFile(file, config)
+  const chat = { id:randomUUID(), profile, history:[], revision:0, route:'' }
+  async function ask(model, effort, expectedModel, expectedEffort) {
+    const prompt = '问题' + chat.revision
+    const response = await post('ask', { ...chat, prompt, model, effort })
+    const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(events.at(-1).type, 'done')
+    assert.equal(events[0].fresh, chat.revision === 0)
+    const ready = events.find(e => e.type === 'ready')
+    assert.equal(ready.resumed, false)
+    assert.equal(ready.model, expectedModel)
+    assert.equal(ready.effort, expectedEffort)
+    if (chat.route) assert.equal(ready.route, chat.route)
+    const payload = payloads.at(-1)
+    assert.equal(payload.model, expectedModel)
+    assert.equal(payload.reasoning?.effort, expectedEffort || undefined)
+    // Native assistant items survive a switch. Browser history is only a
+    // fallback and would appear as a single serialized user message.
+    assert.equal(payload.input.filter(item => item.role === 'assistant').length, chat.revision)
+    assert.doesNotMatch(local.requests.at(-1).text, /浏览器副本/)
+    chat.history.push({role:'user', text:prompt}, {role:'assistant', text:'浏览器副本'})
+    chat.revision = events.at(-1).revision
+    chat.route = ready.route
+  }
+  await ask('test-web','high','test-web','high')
+  await ask('sample-demo','high','sample-demo','high')
+  await ask('','','demo-model','')
+  assert.equal(await readFile(file,'utf8'), config)
+  const { version } = await api('settings',{profile})
+  await api('save', {profile, version, changes:{model:'saved-model',effort:'medium'}})
+  await ask('','','saved-model','medium')
+  await ask('','low','saved-model','low')
+  await api('save', {profile,changes:{model:'next-model'}})
+  await ask('temporary','','temporary','medium')
+  await ask('','','next-model','medium')
+})
 
 test('隔离 HOME + 真实 codex-profile / Codex + 本地模拟中转站', {timeout: 90000}, async t => {
   const local = await fixture()

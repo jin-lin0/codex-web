@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { manageProfile, openInVSCode, providerData, threadInfo } from './profiles.js'
 import { CodexRpc, listProfiles, cliEnvironment, initProfile } from './rpc.js'
-import { canWrite, checkHome, managed, matchesKey, profileHome, profileStamp, validateKey } from './credentials.js'
+import { canWrite, checkHome, managed, matchesKey, profileHome, profileSnapshot, profileStamp, validateKey } from './credentials.js'
 import { confirmedUrl, previewModels } from './models.js'
 import { runTurn } from './turn.js'
 import { Projects } from './projects.js'
@@ -191,9 +191,22 @@ export class Desk {
     const abort = () => rpc.close()
     if (!writing) signal?.addEventListener('abort', abort, {once:true})
     try {
+      const home = profileHome(profile, this.#options.env)
+      const turnOptionsOnly = action === 'save' && !body.connection
+        && Object.keys(body.changes ?? {}).every(key => key === 'model' || key === 'effort')
+      const before = turnOptionsOnly ? await profileSnapshot(home) : null
       const result = await manageProfile(action, body, rpc, this.#options.env, signal, project)
       if (writing) {
-        for (const [id, item] of this.#sessions) if (item.profile === profile) this.forget(id)
+        // A confirmed model/effort edit can advance a live thread's config
+        // version. Never absorb an unrelated edit or a credential change.
+        const after = before && await profileSnapshot(home).catch(() => null)
+        for (const [id, item] of this.#sessions) {
+          if (item.profile !== profile) continue
+          if (after && item.stamp === before.version && before.credentials === after.credentials) {
+            item.stamp = after.version
+            item.reloadDefaults = true
+          } else this.forget(id)
+        }
       }
       return result
     } finally {
@@ -225,8 +238,7 @@ export class Desk {
     check(!session || session.projectId === projectId, '请新建对话以切换项目。', 409)
     check(!session || session.profile === profile, '请新建对话以切换配置。', 409)
     if (session && (session.stamp !== stamp || session.mode !== mode || session.enhancedRoute !== body.enhancedRoute
-      || session.revision !== revision || session.model !== model || session.effort !== effort
-      || session.additional.join() !== additional.join())) {
+      || session.revision !== revision || session.additional.join() !== additional.join())) {
       this.forget(id)
       session = null
     }
@@ -238,7 +250,7 @@ export class Desk {
         this.forget(idle[0][0])
       }
       session = { rpc: new CodexRpc(profile, this.#options, project), projectId, additional, project, profile,
-        stamp, model, effort, revision, mode, enhancedRoute: body.enhancedRoute }
+        stamp, revision, mode, enhancedRoute: body.enhancedRoute }
       this.#sessions.set(id, session)
     }
     clearTimeout(session.timer)
@@ -258,9 +270,12 @@ export class Desk {
         }
         if (managed(provider.envKey)) check(matchesKey(profile, provider),
           'API Key 与当前配置或地址不匹配，请在配置管理中重新设置。', 409)
-        const thread = await rpc.thread(model, defaultProvider)
+        // Keep the CLI's resolved defaults separate from per-chat overrides,
+        // even if the first message already requests a temporary model.
+        const thread = await rpc.thread(defaultProvider)
         session.threadId = thread.thread.id
         session.info = threadInfo(thread)
+        session.providerRoute = provider.route
         session.info.mode = mode
         session.info.providerName = provider.name + ' (' + providerNote(provider) + ')'
         check(provider.id === session.info.provider, '当前服务商与所选配置不一致，请检查配置。', 502)
@@ -268,14 +283,26 @@ export class Desk {
           ? createHash('sha256').update(provider.route + workspace.id).digest('hex')
           : provider.route
         session.route = profile + ':' + destination
+      } else if (session.reloadDefaults) {
+        // A trusted project may override the profile's new defaults.
+        const { providers, defaultProvider } = await providerData(rpc)
+        if (providers.find(p => p.id === defaultProvider)?.route !== session.providerRoute) {
+          throw new WebError(routeNotice, 409, 'routeChanged')
+        }
+        const defaults = await rpc.displayConfig(project?.path)
+        session.info.model = defaults.model || session.info.model
+        session.info.effort = defaults.effort
+        session.reloadDefaults = false
       }
       if ((route || body.history.length) && route !== session.route) throw new WebError(routeNotice, 409, 'routeChanged')
       if (workspace) await this.#workspace(projectId, additional)
       check(!signal.aborted && this.#sessions.get(id) === session, '已停止。')
-      emit({ type: 'ready', ...session.info, effort: effort || session.info.effort,
+      const options = { model: model || session.info.model, effort: effort || session.info.effort }
+      emit({ type: 'ready', ...session.info, ...options,
         route: session.route, resumed: fresh && body.history.length > 0 })
       const prompt = fresh ? resumeText(body.history, body.prompt) : body.prompt
-      const usage = await runTurn(session, prompt, effort, emit)
+      const usage = await runTurn(session, prompt, options, emit)
+      session.lastOptions = options
       session.revision++
       session.last = Date.now()
       session.busy = false

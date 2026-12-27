@@ -201,7 +201,7 @@ export class CodexRpc {
       '无法读取模型设置，请检查 CLI 版本。')
   }
 
-  async thread(model, provider) {
+  async thread(provider) {
     const project = this.#project
     const mode = project ? projectMode(project) : {
       isolatedDynamicTools: true, dynamicTools: [], environments: [],
@@ -210,7 +210,7 @@ export class CodexRpc {
       developerInstructions: 'This is text-only mode via a local Codex CLI. No workspace is mounted in this mode. If asked, explain that the user can switch permissions below the message box. Do not read files, request credentials, run tools or delegate work.'
     }
     const response = await this.call('thread/start', {
-      ephemeral: true, approvalsReviewer: 'user', ...mode, ...(model ? { model } : {}),
+      ephemeral: true, approvalsReviewer: 'user', ...mode,
       ...(project ? { modelProvider: provider } : {})
     }, '无法创建对话，请检查 codex-profile、CLI 版本和模型配置。')
     check(response.thread?.ephemeral === true && response.approvalPolicy === mode.approvalPolicy

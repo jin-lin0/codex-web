@@ -8,9 +8,9 @@ export function projectRef(project) {
   return { id, name, extra: extra.map(({id, name}) => ({id, name})) }
 }
 
-export function newChat(profile = '', project = null) {
+export function newChat(profile = '', project = null, mode) {
   return {
-    id: crypto.randomUUID(), profile, model: '', effort: '', revision: 0, route: '', messages: [],
+    id: crypto.randomUUID(), profile, mode, model: '', effort: '', revision: 0, route: '', messages: [],
     // Keep absolute paths and transient approvals out of the browser's history records.
     project: projectRef(project)
   }

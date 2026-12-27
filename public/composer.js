@@ -133,7 +133,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
         defaults = { model, effort, writable, version, connection: result.connection || providers?.find(p=>p.id === provider) }
       }
     } catch (error) {
-      if (loading === pending) defaults = { error: error.message }
+      if (loading === pending) defaults = { error: error.message, code: error.code }
     } finally {
       if (loading === pending) { loading = null; modelTitle() }
     }
@@ -141,8 +141,8 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
   function scopeHint() {
     $('optionsHint').textContent = defaults.error || (defaults.writable === false
       ? '此配置只读，更改仅对当前对话生效。'
-      : persistOptions.checked ? '将写入 ' + chat.profile + ' 的 config.toml，终端也会使用。'
-        : '仅当前对话生效，不修改配置文件。')
+      : persistOptions.checked ? '同步到 ' + chat.profile + ' 的 config.toml'
+        : '仅当前对话生效')
     $('applyOptions').textContent = persistOptions.checked ? '保存并应用' : '应用到当前对话'
     placeMenu()
   }
@@ -177,24 +177,48 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
   }
   $('choices').onkeydown = $('modePanel').onkeydown = navigateMenu
   const confirm = $('confirmEnhanced')
+  const allow = $('allowEnhanced')
+  const retry = $('retryEnhanced')
   $('cancelEnhanced').onclick = () => confirm.close()
+  retry.onclick = () => {
+    if (defaults.code === 'projectExpired') {
+      confirm.close()
+      return chooseProject()
+    }
+    reloadDefaults(true)
+  }
   function updateConfirmation() {
     const provider = defaults.connection
-    $('enhancedTarget').textContent = provider
-      ? [chat.profile, provider.name, providerNote(provider)].join(' · ')
-      : loading ? '正在核对服务商…' : '无法核对服务商，请刷新 CLI 配置后重试。'
-    $('allowEnhanced').disabled = !provider || busy || !available
+    const ready = !!provider?.route && available && !busy && !loading
+    $('enhancedTarget').textContent = loading ? '正在核对服务商…'
+      : ready ? [chat.profile, provider.name, providerNote(provider)].join(' · ')
+        : defaults.error || '无法核对服务商，请检查当前配置。'
+    retry.hidden = !!loading || ready
+    retry.textContent = defaults.code === 'projectExpired' ? '重新选择目录' : '重新核对'
+    allow.hidden = allow.disabled = !ready
   }
   function selectMode(mode) {
     closeMenus()
     if (busy || applying) return
     if (mode === 'workspace' && !chat.project) return chooseProject()
     if (mode !== 'enhanced') return changeMode(mode)
+    confirmEnhanced()
+  }
+  function confirmEnhanced(onConfirmed) {
+    if (busy || applying || confirm.open) return
+    if (!target) return $('picker').click()
+    if (!available) return chooseProject()
     const owner = chat
+    const profile = chat.profile
+    allow.textContent = onConfirmed ? '确认并发送' : '启用增强访问'
+    // A failed lookup must not leave the dialog stuck on a stale error.
+    if (!loading && !defaults.connection?.route) reloadDefaults(true)
     updateConfirmation()
-    $('allowEnhanced').onclick = () => {
+    allow.onclick = () => {
+      if (owner !== chat || profile !== chat.profile || busy || !available || loading || !defaults.connection?.route) return
       confirm.close()
-      if (owner === chat && !busy && defaults.connection) changeMode(mode, defaults.connection.route)
+      changeMode('enhanced', defaults.connection.route)
+      onConfirmed?.()
     }
     confirm.showModal()
     $('cancelEnhanced').focus()
@@ -226,6 +250,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
   }
   $('tune').onclick = () => {
     if (!toggleMenu('tune', 'preferences')) return
+    $('modelTitle').textContent = chat.messages.length ? '下一轮模型' : '对话模型'
     $('modelConnection').textContent = defaults.connection ? providerNote(defaults.connection) : ''
     models.reset(chat.model || defaults.model || '')
     models.load()
@@ -321,7 +346,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
   $('conversation').addEventListener('scroll', placeMenu)
 
   return {
-    closeMenus, setText, reloadDefaults,
+    closeMenus, setText, reloadDefaults, confirmEnhanced,
     get text() { return box.value },
     focus: () => box.focus(),
     render(current, profiles, projects, running) {
@@ -349,7 +374,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
       $('project').querySelector('span').textContent = linked ? chat.project
         ? chat.project.name + (more ? ' +' + more : '') : '选择项目目录' : '重新选择 · ' + chat.project.name
       $('project').title = projects.path(chat.project) || '选择工作目录，启用文件编辑和终端命令'
-      $('choicesTitle').textContent = chat.messages.length ? '切换配置将开启新对话' : '选择 CLI 配置'
+      $('choicesTitle').textContent = chat.messages.length ? '切换 CLI 配置会新建对话' : '选择 CLI 配置'
       $('profileHint').hidden = valid
       $('profileHint').textContent = profiles.length ? '原配置不可用，请选择其他配置。' : '没有可用配置，请刷新重试。'
       $('profileList').replaceChildren(...profiles.map(name => profileOption(name, profiles, chat.profile === name, chooseProfile)))
@@ -367,7 +392,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
         ? '仅聊天 · 不访问本机文件或终端'
         : mode === 'workspace' ? (more ? (more + 1) + ' 个工作目录' : '工作区') + ' · 可编辑文件和运行命令'
           : mode === 'ask' ? '额外路径需审批 · 授权最多持续一轮'
-            : '可读取用户目录 · 工作区外写入需审批'
+            : chat.enhancedRoute ? '可读取用户目录 · 工作区外写入需审批' : '首次发送前确认增强访问'
       updateSend()
       resize()
       placeMenu()

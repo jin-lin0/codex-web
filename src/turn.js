@@ -4,7 +4,20 @@ import { projectActivity } from './activity.js'
 
 const timeoutMs = 10 * 60 * 1000
 
-export function runTurn(session, prompt, effort, emit) {
+// turn/start retains overrides on the thread. In particular, effort: null
+// keeps the previous effort. Only resetting the mode's reasoning_effort
+// restores an unspecified CLI default after a temporary choice.
+function turnOptions({ model, effort }, previous) {
+  if (!effort && previous?.effort && model) {
+    return { collaborationMode: { mode: 'default', settings: {
+      model, reasoning_effort: null, developer_instructions: null
+    } } }
+  }
+  return { ...(model && model !== previous?.model ? { model } : {}),
+    ...(effort && effort !== previous?.effort ? { effort } : {}) }
+}
+
+export function runTurn(session, prompt, options, emit) {
   const { rpc, threadId } = session
   return new Promise((resolve, reject) => {
     const messages = new Map()
@@ -91,7 +104,7 @@ export function runTurn(session, prompt, effort, emit) {
       }
     }
     rpc.call('turn/start', { threadId, input: [{ type: 'text', text: prompt, text_elements: [] }],
-      ...(effort ? { effort } : {}) }, 'Codex 拒绝了本次请求，请检查模型和推理强度。')
+      ...turnOptions(options, session.lastOptions ?? session.info) }, 'Codex 拒绝了本次请求，请检查模型和推理强度。')
       .then(result => { turnId = result.turn.id })
       .catch(fail)
   })

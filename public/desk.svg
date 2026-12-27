@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="204" height="116" viewBox="0 0 102 58" fill="none" shape-rendering="crispEdges">
+  <style>
+    .edge{fill:#352b27}.glint{fill:#ffb165}.case{fill:#ff8148}.side{fill:#dc542a}.key{fill:#fff5dc}
+  </style>
+  <!-- A tiny desktop terminal, drawn on a two-pixel grid. -->
+  <ellipse cx="51" cy="52" rx="34" ry="2.5" fill="#a26837" opacity=".13"/>
+  <path fill="#be8d68" opacity=".22" d="M9 51h11v1H9zm72 0h12v1H81zM22 54h49v1H22z"/>
+  <path class="glint" d="M18 14h2v3h3v2h-3v3h-2v-3h-3v-2h3zm63 9h1v2h2v1h-2v2h-1v-2h-2v-1h2z"/>
+  <path class="case" d="M78 3h2v3h3v2h-3v3h-2V8h-3V6h3zM19 32h2v2h-2zM86 36h2v2h-2zM21 8h1v1h-1z"/>
+  <path class="edge" d="M32 5h31v1h4v1h3v2h2v3h1v24h-1v3h-2v2h-4v2H36v-1h-4v-1h-3v-2h-2V10h1V8h2V6h2z"/>
+  <path class="side" d="M59 8h7v1h3v2h2v25h-1v2h-3v1h-6z"/>
+  <path fill="#f96935" d="M64 10h3v2h2v24h-2v1h-3z"/>
+  <path class="case" d="M31 9h2V7h26v1h2v2h2v28h-2v2H32v-1h-2v-2h-1V11h2z"/>
+  <path class="glint" d="M31 9h2V7h26v1h2v2H34v1h-3v19h-2V11h2z"/>
+  <path fill="#ffdda0" d="M34 8h16v1H34zm-4 4h1v5h-1z"/>
+  <path class="side" d="M31 34h29v-3h3v7h-2v2H32v-1h-2v-2h-1v-6h2z"/>
+  <path class="edge" d="M34 12h24v1h2v2h1v15h-1v2h-2v1H34v-1h-2v-2h-1V15h1v-2h2z"/>
+  <path fill="#20272a" d="M35 14h22v1h2v15h-2v1H35v-1h-2V15h2z"/>
+  <path fill="#384043" d="M35 14h22v1h1v1H37v1h-2v6h-2v-8h2z"/>
+  <path fill="#fff9ea" d="M39 18h2v2h2v2h2v2h-2v2h-2v2h-2v-3h2v-1h1v-2h-1v-1h-2z"/>
+  <path class="glint" d="M47 26h7v2h-7z"/>
+  <path class="edge" d="M65 15h4v1h-4zm0 3h4v1h-4zm0 3h4v1h-4zM33 36h7v1h-7zm20-1h6v3h-6z"/>
+  <path fill="#abf1b5" d="M54 36h3v1h-3z"/>
+  <path class="edge" d="M61 42h11v-2h3v-1h5v1h2v2h1v3h-2v-3h-2v-1h-3v1h-3v2H61z"/>
+  <path class="edge" d="M26 43h33v1h2v2h2v2h2v5H21v-5h1v-2h2v-2h2z"/>
+  <path fill="#ce9162" d="M23 49h40v2H23z"/>
+  <path class="key" d="M27 45h31v1h2v2h2v1H24v-1h1v-2h2z"/>
+  <path fill="#945638" d="M28 46h2v1h-2zm4 0h2v1h-2zm4 0h2v1h-2zm4 0h2v1h-2zm4 0h2v1h-2zm4 0h2v1h-2zm4 0h2v1h-2zm4 0h2v1h-2zm-30 2h4v1h-4zm6 0h2v1h-2zm4 0h13v1H36zm15 0h2v1h-2zm4 0h5v1h-5z"/>
+  <path class="edge" d="M74 44h9v1h2v2h1v4H71v-4h1v-2h2z"/>
+  <path class="key" d="M75 46h6v1h2v2H73v-2h2z"/>
+  <path fill="#de9d69" d="M75 46h2v2h-2zm5 2h4v1h-4z"/>
+</svg>

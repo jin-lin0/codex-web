@@ -1,0 +1,219 @@
+export const $ = id => document.getElementById(id)
+
+const paths = {
+  key:'M14 13a6 6 0 1 0-3-3l-8 8v3h4v-3h3v-3h2ZM17 7h.01',
+  fileCode:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M10 12l-3 3 3 3m4-6 3 3-3 3',
+  external:'M14 4h6v6M20 4 9 15M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5',
+  folder:'M3 6a2 2 0 0 1 2-2h4l2.5 2.8H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
+  compose:'m15 5 4 4M5 19l4.5-1L21 6.5 17.5 3 6 14.5 5 19ZM12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7',
+  terminal:'M4 6l6 6-6 6m8 0h8',
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
+  alert:'M12 8v5m0 3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+  arrow:'M5 12h14m-6-6 6 6-6 6',
+  panel:'M5 3.5h14A2.5 2.5 0 0 1 21.5 6v12a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 18V6A2.5 2.5 0 0 1 5 3.5ZM9 4v16',
+  plus:'M12 4v16M4 12h16', x:'M6 6l12 12M6 18 18 6',
+  search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2.2 5.3L21 21',
+  shield:'M12 2.5c2.6 2 5.6 3 8 3.3v5c0 5.1-3.3 8.7-8 10.7-4.7-2-8-5.6-8-10.7v-5C6.4 5.5 9.4 4.5 12 2.5ZM8.7 12l2.2 2.3 4.7-5',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 4v3',
+  sliders:'M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm7 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
+  cube:'m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5',
+  up:'M12 20V4m-7 7 7-7 7 7', down:'M12 4v16m-7-7 7 7 7-7', chevron:'m6 9 6 6 6-6',
+  stop:'M6 6h12v12H6z', check:'m4 12 5.5 5.5L20 7',
+  code:'m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+  bug:'M6.5 10h11v5a5.5 5.5 0 0 1-11 0ZM9 10V8a3 3 0 0 1 6 0v2M9 5 7 3m8 2 2-2M3 8l3.5 3.5M3 14h3.5M3 20l4-3m14-9-3.5 3.5M21 14h-3.5M21 20l-4-3M12 15v5',
+  compare:'M3 7h18m-5-5 5 5-5 5m5 5H3l5-5m-5 5 5 5',
+  list:'M9 6h12M9 12h12M9 18h12M3 5l1 1.5L6 4m-3 7 1 1.5L6 10m-3 7 1 1.5L6 16',
+  chat:'M20.5 14.5a4 4 0 0 1-4 4h-7l-5 3v-4a4 4 0 0 1-1.5-3V7a4 4 0 0 1 4-4h9.5a4 4 0 0 1 4 4Z',
+  edit:'M15 5l4 4M4 20l4.5-1L21 6.5 17.5 3 5 15.5 4 20Z',
+  trash:'M3 6h18M9 6V3h6v3m-9 0 1 15h10l1-15M10 10v7m4-7v7',
+  copy:'M9 9h12v12H9zM15 6V3H3v12h3',
+  refresh:'M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6m-5 4a8 8 0 0 0 14 3l3-3m0 6v-6h-6',
+  moon:'M20.7 14A9 9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z',
+  sun:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-4-10v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5'
+}
+
+export function el(tag, className, text) {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text != null) node.textContent = text
+  return node
+}
+
+export function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+  const path = document.createElementNS(svg.namespaceURI, 'path')
+  for (const [key, value] of Object.entries({viewBox:'0 0 24 24', fill:name === 'stop' ? 'currentColor':'none',
+    stroke:'currentColor', 'stroke-width':'1.75','stroke-linecap':'round','stroke-linejoin':'round',
+    'aria-hidden':'true',class:'icon'})) svg.setAttribute(key,value)
+  path.setAttribute('d', paths[name])
+  svg.append(path)
+  return svg
+}
+
+export function avatar(name, profiles) {
+  const index = name === 'default' ? 0 : 1 + Math.max(0, profiles.filter(p => p !== 'default').indexOf(name)) % 5
+  return el('b', 'avatar c' + index, name.slice(0, 1).toUpperCase())
+}
+
+export function profileOption(name, profiles, selected, choose) {
+  const b = el('button', 'option')
+  b.type = 'button'
+  b.title = name
+  b.append(avatar(name, profiles), el('span', 'name', name))
+  b.setAttribute('aria-pressed', String(selected))
+  if (selected) {
+    b.classList.add('selected')
+    b.append(icon('check'))
+  }
+  b.onclick = () => choose(name)
+  return b
+}
+
+export function button(name, title, fn, label = '') {
+  const b = el('button')
+  b.type = 'button'
+  b.title = title
+  b.setAttribute('aria-label', title)
+  b.append(icon(name))
+  if (label) b.append(label)
+  b.onclick = fn
+  return b
+}
+
+export function copyButton(text, showLabel = false) {
+  const label = showLabel ? '复制代码' : ''
+  const b = button('copy', label || '复制', async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      b.replaceChildren(icon('check'), showLabel ? '已复制' : '')
+    } catch { b.textContent = '请手动复制' }
+    setTimeout(() => b.replaceChildren(icon('copy'), label), 1600)
+  }, label)
+  return b
+}
+
+// Render a small Markdown subset only via DOM text nodes. No HTML or external image loads.
+function inline(node, text) {
+  const tokens = /\x60([^\x60\n]+)\x60|\*\*([^*\n]+)\*\*|\[([^\]\n]{1,280})\]\((https?:\/\/[^\s()]{1,2048})\)/gi
+  let last = 0
+  for (const match of text.matchAll(tokens)) {
+    node.append(text.slice(last, match.index))
+    if (match[1]) node.append(el('code','',match[1]))
+    else if (match[2]) node.append(el('strong','',match[2]))
+    else {
+      const a = el('a', '', match[3])
+      a.href = match[4]
+      a.target = '_blank'
+      a.rel = 'noreferrer noopener'
+      node.append(a)
+    }
+    last = match.index + match[0].length
+  }
+  node.append(text.slice(last))
+}
+
+function cells(line) { return line.trim().replace(/^\||\|$/g,'').split('|').map(s=>s.trim()) }
+
+export function markdown(text) {
+  const out = document.createDocumentFragment()
+  if (text.length > 300000) {
+    out.append(el('div','plain',text))
+    return out
+  }
+  const lines = text.split(/\r?\n/)
+  let block = null
+  for (let i=0; i<lines.length; i++) {
+    const line = lines[i]
+    if (!line.trim()) { block = null; continue }
+    const fence = line.match(/^\s*(\x60{3,}|~{3,})(.*)/)
+    const heading = line.match(/^ *(#{1,6})\s+(.+)/)
+    const bullet = line.match(/^\s*([-+*]|\d{1,8}[.)])\s+(.+)/)
+    if (fence) {
+      const code = []
+      while (++i < lines.length && !lines[i].trimStart().startsWith(fence[1])) code.push(lines[i])
+      const wrapper = el('div', 'code-block')
+      const source = code.join('\n')
+      const header = el('header','',fence[2].trim().slice(0,30) || '代码')
+      header.append(copyButton(source, true))
+      const pre = el('pre')
+      pre.append(el('code', '', source))
+      wrapper.append(header, pre)
+      out.append(wrapper)
+      block = null
+    } else if (line.includes('|') && lines[i+1]?.includes('|') && cells(lines[i+1]).every(s=>/^:?-{3,}:?$/.test(s))) {
+      const wrap = el('div', 'table-wrap')
+      const table = el('table')
+      const row = (value, tag) => {
+        const tr = el('tr')
+        for (const cell of cells(value)) {
+          const td = el(tag)
+          inline(td, cell)
+          tr.append(td)
+        }
+        table.append(tr)
+      }
+      row(line,'th')
+      i++
+      while (lines[i+1]?.includes('|')) row(lines[++i],'td')
+      wrap.append(table)
+      out.append(wrap)
+      block = null
+    } else if (heading) {
+      const h = el('h' + Math.min(heading[1].length + 1, 4))
+      inline(h, heading[2])
+      out.append(h)
+      block = null
+    } else if (/^ *(?:-{3,}|\*{3,})\s*$/.test(line)) {
+      out.append(el('hr'))
+      block = null
+    } else if (bullet) {
+      const tag = /^\d/.test(bullet[1]) ? 'ol' : 'ul'
+      if (block?.localName !== tag) {
+        block = el(tag)
+        if (tag === 'ol') block.start = parseInt(bullet[1],10)
+        out.append(block)
+      }
+      const li = el('li')
+      inline(li,bullet[2])
+      block.append(li)
+    } else {
+      const tag = line.startsWith('>') ? 'blockquote' : 'p'
+      if (block?.localName !== tag) {
+        block = el(tag)
+        out.append(block)
+      } else block.append(el('br'))
+      inline(block, line.replace(/^> ?/,''))
+    }
+  }
+  return out
+}
+
+export function messageNode(item, profile, retry) {
+  const assistant = item.role === 'assistant'
+  const node = el('article','message ' + item.role)
+  const body = el('div','body')
+  if (assistant) {
+    const meta = el('div','msg-meta')
+    const image = el('img')
+    image.src = '/icon.svg'
+    image.alt = ''
+    const summary = [profile, item.provider, item.model, item.effort].filter(Boolean).join(' · ')
+    meta.append(image, 'Codex', el('small','',summary))
+    node.append(meta)
+    body.append(markdown(item.text))
+  } else body.textContent = item.text
+  node.append(body)
+  if (item.error) node.append(el('p','error',item.error))
+  const buttons = el('div', 'actions')
+  if (item.text) buttons.append(copyButton(item.text))
+  if (item.stopped) buttons.append(el('small','','已停止'))
+  if (retry && (item.stopped || item.error)) {
+    const label = item.needsNewChat ? '新建对话' : '重试'
+    const again = button(item.needsNewChat ? 'compose' : 'refresh',label,retry,label)
+    again.className = 'retry'
+    buttons.append(again)
+  }
+  if (item.usage) buttons.append(el('small','',item.usage.toLocaleString()+' tokens'))
+  node.append(buttons)
+  return node
+}

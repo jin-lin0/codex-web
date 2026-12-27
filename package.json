@@ -1,0 +1,12 @@
+{
+  "name": "codex-web",
+  "version": "1.0.0",
+  "description": "本机 Codex CLI 对话与 codex-profile 配置管理",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22.4" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  }
+}

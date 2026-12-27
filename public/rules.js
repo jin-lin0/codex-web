@@ -1,0 +1,35 @@
+// Shared by browser controls and server validation. The server always validates again.
+export const limits = Object.freeze({ prompt: 64000, context: 100000, turns: 40 })
+export const permissionModes = Object.freeze({
+  chat: '仅聊天', workspace: '工作区模式', ask: '按需审批', enhanced: '增强访问'
+})
+export function defaultMode(project) { return project ? 'workspace' : 'chat' }
+export function profileName(value) {
+  return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,200}$/.test(value)
+}
+export const effortText = Object.freeze({
+  none: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高',
+  max: '最高', ultra: '超高', persistent: '持续'
+})
+
+export function providerNote({id,host}) {
+  const domain = host?.replace(/^https?:\/\//, '')
+  if (id === 'openai') return domain ? 'CLI 内置 · ' + domain : 'CLI 内置'
+  return domain || '自定义 · ' + id
+}
+
+export function modelName(name) {
+  return typeof name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_./:+-]{0,119}$/.test(name)
+    && !/^(sk-|bearer|ghp_|eyJ)/i.test(name)
+}
+
+export function relayUrl(value) {
+  if (typeof value !== 'string' || value.length > 512 || !/^https?:\/\/[^\s\\@?#]+$/i.test(value)
+    || /(?:sk-|bearer|api[_-]?key|token=|%)/i.test(value)) return null
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return null
+    if (url.username || url.password || !/^\/[a-zA-Z0-9_./~-]*$/.test(url.pathname)) return null
+    return url
+  } catch { return null }
+}

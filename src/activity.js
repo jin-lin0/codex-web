@@ -1,0 +1,73 @@
+import { projectPath } from './projects.js'
+
+// Tool arguments, output, diffs and RPC ids may all carry private content.
+// Project activity uses a small, fixed vocabulary and project-relative names.
+const commands = /^(?:git (?:status|diff|log|show|add|commit|restore|branch|checkout|switch)|(?:npm|pnpm|yarn|bun) (?:run (?:build|test|lint|dev)|test|build|install|lint)|node --test|cargo (?:build|test|check)|go (?:test|build)|pwd|ls|find|rg|grep|cat|head|tail|sed|wc|mkdir|cp|mv|rm|touch|git|npm|pnpm|yarn|bun|node|python3?|pytest|make|cargo|go|swift|xcodebuild|tsc|eslint)(?=\s|$)/
+const actions = { read: '读取文件', listFiles: '浏览目录', search: '搜索项目' }
+
+function commandName(item) {
+  const action = item.commandActions?.[0]
+  if (Object.hasOwn(actions, action?.type)) return actions[action.type]
+  return String(action?.command || '').trimStart().match(commands)?.[0] || '终端命令'
+}
+
+function counts(diff, kind) {
+  if (typeof diff !== 'string' || diff.length > 500000) return {}
+  if (kind !== 'update') {
+    const lines = (diff.match(/\n/g)?.length ?? 0) + (diff && !diff.endsWith('\n') ? 1 : 0)
+    return kind === 'add' ? { added: lines, removed: 0 } : { added: 0, removed: lines }
+  }
+  let added = 0, removed = 0, hunk = false
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('@@')) hunk = true
+    if (line.startsWith('+') && (hunk || !line.startsWith('+++ '))) added++
+    if (line.startsWith('-') && (hunk || !line.startsWith('--- '))) removed++
+  }
+  return { added, removed }
+}
+
+function fileSummary(change, root) {
+  const kind = change?.kind?.type
+  const path = projectPath(root, change?.path)
+  const move = change?.kind?.move_path ?? change?.kind?.movePath
+  const to = move == null ? '' : projectPath(root, move)
+  if (!['add', 'update', 'delete'].includes(kind) || !path || path === '.' || path.length > 240
+    || to === null || to.length > 240) return { kind: 'hidden' }
+  return { kind, path, to, ...counts(change.diff, kind) }
+}
+
+export function projectActivity(root, emit) {
+  const ids = new Map()
+  return (method, event) => {
+    const item = event.item
+    if (!['item/started', 'item/completed'].includes(method) || typeof item?.id !== 'string') return
+    const command = item.type === 'commandExecution'
+    if (!command && item.type !== 'fileChange') return
+    if (!ids.has(item.id)) {
+      if (ids.size >= 80) {
+        if (ids.size === 80) {
+          ids.set(item.id, 80)
+          emit({ type: 'step', index: 80, step: { kind: 'limit' } })
+        }
+        return
+      }
+      ids.set(item.id, ids.size)
+    }
+    const index = ids.get(item.id)
+    if (index === 80) return
+    const status = method === 'item/started' ? 'inProgress'
+      : ['completed', 'failed', 'declined'].includes(item.status) ? item.status : 'unknown'
+    const step = { kind: command ? 'command' : 'patch', status }
+    if (command) {
+      step.label = commandName(item)
+      if (Number.isSafeInteger(item.exitCode)) step.exitCode = item.exitCode
+    } else {
+      const files = Array.isArray(item.changes) ? item.changes : []
+      step.files = files.slice(0, 12).map(change => fileSummary(change, root))
+      step.total = files.length
+    }
+    const duration = item.durationMs ?? (item.completedAtMs - item.startedAtMs)
+    if (status !== 'inProgress' && Number.isSafeInteger(duration) && duration >= 0) step.duration = duration
+    emit({ type: 'step', index, step })
+  }
+}

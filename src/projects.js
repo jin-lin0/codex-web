@@ -73,6 +73,10 @@ async function identify(path) {
   } catch { throw new WebError(unavailable) }
 }
 
+export async function isCurrentProject(path, id) {
+  return !!id && await identify(path).catch(()=>null) === id
+}
+
 function title(value) {
   check(typeof value==='string' && value.trim() && value.length<=100 && !unsafePath.test(value),'项目名应为 1 至 100 个可见字符。')
   return value.trim()
@@ -263,7 +267,7 @@ export class Projects {
     if (!id) return null
     await this.#load()
     const project = this.#roots.get(id)
-    if (!project || await identify(project.path).catch(() => null) !== id) {
+    if (!project || !await isCurrentProject(project.path,id)) {
       this.#roots.delete(id)
       throw new WebError('项目目录已失效，请重新选择原目录后继续。', 409, 'projectExpired')
     }

@@ -2,7 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { readdir, realpath, writeFile } from 'node:fs/promises'
+import { link, mkdir, readdir, realpath, rename, symlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { join } from 'node:path'
 import { readEvents } from '../public/api.js'
 import { fixture, client, toolAction } from './fixture.js'
@@ -11,6 +13,102 @@ import { chromePath } from '../src/chrome.js'
 import { browserCheck } from '../src/browser.js'
 
 const chromium={skip:!chromePath() && '需要安装 Chrome 或设置 CHROME_PATH',timeout:45000}
+
+async function viteFixture(t) {
+  const app=await fixture()
+  t.after(()=>app.close())
+  const {api}=await client(app)
+  const home=await realpath(app.home)
+  const paths=[join(home,'my project'),join(home,'shared')]
+  const [root,extra]=paths
+  const ids=[]
+  for (const path of paths) {
+    await mkdir(path)
+    ids.push((await api('project',{path})).project.id)
+  }
+  const store=join(root,'node_modules/.pnpm/example@1.0/node_modules/example')
+  await mkdir(store,{recursive:true})
+  await symlink(store,join(root,'node_modules/example'))
+  const module=join(root,'node_modules/example/index.js')
+  const style=join(extra,'样式.css')
+  const component=join(root,'App.vue')
+  const secret=join(root,'.env.production')
+  const outside=join(home,'outside.js')
+  for (const path of [module,style,component,secret,outside]) await writeFile(path,'fixture')
+  const project={browserTool:true,paths,ids,cliPid:process.pid,webPort:Number(new URL(app.url).port)}
+  const asset=path=>'/@fs'+encodeURI(path)
+  return {project,asset,root,extra,component,style,module,secret,outside,origin:app.address}
+}
+
+test('Vite 资源验证已挂载目录、真实路径和文件身份，不允许跨目录链接与路径重编码',async t=>{
+  const {project,asset,root,component,module,style,secret,outside,origin}=await viteFixture(t)
+  const signal=new AbortController().signal
+  const access=await pageAccess(pageURL(origin),project,signal)
+  const request=(path,type='Script')=>access.resource(origin+path,type)
+  const vue=await request(asset(component)+'?vue&type=script&lang.ts')
+  assert.equal(vue.url.search,'?vue&type=script&lang.ts')
+  await vue.verify()
+  await (await request('/@fs/'+encodeURI(style),'Stylesheet')).verify()
+  await (await request(asset(module)+'?v=abc123')).verify()
+  const alias=join(root,'linked.js')
+  await symlink(outside,alias)
+  await symlink(secret,join(root,'safe.js'))
+  await link(secret,join(root,'other.js'))
+  for(const path of [asset(secret),asset(alias),asset(outside),asset(root),asset(join(root,'safe.js')),
+    asset(join(root,'other.js')),asset(join(root,'missing.js')),asset(root)+'/%2e%2e/outside.js',
+    asset(root)+'/%252eenv',asset(root)+'/%2eenv.production',asset(root)+'%2fApp.vue',
+    asset(root)+'/App.vue%3Ffake.js','/%40fs'+encodeURI(component),'/prefix'+asset(component)]) {
+    await assert.rejects(request(path),path)
+  }
+  await assert.rejects(request(asset(component),'Document'))
+  assert.throws(()=>pageURL(origin+asset(component)))
+  await assert.rejects(access.resource('http://localhost:'+new URL(origin).port+asset(component),'Script'))
+  const noProject=await pageAccess(pageURL(origin),{cliPid:process.pid},signal)
+  await assert.rejects(noProject.resource(origin+asset(module),'Script'))
+  await rename(component,component+'.old')
+  await writeFile(component,'replacement')
+  await assert.rejects(vue.verify(),/变化/)
+  await rename(root,root+'-old')
+  await mkdir(root)
+  await writeFile(component,'new root')
+  await assert.rejects(request(asset(component)),/目录已变化/)
+})
+
+test('浏览器加载 Vite 转换的 Vue 模块、依赖和附加目录 CSS，未授权请求不会发往开发服务',chromium,async t=>{
+  const {project,asset,component,module,style,secret,outside}=await viteFixture(t)
+  const seen=[]
+  const server=createServer((req,res)=>{
+    seen.push(req.url)
+    const send=(type,body)=>res.writeHead(200,{'Content-Type':type+'; charset=utf-8'}).end(body)
+    if (req.url==='/') return send('text/html',`
+      <!doctype html><link rel="icon" href="data:,"><link rel="stylesheet" href="${asset(style)}">
+      <script type="module" src="${asset(component)}?t=123"></script>
+      <script src="${asset(secret)}"></script><script src="/redirect"></script>
+      <button id="go">Waiting</button>`)
+    if (req.url==='/redirect') return res.writeHead(302,{location:asset(outside)}).end()
+    if (req.url===asset(style)) return send('text/css','button{width:133px}')
+    if (req.url===asset(component)+'?t=123') return send('text/javascript',`
+      import {label} from "${asset(module)}?v=1"
+      const btn=document.querySelector('#go')
+      btn.onclick=()=>{btn.textContent=label}`)
+    if (req.url===asset(module)+'?v=1') return send('text/javascript','export const label="渲染通过"')
+    res.writeHead(404).end()
+  })
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(()=>new Promise(resolve=>server.close(resolve)))
+  const url='http://127.0.0.1:'+server.address().port+'/'
+  const result=await browserCheck({url,actions:[{type:'click',selector:'#go'}],selectors:['#go']},project,new AbortController().signal)
+  const page=JSON.parse(result.contentItems[0].text)
+  assert.equal(result.success,true)
+  assert.equal(page.text,'渲染通过')
+  assert.equal(page.elements[0].width,133)
+  assert.ok(seen.includes(asset(module)+'?v=1'))
+  assert.ok(seen.includes('/redirect'))
+  assert.ok(!seen.includes(asset(secret)) && !seen.includes(asset(outside)))
+  assert.match(result.contentItems[0].text,/受保护/)
+  assert.doesNotMatch(result.contentItems[0].text,/\.env\.production|outside\.js|desk-fixture-/)
+})
 
 test('允许公网 HTTP(S) 页面和资源，拒绝私网解析和公网到本地的跳转',async()=>{
   for (const value of ['https://example.org/demo','http://example.org','https://[2606:4700:4700::1111]/']) {

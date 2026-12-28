@@ -41,7 +41,7 @@ function options(args,project) {
     if (step.type==='press') check(typeof step.value==='string' && Object.hasOwn(keys,step.value))
   }
   const page=url===undefined ? null : pageURL(url,project.webPort)
-  return {width,height,mobile,steps,selectors,waitMs,screenshot,source:{url:page,webPort:project.webPort,
+  return {width,height,mobile,steps,selectors,waitMs,screenshot,source:{url:page,
     html:html || '<!doctype html><meta charset="utf-8"><title>Canvas & WebGL 2</title>'}}
 }
 

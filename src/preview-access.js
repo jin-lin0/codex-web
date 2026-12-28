@@ -1,15 +1,20 @@
 import { execFile } from 'node:child_process'
 import { lookup } from 'node:dns/promises'
 import { existsSync } from 'node:fs'
+import { lstat, realpath } from 'node:fs/promises'
 import { BlockList, isIP } from 'node:net'
 import { networkInterfaces } from 'node:os'
-import { isAbsolute, relative, sep } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { check } from './validation.js'
+import { isCurrentProject, projectPath } from './projects.js'
 
 const execute=promisify(execFile)
 const lsof=['/usr/sbin/lsof','/usr/bin/lsof'].find(path=>existsSync(path))
 const loopback=new Set(['localhost','127.0.0.1','[::1]'])
+const vitePrefix='/@fs/'
+const assets=new Set(['Script','Stylesheet','Image','Font','Media','Fetch','XHR','Manifest','Other'])
+const privateAsset=/(?:^|\/)(?:\.config|\.azure|\.password-store|\.pypirc|\.yarnrc\.yml|id_dsa|id_ecdsa|[^/]+\.keystore)(?:\/|$)/i
 const restricted=/(?:^|\/)(?:@fs|\.env[^/]*|\.git|\.ssh|\.codex[^/]*|\.aws|\.gnupg|\.npmrc|\.kube|\.docker|\.netrc|\.git-credentials|auth\.json|credentials(?:\.json)?|tokens?\.(?:txt|json)|secrets\.json|id_rsa|id_ed25519|[^/]+\.(?:pem|key|p12|pfx|p8|jks|kdbx))(?:\/|$)/i
 
 const special=new BlockList()
@@ -28,7 +33,7 @@ export function publicAddress(address) {
   return isIP(address)===6 && global6.check(address,'ipv6') && !special.check(address,'ipv6')
 }
 
-export function pageURL(value,webPort) {
+function parseURL(value,webPort,allowAsset) {
   check(typeof value==='string' && value.length<=8192 && !/[\s\\\x00-\x1f]/.test(value),'网页地址无效。')
   const url=URL.parse(value)
   check(url && ['http:','https:'].includes(url.protocol) && !url.username && !url.password,
@@ -37,7 +42,11 @@ export function pageURL(value,webPort) {
     check(Number(url.port)>=1024 && Number(url.port)!==webPort,'不能访问此本机端口。')
     let path
     try { path=decodeURIComponent(url.pathname) } catch {}
-    check(path && !/[\x00-\x1f%\\]/.test(path) && !restricted.test(path),'不允许预览此资源。')
+    check(path && !/[\x00-\x1f\x7f%\\]/.test(path),'不允许预览此资源。')
+    if (allowAsset && url.pathname.startsWith(vitePrefix)) {
+      check(!/%2f/i.test(url.pathname) && !/[?#]/.test(path) && !restricted.test(path.slice(vitePrefix.length-1)),
+        'Vite 资源路径受保护或编码无效。')
+    } else check(!restricted.test(path),'不允许预览此资源。')
   } else {
     const host=url.hostname.replace(/^\[|\]$/g,'')
     const valid=isIP(host) ? publicAddress(host) :
@@ -45,6 +54,37 @@ export function pageURL(value,webPort) {
     check(valid,'仅支持公开网站或当前项目的本地页面。')
   }
   return url
+}
+
+// Never turn a top-level URL into a file reader. Only subresources of a
+// verified local page can enter the Vite branch below.
+export function pageURL(value,webPort) {
+  return parseURL(value,webPort,false)
+}
+
+async function viteIdentity(url,project) {
+  // Vite emits both /@fs/Users/... and /@fs//Users/... on macOS.
+  const raw=decodeURIComponent(url.pathname.slice(vitePrefix.length))
+  const path=raw.startsWith('/') ? raw : '/'+raw
+  const denied='Vite 资源不在已授权项目内或属于受保护路径。'
+  check(path===resolve(path),denied)
+  function rootIndex(file) {
+    check(!restricted.test(file) && !privateAsset.test(file),denied)
+    const index=project.paths?.findIndex(root=>projectPath(root,file)!==null) ?? -1
+    check(index>=0 && project.ids?.[index],denied)
+    return index
+  }
+  // Bound both the requested path and the resolved pnpm/symlink destination.
+  const source=rootIndex(path)
+  const confirm=async index=>check(await isCurrentProject(project.paths[index],project.ids[index]),'项目目录已变化，请重新确认。')
+  await confirm(source)
+  const target=await realpath(path).catch(()=>null)
+  check(target,'Vite 资源不存在或无法访问。')
+  const destination=rootIndex(target)
+  if (destination!==source) await confirm(destination)
+  const info=await lstat(target,{bigint:true}).catch(()=>null)
+  check(info?.isFile() && info.nlink===1n,'Vite 资源必须是未共享的普通文件。')
+  return [target,info.dev,info.ino,info.ctimeNs].join(':')
 }
 
 // Resolve once per browser run. Only the verified numeric addresses are used
@@ -133,6 +173,15 @@ export async function pageAccess(entry,project,signal) {
     }
     return cache.get(url.hostname)
   }
+  async function resource(value,type) {
+    const url=parseURL(value,project.webPort,local && assets.has(type))
+    const addresses=await hosts(url)
+    if (!local || !url.pathname.startsWith(vitePrefix)) return {url,addresses}
+    const identity=await viteIdentity(url,project)
+    return {url,addresses,verify:async()=>{
+      check(await viteIdentity(url,project)===identity,'Vite 资源加载期间文件已变化。')
+    }}
+  }
   if (!local) await hosts(entry)
-  return {local,hosts}
+  return {local,hosts,resource}
 }

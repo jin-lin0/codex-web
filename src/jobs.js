@@ -148,19 +148,20 @@ export class Jobs {
         check(end,'任务连接已关闭。',409)
         // A goal may span many CLI threads. Ordinary requests retain the single
         // follow-up guard. Only an explicit Web request can create a goal.
-        const continuing = job.goal && ['continue','review'].includes(end.stats.goal.state)
+        const state=job.goal && end.stats.goal.state
+        const continuing = ['continue','review','handoff'].includes(state)
         const automatic = !job.queue.length && (continuing || (end.continueTask && !job.automatic))
         if ((!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
           job.publish({...end,unsent:job.queue.map(item=>item.text)})
           break
         }
         if (!continuing) job.goal=null
-        if (job.goal) job.goal.step=automatic ? (job.goal.review?'review':'continue') : undefined
+        if (job.goal) job.goal.step=automatic ? state : undefined
         const text = job.goal?.step ? job.goal.next() : automatic
           ? '【网页自动交接】请核对工作区和交接摘要，继续本次尚未完成的工作，避免重复执行已完成的操作。'
           : job.queue.shift().text
         if (!automatic) job.goal?.update(text)
-        const goalHandoff = continuing && job.policy.auto && end.stats.calls >= job.policy.prepare
+        const goalHandoff = state==='handoff' || (state==='continue' && job.policy.auto && end.stats.calls>=job.policy.prepare)
         job.automatic = automatic
         job.body = {...job.body,prompt:text,revision:end.revision,route:job.ready.route,
           goalLimit:job.goal?.limit,handoff:!!(goalHandoff || end.continueTask)}

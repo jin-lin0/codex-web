@@ -335,7 +335,7 @@ export class Desk {
     }
     clearTimeout(session.timer)
     session.busy = true
-    session.interrupted = session.interrupting = false
+    session.interrupted = session.interrupting = session.forced = false
     session.continueTask = session.preparing = session.prepared = false
     session.capture = this.details.capture(profile,id)
     session.steers = []
@@ -461,7 +461,7 @@ export class Desk {
         if (project) checkpoint = bindThread(home,id,session).catch(()=>false)
       },signal)
       await checkpoint
-      if (goal) stats.goal=goal.finish(session.goalAnswer,session.interrupted || signal.aborted)
+      if (goal) stats.goal=goal.finish(session.goalAnswer,session.interrupted || signal.aborted,session.forced)
       session.lastOptions = options
       stats[callsKey] = stats.calls
       if (project) stats.nativeTotal = session.cliTotal
@@ -479,7 +479,7 @@ export class Desk {
       }
       if (this.#sessions.get(id) !== session) return
       // Release the native writer by default. A profile can opt into a short lease.
-      if (session.interrupted || !stored || (project && !policy.keepAlive)) stop()
+      if (session.interrupted || session.forced || !stored || (project && !policy.keepAlive)) stop()
       else {
         session.last = Date.now()
         session.busy = false

@@ -40,8 +40,9 @@ export class Goal {
     return {state,used:this.used,limit:this.limit}
   }
 
-  finish(answer,interrupted) {
+  finish(answer,interrupted,forced=false) {
     if (interrupted) return this.status('stopped')
+    if (forced) return this.status(this.used>=this.limit?'limit':'handoff')
     if (answer.state==='complete' || answer.state==='blocked') return this.status(answer.state)
     if (!answer.state && this.review) return this.status('unclear')
     this.review=!answer.state
@@ -55,6 +56,7 @@ export class Goal {
 
   next() {
     this.used++
+    if (this.step==='handoff') return '【网页强制交接】上个线程已到调用阈值。请先核对交接摘要、工作区和最后一步的实际结果，避免重复执行。已完成则验证并结束，否则继续未完成的工作。'
     return this.review
       ? '【网页目标核对】上轮未报告明确状态。只核对当前目标和已有结果，不重复执行。请给出完成、受阻或仍需继续的状态。'
       : '【网页目标续做】接着完成尚未完成的工作。先核对现状，避免重复操作，完成后验证结果。'

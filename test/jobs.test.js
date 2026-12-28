@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fixture, client, toolAction, replyText } from './fixture.js'
 import { readEvents } from '../public/api.js'
 import { handoff } from '../src/policy.js'
+import { goalReminder } from '../src/goal.js'
 import { Approvals } from '../src/approvals.js'
 
 async function setup(t,options={}) {
@@ -100,7 +101,7 @@ test('模型多次调用分别统计、交接摘要保留旧线程及首问前�
   const file=join(home,'config.toml')
   await writeFile(file,'developer_instructions = "fixture-dev-rule"\n'+await readFile(file,'utf8'))
   const {policy,version}=await api('policy',{profile:'demo'})
-  await api('policy',{profile:'demo',version,policy:{...policy,initial:'fixture-policy',auto:true,prepare:2,rotate:3,limit:5}})
+  await api('policy',{profile:'demo',version,policy:{...policy,initial:'fixture-policy',auto:true,prepare:2,force:3}})
   const a=await send('first actual task')
   assert.equal(a.done.stats.calls,3)
   assert.equal(a.done.usage,78)
@@ -144,6 +145,10 @@ test('策略隔离和版本检查，Pirten 的本地权限可以独立设置',as
   const initial=await api('policy',{profile:'pirten'})
   assert.equal(initial.policy.cliModels,true)
   assert.equal(initial.policy.auto,true)
+  assert.equal(initial.policy.prepare,80)
+  assert.equal(initial.policy.force,99)
+  assert.equal('limit' in initial.policy,false)
+  assert.equal('rotate' in initial.policy,false)
   assert.equal(initial.policy.disableApps,false)
   assert.equal(initial.policy.disableMcp,false)
   assert.equal(initial.policy.workspaceOnly,false)
@@ -156,7 +161,7 @@ test('策略隔离和版本检查，Pirten 的本地权限可以独立设置',as
   const current=await api('policy',{profile})
   assert.equal(current.policy.auto,false)
   const update={...current,profile,policy:{...current.policy,cliModels:true,promptLimit:1000}}
-  assert.equal((await post('policy',{...update,policy:{rotate:55}})).status,400)
+  assert.equal((await post('policy',{...update,policy:{force:55}})).status,400)
   await api('policy',update)
   assert.equal((await post('policy',update)).status,409)
   assert.equal((await stat(join(home,'web-policy.json'))).mode & 0o777,0o600)
@@ -182,6 +187,136 @@ test('主动问题只允许普通文本问答，回答后不可重放',()=>{
   assert.deepEqual(replies[1],{answers:{choice:{answers:['workspace']}}})
   assert.throws(()=>approvals.answer(id,['again']))
   assert.equal(events.at(-1).type,'resolved')
+})
+
+test('旧版默认阈值升级到 80/99，保留自定义数值，保存时移除旧字段',async t=>{
+  const {api,post,home}=await setup(t)
+  const path=join(home,'web-policy.json')
+  const profile='demo'
+  const old={auto:true,prepare:60,rotate:75,limit:100,keepAlive:7,initial:'do work'}
+  await writeFile(path,JSON.stringify(old))
+  const {policy,version}=await api('policy',{profile})
+  assert.deepEqual([policy.prepare,policy.force,policy.keepAlive,policy.initial],[80,99,7,'do work'])
+  assert.equal('limit' in policy || 'rotate' in policy,false)
+  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),old)
+  for (const thresholds of [{prepare:0},{prepare:99},{force:79},{force:10001},{force:98.5}]) {
+    assert.equal((await post('policy',{profile,version,policy:{...policy,...thresholds}})).status,400)
+  }
+  await api('policy',{profile,version,policy})
+  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),policy)
+  await writeFile(path,JSON.stringify({...old,prepare:55,rotate:85}))
+  const custom=(await api('policy',{profile})).policy
+  assert.deepEqual([custom.prepare,custom.force],[55,85])
+})
+
+test('目标到第 99 次时等待工具收尾，无标记也能交接，恢复历史保留目标和最后一次工具结果',async t=>{
+  const {api,app,send,index,key,home}=await setup(t,{respond(e){
+    if(e.n===1) return replyText(e,'上次任务')
+    if(e.n===2) return toolAction(e,'exec_command',{cmd:'pwd',login:false})
+    if(e.n===3) return toolAction(e,'exec_command',{cmd:'sleep 0.2 && printf finished',login:false})
+    if(e.payload.input.some(item=>item.role==='user' && JSON.stringify(item).includes('【网页强制交接】'))) {
+      return replyText(e,'工作已验证。\n【目标完成】')
+    }
+    return replyText(e,'未提供标记')
+  }})
+  const profile=key.profile
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  await send('之前的工作')
+  const saved=await index()
+  Object.assign(saved.stats,{nativeCalls:97,calls:97,rotate:75,limit:100})
+  await writeFile(join(home,'web-threads',key.id+'.json'),JSON.stringify(saved))
+  const old=await api('openChat',key)
+  assert.equal(old.stats.force,99)
+  assert.equal('limit' in old.stats || 'rotate' in old.stats,false)
+  const {events,done}=await send('继续核对工作',{goalLimit:3})
+  const steps=events.filter(e=>e.type==='step' && e.step.status==='completed')
+  assert.equal(steps.length,2)
+  assert.equal(steps.at(-1).step.exitCode,0)
+  const next=events.filter(e=>e.type==='next')
+  assert.equal(next.length,1,JSON.stringify(next))
+  assert.equal(next[0].end.stats.calls,99)
+  assert.equal(next[0].end.stats.goal.state,'handoff')
+  assert.equal(next[0].end.interrupted,false)
+  assert.equal(done.stats.goal.used,1)
+  assert.equal(done.stats.goal.state,'complete')
+  assert.equal(done.stats.segment,2)
+  assert.equal(done.stats.calls,1)
+  assert.deepEqual((await index()).previous,[saved.threadId])
+  assert.match(app.requests.at(-1).text,/继续核对工作/)
+  const opened=await api('openChat',key)
+  const before=opened.messages.at(-3)
+  assert.equal(before.goalState,'handoff')
+  assert.equal(before.stopped,undefined)
+  assert.equal(before.steps.at(-1).status,'completed')
+  assert.equal(opened.messages.at(-2).handoff,true)
+})
+
+test('目标前 79 次沿用原线程，80 次首次提醒，模型明确继续才提前交接',async t=>{
+  const {api,app,send,key,home,index}=await setup(t,{respond(e){
+    if(e.n===1) return replyText(e,'前一轮')
+    if(e.n<4) return replyText(e,'已核对 '+e.n+'\n【目标继续】')
+    if(e.n===4) return toolAction(e,'exec_command',{cmd:'pwd',login:false})
+    if(e.n===5) return replyText(e,'开始收尾。\n【目标继续】')
+    return replyText(e,'验证通过。\n【目标完成】')
+  }})
+  const profile=key.profile
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  await send('先前任务')
+  const saved=await index()
+  Object.assign(saved.stats,{nativeCalls:77,calls:77})
+  await writeFile(join(home,'web-threads',key.id+'.json'),JSON.stringify(saved))
+  const {events,done}=await send('执行新任务',{goalLimit:4})
+  assert.deepEqual(events.filter(e=>e.type==='ready').map(e=>e.stats.calls),[77,78,79,0])
+  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.end.stats.calls),[78,79,81])
+  assert.ok(app.requests.slice(0,4).every(r=>!r.text.includes(goalReminder)))
+  assert.ok(app.requests[4].text.includes(goalReminder))
+  assert.equal(done.stats.goal.state,'complete')
+  assert.equal(done.stats.goal.used,3)
+  assert.deepEqual((await index()).previous,[saved.threadId])
+})
+
+test('提醒后缺标记先在原线程核对，到强制阈值时已完成的目标不再续做',async t=>{
+  const {api,app,send,key,index}=await setup(t,{respond(e){
+    return replyText(e,e.n===1?'已提交检查':'验证通过。\n【目标完成】')
+  }})
+  const profile=key.profile
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true,prepare:1,force:2}})
+  const {events,done}=await send('完成检查',{goalLimit:4})
+  assert.equal(events.filter(e=>e.type==='next').length,1)
+  assert.equal(events.find(e=>e.type==='next').goalStep,'review')
+  assert.equal(app.requests.length,2)
+  assert.equal(done.stats.calls,2)
+  assert.equal(done.stats.goal.state,'complete')
+  assert.equal((await index()).previous,undefined)
+})
+
+test('强制交接点用户仍可停止工具，停止后不会换线程续做',async t=>{
+  const {api,post,app,job,body,key,index}=await setup(t,{respond(e){
+    if (e.n<=2) return toolAction(e,'exec_command',{cmd:e.n===1?'pwd':'sleep 3',login:false})
+    return replyText(e,'不应继续。\n【目标完成】')
+  }})
+  const profile=key.profile
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true,prepare:1,force:2}})
+  const events=[]
+  const res=await post('ask',{...body,prompt:'校验能否停止',goalLimit:2})
+  let stopping=false
+  for await (const event of readEvents(res.body)) {
+    events.push(event)
+    if (event.type==='step' && event.index===1 && event.step.status==='inProgress' && !stopping) {
+      stopping=true
+      await api('control',{...job,action:'stop'})
+    }
+  }
+  assert.equal(stopping,true)
+  assert.equal(events.at(-1).stats.goal.state,'stopped')
+  assert.equal(events.at(-1).interrupted,true)
+  assert.ok(!events.some(e=>e.type==='next'))
+  assert.equal(app.requests.length,2)
+  assert.equal((await index()).previous,undefined)
 })
 
 test('摘要长度受控，不保留原始工具输出、授权信息和常见密钥',()=>{
@@ -265,7 +400,7 @@ test('确有剩余工作的长任务在工具完成后仅自动续接一次', as
     return replyText(e,'已检查，下一步验证。\n【交接后继续】')
   }})
   const {policy,version}=await api('policy',{profile:'demo'})
-  await api('policy',{profile:'demo',version,policy:{...policy,auto:true,prepare:1,rotate:2,limit:4}})
+  await api('policy',{profile:'demo',version,policy:{...policy,auto:true,prepare:1,force:2}})
   const {events}=await send('continue work')
   assert.equal(events.filter(e=>e.type==='next').length,1,JSON.stringify(events.map(e=>e.type)))
   assert.equal(app.requests.length,4)
@@ -282,7 +417,7 @@ test('手动目标在两个安全点连续交接，完成即停，不影响下�
     return replyText(e,'普通回答。\n【目标继续】')
   }})
   const {policy,version}=await api('policy',{profile:key.profile})
-  await api('policy',{profile:key.profile,version,policy:{...policy,auto:true,prepare:1,rotate:5,limit:8}})
+  await api('policy',{profile:key.profile,version,policy:{...policy,auto:true,prepare:1,force:5}})
   const {events,done}=await send('执行三步验证',{goalLimit:4})
   assert.deepEqual(done.stats.goal,{state:'complete',used:2,limit:4})
   assert.equal(events.filter(e=>e.type==='next').length,2)

@@ -119,6 +119,8 @@ export class Approvals {
     this.#project = project
   }
 
+  get waiting() { return this.#pending.size>0 }
+
   observe(method, event) {
     if (method === 'serverRequest/resolved') {
       for (const [id, request] of this.#pending) {

@@ -286,9 +286,8 @@
           <fieldset class="row-group">
             <label class="switch-row">自动交接<input type="checkbox" role="switch" name="auto"></label>
             <div class="thresholds" id="thresholds" hidden>
-              <label title="工具运行时提醒模型收尾。目标未完成时在本轮结束后交接">交接提醒<input type="number" name="prepare" min="1" max="9998" required></label>
-              <label title="下一条消息将带着摘要创建新线程">切换次数<input type="number" name="rotate" min="2" max="9999" required></label>
-              <label title="服务商单次会话的参考调用上限">参考上限<input type="number" name="limit" min="3" max="10000" required></label>
+              <label title="提醒模型在当前步骤结束后整理进度">交接提醒<input type="number" name="prepare" min="1" max="9999" required></label>
+              <label title="目标模式下等待当前工具结束后交接，普通对话在下次发送时交接">强制交接<input type="number" name="force" min="2" max="10000" required></label>
             </div>
 
             <label class="switch-row">关闭网页后继续执行<input type="checkbox" role="switch" name="background"></label>

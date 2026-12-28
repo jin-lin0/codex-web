@@ -3,6 +3,7 @@ import { Approvals } from './approvals.js'
 import { projectActivity } from './activity.js'
 import { goalAnswer, goalReminder } from './goal.js'
 import { browserCheck, browserTool } from './browser.js'
+import { shouldRotate } from './policy.js'
 
 const textInput = text => [{type:'text',text,text_elements:[]}]
 
@@ -24,8 +25,8 @@ export function interruptTurn(session) {
 
 export function newStats(previous, policy, reset = false) {
   return { calls:0, turnTokens:0,
-    totalTokens:previous?.totalTokens || 0, limit:policy.auto ? policy.limit : null,
-    rotate:policy.auto ? policy.rotate : null,segment:(previous?.segment || 1) + (reset ? 1 : 0) }
+    totalTokens:previous?.totalTokens || 0, force:policy.auto ? policy.force : null,
+    segment:(previous?.segment || 1) + (reset ? 1 : 0) }
 }
 
 // turn/start retains overrides on the thread. In particular, effort: null
@@ -59,7 +60,10 @@ function executeTurn(session, prompt, options, emit, started, browser) {
   const { rpc, threadId } = session
   return new Promise((resolve, reject) => {
     const messages = new Map()
-    const approvals = session.project ? new Approvals(emit, session.project.paths, session.project) : null
+    const approvals = session.project ? new Approvals(event=>{
+      emit(event)
+      if (event.type==='resolved') scheduleHandoff()
+    }, session.project.paths, session.project) : null
     const activity = session.project && projectActivity(session.project.paths, emit, session.capture)
     session.approvals = approvals
     let turnId, lastMessage, outputSize = 0
@@ -67,6 +71,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
     const base = stats.calls
     let notified = base >= policy.prepare
     let finished = false, errorTimer
+    let scheduled, forcing=false, answering=false
     let notifications = 0, toolBatches = 0
     const activeTools = new Set()
     let priorTotal = session.cliTotal
@@ -92,7 +97,22 @@ function executeTurn(session, prompt, options, emit, started, browser) {
         notified = true
         if (!finished) emit({type:'activity',status:'已到交接提醒次数，等待当前步骤完成…'})
       }
-      if (!finished && activeTools.size) prepareHandoff()
+      if (finished) return
+      if (stats.goal && shouldRotate(policy,stats.calls)) scheduleHandoff()
+      else if (activeTools.size) prepareHandoff()
+    }
+    // Allow adjacent tool/turn events to settle. Interrupt the CLI turn only;
+    // aborting the job itself would also cancel the next thread.
+    function scheduleHandoff() {
+      if (scheduled || finished || !stats.goal || !shouldRotate(policy,stats.calls)) return
+      scheduled=setImmediate(()=>{
+        scheduled=null
+        if (finished || !session.activeTurn || session.interrupting || browser.signal.aborted ||
+          session.turnError || activeTools.size || approvals?.waiting || browser.running.size || answering) return
+        forcing=true
+        emit({type:'activity',status:'已达强制交接次数，正在保存进度…'})
+        interruptTurn(session)
+      })
     }
     function prepareHandoff() {
       if (!policy.auto || stats.calls < policy.prepare || !session.project ||
@@ -114,6 +134,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
 
     function clear() {
       finished = true
+      clearImmediate(scheduled)
       clearTimeout(session.killTimer)
       clearTimeout(errorTimer)
       session.activeTurn = null
@@ -168,6 +189,11 @@ function executeTurn(session, prompt, options, emit, started, browser) {
         approvals.observe(method, event)
         activity(method, event)
         const tool = event.item?.type
+        if (method==='item/started') answering=tool==='agentMessage'
+        if (method==='item/agentMessage/delta') answering=true
+        if (method==='item/completed' && tool==='agentMessage') {
+          answering=event.item.phase==='final_answer' || !!goalAnswer(event.item.text || '').state
+        }
         if (!activeTools.size && ((tool==='reasoning' && method==='item/started') || method==='item/reasoning/summaryTextDelta')) {
           emit({type:'activity',status:'正在思考…'})
         }
@@ -176,7 +202,8 @@ function executeTurn(session, prompt, options, emit, started, browser) {
           emit({type:'compacted'})
         }
         const preview=tool==='dynamicToolCall' && !event.item.namespace && event.item.tool===browserTool.name
-        if (preview || ['commandExecution', 'fileChange', 'mcpToolCall', 'webSearch'].includes(tool)) {
+        if (['commandExecution','fileChange','mcpToolCall','webSearch','dynamicToolCall',
+          'collabAgentToolCall','imageGeneration','imageView','sleep'].includes(tool)) {
           if (method === 'item/started') {
             // A provider may omit usage on tool-only responses. Use a local
             // estimate for non-overlapping tool batches until usage arrives.
@@ -191,6 +218,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
             if (!activeTools.size) emit({ type: 'activity', status: '工具执行结束，等待模型响应…' })
           }
         }
+        if (method==='item/completed') scheduleHandoff()
       }
       if (method === 'item/agentMessage/delta') update(event.itemId, event.delta, true)
       if (method === 'item/completed' && event.item?.type === 'agentMessage') {
@@ -213,7 +241,8 @@ function executeTurn(session, prompt, options, emit, started, browser) {
           meter()
         }
         if (event.turn.status === 'interrupted') {
-          session.interrupted = true
+          session.forced = forcing && !browser.signal.aborted && !session.turnError
+          session.interrupted = !session.forced
           clear()
           return resolve(stats.turnTokens)
         }
@@ -224,6 +253,11 @@ function executeTurn(session, prompt, options, emit, started, browser) {
           for (const item of event.turn.items ?? []) {
             if (item.type === 'agentMessage') update(item.id, item.text, false)
           }
+        }
+        if (!outputSize && stats.goal && shouldRotate(policy,stats.calls)) {
+          session.forced=true
+          clear()
+          return resolve(stats.turnTokens)
         }
         if (!outputSize) return fail(new WebError('服务没有返回文本，请检查模型或重试。', 502))
         if (stats.goal) {

@@ -180,6 +180,7 @@ function renderHistory() {
 function renderSession() {
   const job = jobs.get(current.id)
   const stats = current.stats
+  const forceDue=stats?.force && stats.calls>=stats.force
   $('title').disabled = !current.messages.length || !!job || !!current.loading
   $('title').setAttribute('aria-label',($('title').disabled?'':'重命名对话 · ')+$('title').textContent)
   $('projectCrumb').disabled=!!job
@@ -188,8 +189,8 @@ function renderSession() {
   if (stats) {
     if (stats.segment > 1) parts.push('第 ' + stats.segment + ' 段')
     if (stats.context != null) parts.push('上下文 ' + stats.context + '%')
-    if (stats.calls) parts.push('调用 ' + stats.calls + (stats.limit ? '/' + stats.limit : ''))
-    if (stats.rotate && stats.calls >= stats.rotate) parts.push('下轮自动交接')
+    if (stats.calls) parts.push('调用 ' + stats.calls)
+    if (forceDue) parts.push(job?.goal?'等待强制交接':'下轮自动交接')
     if (stats.totalTokens) parts.push(stats.totalTokens.toLocaleString() + ' tokens')
   }
   $('usageLabel').textContent = parts.join('  ·  ')
@@ -199,7 +200,7 @@ function renderSession() {
   $('handoffPending').hidden=$('summaryShortcut').hidden=!pending
   $('sessionBar').classList.toggle('scheduled',pending)
   $('usageLabel').title = '按 CLI 用量通知估算，终端操作和部分重试可能未计入。'
-  $('handoff').hidden = !!job || !current.stored || !!current.readOnly || !!(stats?.rotate && stats.calls>=stats.rotate)
+  $('handoff').hidden = !!job || !current.stored || !!current.readOnly || !!forceDue
   $('handoff').textContent = pending ? '撤销' : '交接到新线程'
   $('handoff').title = pending ? '撤销本次交接' : '下一条消息用摘要开启新线程'
   $('handoff').setAttribute('aria-pressed',String(!!current.handoff))
@@ -475,7 +476,13 @@ document.querySelectorAll('[data-icon]').forEach(n => n.append(icon(n.dataset.ic
 setupChoices()
 document.querySelectorAll('dialog .close').forEach(n => n.onclick = () => n.closest('dialog').close())
 const templates = setupTemplates(renderControls)
-const openSettings = setupSettings(toast, refresh, chooseProfile, () => composer.reloadDefaults(),templates,{confirmChats,historyChanged})
+const openSettings = setupSettings(toast, refresh, chooseProfile, policy => {
+  if (policy && current.stats) {
+    current.stats.force=policy.auto?policy.force:null
+    renderSession()
+  }
+  return composer.reloadDefaults()
+},templates,{confirmChats,historyChanged})
 const projects = setupProjects({
   select:chooseProject, toast, confirmAction,
   create(project) {

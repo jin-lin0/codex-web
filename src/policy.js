@@ -8,9 +8,8 @@ function defaults(profile) {
   const pirten = profile.toLowerCase() === "pirten";
   return {
     auto: pirten,
-    prepare: 60,
-    rotate: 75,
-    limit: 100,
+    prepare: 80,
+    force: 99,
     cliModels: pirten,
     workspaceOnly: false,
     sensitiveFiles: "deny",
@@ -36,11 +35,11 @@ function validate(profile, input) {
     if (typeof value === "number")
       check(Number.isSafeInteger(policy[key]), "请输入整数。");
   }
-  const { prepare, rotate, limit, initial, keepAlive, promptLimit } = policy;
+  const { prepare, force, initial, keepAlive, promptLimit } = policy;
   check(["deny","ask"].includes(policy.sensitiveFiles), "请选择有效的敏感文件策略。");
   check(
-    prepare >= 1 && prepare < rotate && rotate < limit && limit <= 10000,
-    "请按从小到大的顺序填写准备、交接和参考上限（1 至 10000）。",
+    prepare >= 1 && prepare < force && force <= 10000,
+    "交接提醒必须小于强制交接次数（1 至 10000）。",
   );
   check(keepAlive >= 0 && keepAlive <= 600, "保留时间须为 0 至 600 秒。");
   check(
@@ -60,6 +59,19 @@ function version(policy) {
 
 export async function readPolicy(home, profile) {
   const stored = await readLocal(join(home, "web-policy.json"));
+  // Migrate on read without changing any files until the next explicit save.
+  if (stored) {
+    if (!Object.hasOwn(stored,"force") && Object.hasOwn(stored,"rotate")) {
+      if ((stored.prepare ?? 60) === 60 && stored.rotate === 75) {
+        delete stored.prepare;
+      } else {
+        stored.prepare ??= 60;
+        stored.force = stored.rotate;
+      }
+    }
+    delete stored.rotate;
+    delete stored.limit;
+  }
   // Per-site settings from earlier releases no longer grant access to a port.
   if (stored) delete stored.browserOrigin;
   // Older policies had one switch covering both plugins and MCP.
@@ -78,7 +90,7 @@ export async function savePolicy(home, profile, input, previous) {
 }
 
 export function shouldRotate(policy, calls) {
-  return policy.auto && calls >= policy.rotate;
+  return policy.auto && calls >= policy.force;
 }
 
 // Redact before clipping so truncation cannot leave part of a private key.

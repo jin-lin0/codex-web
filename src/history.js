@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { handoffHeader, redact } from './policy.js'
+import { handoffHeader, readPolicy, redact } from './policy.js'
 import { goalAnswer, goalReminder } from './goal.js'
 import { projectActivity } from './activity.js'
 import { check, fields, chatId, profileName } from './validation.js'
@@ -81,7 +81,7 @@ function messagesFor(turn, cwd, capture, goal) {
   }
   if (turn.items.some(item=>item.type==='contextCompaction')) answer.compacted = true
   if (steps.length) answer.steps = steps
-  if (turn.status !== 'completed' || (!answer.text && !goal)) answer.stopped = true
+  if (goal?.state!=='handoff' && (turn.status !== 'completed' || (!answer.text && !goal))) answer.stopped = true
   const user={role:'user',text:users.join('\n')}
   if (goal?.step) user.goalStep=goal.step
   return [user,answer]
@@ -297,6 +297,13 @@ export class History {
     if (preview) return {messages:messages.map(({role,text,handoff,handoffNote,stopped,goalStep,goalState})=>({role,text,handoff,handoffNote,stopped,goalStep,goalState}))}
     const chat = {...summarize(record,thread,profile),messages,model:'',effort:'',
       revision:record?.revision ?? messages.length/2,route:record?.route,stats:record?.stats}
+    if (chat.stats) {
+      // Show current handoff settings even on chats last opened under older policies.
+      const current=await readPolicy(home,profile).catch(()=>null)
+      chat.stats={...chat.stats,force:current?.policy.auto ? current.policy.force : null}
+      delete chat.stats.rotate
+      delete chat.stats.limit
+    }
     if (record?.stats && messages.at(-1)?.role === 'assistant' && (!last || last.id === record.turnId)) {
       messages.at(-1).usage = record.stats.turnTokens
     }

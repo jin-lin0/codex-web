@@ -203,6 +203,7 @@ export function messageMeta(node, profile, item) {
 }
 
 const goalStates = {
+  handoff:'已达强制交接次数',
   complete:'目标已完成', blocked:'目标暂停 · 需要处理', limit:'目标暂停 · 已到续做上限',
   unclear:'目标暂停 · 无法确认进度', stalled:'目标暂停 · 进度重复', error:'目标中断'
 }
@@ -250,7 +251,7 @@ export function messageNode(item, profile, retry) {
   node.append(body)
   if (Object.hasOwn(goalStates,item.goalState)) {
     const status=el('div','goal-result '+item.goalState)
-    status.append(icon(item.goalState==='complete'?'check':'alert'),goalStates[item.goalState])
+    status.append(icon(item.goalState==='complete'?'check':item.goalState==='handoff'?'compare':'alert'),goalStates[item.goalState])
     node.append(status)
   }
   if (item.error) node.append(el('p','error',item.error))

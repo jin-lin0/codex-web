@@ -218,7 +218,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     let protection='命中敏感文件规则时自动拒绝。'
     if (!defaults.policy?.sensitiveFiles) protection='当前服务尚未加载敏感文件策略。'
     else if (defaults.policy.sensitiveFiles==='ask' && chat.project) {
-      const switching=chat.handoff || (chat.stats?.rotate && chat.stats.calls>=chat.stats.rotate)
+      const switching=chat.handoff || (chat.stats?.force && chat.stats.calls>=chat.stats.force)
       protection=chat.native && !chat.sensitiveTool && !switching
         ? '当前线程仍会直接拒绝敏感文件。交接到新线程后启用逐次审批。'
         : '项目敏感文件逐次审批，账号凭证保持隔离。'

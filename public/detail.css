@@ -514,7 +514,7 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #settings [role=switch]:focus-visible, .segments label:has(:focus-visible), #settings .check input:focus-visible, #rememberProject:focus-visible {
   outline:2px solid var(--accent); outline-offset:3px
 }
-#policyForm .thresholds { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:8px 0 }
+#policyForm .thresholds { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:8px 0 }
 
 #policyForm .thresholds input { height:36px }
 #policyForm textarea { margin:0; font-size:14px }

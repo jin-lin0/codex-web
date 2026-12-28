@@ -116,7 +116,7 @@ function setupPolicyPanel(lock, applied) {
     }
     // Keep the draft when toggling the switch, but don't submit invisible fields.
     if (!changes.auto) {
-      for (const key of ['prepare','rotate','limit']) changes[key]=saved.policy[key]
+      for (const key of ['prepare','force']) changes[key]=saved.policy[key]
     }
     return changes
   }
@@ -145,8 +145,8 @@ function setupPolicyPanel(lock, applied) {
     event.preventDefault()
     if (save.disabled || !saved) return
     const policy=values()
-    if (policy.prepare>=policy.rotate || policy.rotate>=policy.limit) {
-      error.textContent='交接提醒、切换次数和上限需依次递增。'
+    if (policy.prepare>=policy.force) {
+      error.textContent='交接提醒必须小于强制交接次数。'
       form.elements.prepare.focus()
       return
     }
@@ -155,7 +155,7 @@ function setupPolicyPanel(lock, applied) {
     try {
       saved=await api('policy',{profile:selected,policy,version:saved.version})
       resetModelLists()
-      applied(selected)
+      applied(selected,saved.policy)
       update()
       status.textContent='已保存'
     } catch (e) { error.textContent=e.message }
@@ -382,7 +382,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
   const display=setupDisplayPanel()
   const summary=setupSummaryPanel(lock)
   const history=setupHistoryPanel(lock,historyActions)
-  const strategy=setupPolicyPanel(lock,profile=>{ if (profile===active) reloadDefaults() })
+  const strategy=setupPolicyPanel(lock,(profile,policy)=>{ if (profile===active) reloadDefaults(policy) })
   let page,locked=false
   function lock(value) {
     locked=value

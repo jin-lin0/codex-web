@@ -109,7 +109,7 @@ test('自动交接遇到摘要配置消失时继续本地交接，关闭模型�
   await rename(join(server.home,'.codex-ocean'),join(server.home,'not-installed'))
   const body=chat('demo')
   const {version,policy}=await c.api('policy',{profile:'demo'})
-  await c.api('policy',{profile:'demo',version,policy:{...policy,auto:true,prepare:1,rotate:2,limit:4}})
+  await c.api('policy',{profile:'demo',version,policy:{...policy,auto:true,prepare:1,force:2}})
   await ask(c,body,'msg a')
   await ask(c,body,'msg b')
   const result=await ask(c,body,'auto next')

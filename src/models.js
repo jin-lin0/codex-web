@@ -46,7 +46,7 @@ export function previewModels(preview, signal) {
   return gatewayModels(url, preview.apiKey === undefined ? null : validateKey(preview.apiKey), signal)
 }
 
-export async function listModels(body, provider, rpc, home, signal) {
+export async function listModels(body, provider, rpc, home, signal, cliOnly) {
   fields(body, ['profile', 'provider', 'preview'])
   if (body.preview !== undefined) {
     const preview = body.preview
@@ -56,11 +56,12 @@ export async function listModels(body, provider, rpc, home, signal) {
     }
     const url = confirmedUrl(preview, provider)
     // Unsaved destinations never receive a key from disk.
+    check(!cliOnly,'此配置仅使用 CLI，请保存后获取模型或手动输入。')
     return gatewayModels(url, preview.apiKey === undefined ? null : validateKey(preview.apiKey), signal)
   }
   check(provider, '服务商不存在，请刷新配置。', 409)
   let warning
-  if (provider.url && (provider.mode === 'none' || managed(provider.envKey))) {
+  if (!cliOnly && provider.url && (provider.mode === 'none' || managed(provider.envKey))) {
     const key = managed(provider.envKey) ? await savedKey(home, body.profile, provider) : null
     check(!managed(provider.envKey) || key, '请先为此服务商配置 API Key。', 409)
     try { return await gatewayModels(provider.url, key, signal) }

@@ -98,7 +98,7 @@ function connectionEdits(profile, input, provider, changes, providers, canChange
   return { edits, replacing, previous, name }
 }
 
-export async function manageProfile(action, body, rpc, env, signal, project) {
+export async function manageProfile(action, body, rpc, env, signal, project, policy) {
   const { profile } = body
   const home = profileHome(profile, env)
   const writable = await canWrite(home)
@@ -117,7 +117,7 @@ export async function manageProfile(action, body, rpc, env, signal, project) {
   const { providers, canChangeDefault, defaultProvider } = await providerData(rpc)
   const find = id => providers.find(p => p.id === id)
   if (action === 'models') {
-    return listModels(body, find(body.provider ?? defaultProvider), rpc, home, signal)
+    return listModels(body, find(body.provider ?? defaultProvider), rpc, home, signal, policy.cliModels)
   }
   if (action === 'settings') {
     fields(body, ['profile'])

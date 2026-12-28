@@ -2,12 +2,15 @@ import { lstat, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { manageProfile, openInVSCode, providerData, threadInfo } from './profiles.js'
-import { CodexRpc, listProfiles, cliEnvironment, initProfile } from './rpc.js'
+import { workspaceGuidance, CodexRpc, listProfiles, cliEnvironment, initProfile } from './rpc.js'
 import { canWrite, checkHome, managed, matchesKey, profileHome, profileSnapshot, profileStamp, validateKey } from './credentials.js'
 import { confirmedUrl, previewModels } from './models.js'
-import { runTurn } from './turn.js'
-import { checkThreadHome, checkThreadPath, readThread, saveThread, supplements } from './threads.js'
-import { conversationRoute, History, readNative, textHistory } from './history.js'
+import { saveSummarySettings, summarySettings, summarize } from './summary.js'
+import { readPolicy, savePolicy, shouldRotate } from './policy.js'
+import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
+import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, supplements } from './threads.js'
+import { conversationRoute, History, readNative, textHistory, priorMessages } from './history.js'
+import { Details } from './details.js'
 import { Projects } from './projects.js'
 import { defaultMode, providerNote } from '../public/rules.js'
 import { check, fields, chatId, profileName, settingsChanges, validateChat, WebError } from './validation.js'
@@ -20,6 +23,7 @@ export class Desk {
   #options
   #projects
   #sessions = new Map()
+  details = new Details()
   #history = new History(this.#sessions)
   #historyBusy = new Set()
   #settings = new Set()
@@ -27,6 +31,7 @@ export class Desk {
   #creating = new Set()
   #summaries = new Map()
   #stopped = false
+  #savingSummary = false
 
   constructor(options) {
     this.#options = { ...options, env: cliEnvironment(options.env) }
@@ -34,6 +39,8 @@ export class Desk {
   }
 
   projects() { return this.#projects.list() }
+
+  workspace(body,signal) { return this.#projects.workspace(body,signal) }
 
   selectProject(body, signal) { return this.#projects.select(body, signal) }
 
@@ -64,12 +71,53 @@ export class Desk {
     const session = this.#sessions.get(body.id)
     const approvals = session?.approvals
     check(approvals, '此审批已失效。', 409)
-    if (body.decision === 'accept') {
+    if (body.decision === 'accept' || body.decision === 'acceptOutside') {
       await this.#workspace(session.projectId, session.additional)
       check(this.#sessions.get(body.id)?.approvals === approvals, '此审批已失效。', 409)
     }
     approvals.decide(body.requestId, body.decision)
     return { ok: true }
+  }
+
+  async summary(body) {
+    if (!Object.keys(body).length) return summarySettings(this.#options.env)
+    check(!this.#savingSummary,'正在保存摘要设置，请稍后重试。',409)
+    this.#savingSummary = true
+    try {
+      return await saveSummarySettings(this.#options.env,body,profile=>this.#summary(profile,true))
+    } finally { this.#savingSummary = false }
+  }
+
+  async policy(body) {
+    fields(body,['profile','policy','version'])
+    const {profile,policy,version} = body
+    await this.#verify(profile)
+    const home = profileHome(profile,this.#options.env)
+    if (!policy) return readPolicy(home,profile)
+    check(!this.#writing.has(profile),'正在保存配置。',409)
+    for (const s of this.#sessions.values()) check(s.profile !== profile || !s.busy,'请等待当前配置的任务结束。',409)
+    this.#writing.add(profile)
+    try {
+      const result = await savePolicy(home,profile,policy,version)
+      this.#summaries.delete(profile)
+      for (const [id,s] of this.#sessions) if (s.profile === profile) this.forget(id)
+      return result
+    } finally { this.#writing.delete(profile) }
+  }
+
+  async follow(id, action, {text, requestId, answers}) {
+    const session = this.#sessions.get(id)
+    check(session?.activeTurn && !session.interrupting,'当前任务已结束或仍在连接。',409)
+    if (action === 'answer') return session.approvals.answer(requestId,answers)
+    await steerTurn(session,text)
+    if (!session.project) session.steers.push(text)
+  }
+
+  async prior(id) {
+    const session = this.#sessions.get(id)
+    if (!session?.busy || !session.activeTurn || !session.record) return []
+    const home = profileHome(session.profile,this.#options.env)
+    return priorMessages(session.rpc,home,session.record,session.activeTurn,this.details.capture(session.profile,id))
   }
 
   async profiles() { return listProfiles(this.#options) }
@@ -177,6 +225,7 @@ export class Desk {
     const { profile } = body
     const project = action === 'defaults' ? await this.#resolveProject(body.projectId) : null
     await this.#verify(profile)
+    const {policy} = await readPolicy(profileHome(profile,this.#options.env),profile)
     check(!signal?.aborted, '已取消。')
     check(!this.#writing.has(profile), '正在更新此配置，请稍后再试。', 409)
     check(this.#settings.size < 8, '操作过于频繁，请稍后再试。', 429)
@@ -186,7 +235,7 @@ export class Desk {
         check(item.profile !== profile || !item.busy, '此配置正在回答问题，请完成或停止后再保存。', 409)
       }
     }
-    const rpc = new CodexRpc(profile, this.#options)
+    const rpc = new CodexRpc(profile, this.#options,null,false,policy)
     this.#settings.add(rpc)
     if (writing) {
       this.#writing.add(profile)
@@ -199,7 +248,7 @@ export class Desk {
       const turnOptionsOnly = action === 'save' && !body.connection
         && Object.keys(body.changes ?? {}).every(key => key === 'model' || key === 'effort')
       const before = turnOptionsOnly ? await profileSnapshot(home) : null
-      const result = await manageProfile(action, body, rpc, this.#options.env, signal, project)
+      const result = await manageProfile(action, body, rpc, this.#options.env, signal, project,policy)
       if (writing) {
         // A confirmed model/effort edit can advance a live thread's config
         // version. Never absorb an unrelated edit or a credential change.
@@ -221,9 +270,11 @@ export class Desk {
     }
   }
 
-  async ask(body, signal, emit) {
-    validateChat(body)
+  async ask(body, signal, emit, onPolicy = ()=>{}) {
+    validateChat(body,256000)
     const { profile, id, model, effort, revision, route, projectId, additionalProjectIds: additional = [] } = body
+    await this.#verify(profile)
+    const home = profileHome(profile, this.#options.env)
     const mode = body.mode ?? defaultMode(projectId)
     const workspace = await this.#workspace(projectId, additional)
     // Each permission change launches a new sandbox and rechecks the roots.
@@ -231,20 +282,25 @@ export class Desk {
       ...workspace, mode, path: workspace?.path ?? await realpath(this.#options.cwd),
       paths: workspace?.paths ?? [], home: await realpath(this.#options.env.HOME || homedir())
     }
-    await this.#verify(profile)
     // A manual edit must take effect even when the old CLI thread is still live.
-    const home = profileHome(profile, this.#options.env)
     await checkThreadHome(home)
     const stamp = await profileStamp(home)
     const saved = await readThread(home,id)
+    const {policy,version:policyVersion} = await readPolicy(home,profile)
+    validateChat(body,policy.promptLimit)
+    onPolicy(policy)
+    if (project) project.nativeApproval = !!project.paths.length && !policy.workspaceOnly
+    check(!policy.workspaceOnly || ['workspace','chat'].includes(mode),'此配置只允许工作区模式或仅聊天。',409)
     if (saved?.project !== undefined) check(saved.project?.id === projectId,routeNotice,409,'routeChanged')
     check(!signal.aborted, '已停止。')
     check(!this.#writing.has(profile), '正在更新配置，请稍后重试。', 409)
+    const callsKey = project ? 'nativeCalls' : 'textCalls'
+    const rotate = !!saved && (body.handoff || shouldRotate(policy, saved.stats?.[callsKey] ?? 0))
     let session = this.#sessions.get(id)
     check(!session?.busy && !this.#historyBusy.has(id), '该对话正在使用，请稍后重试。', 409)
     check(!session || session.projectId === projectId, '请新建对话以切换项目。', 409)
     check(!session || session.profile === profile, '请新建对话以切换配置。', 409)
-    if (session && (session.stamp !== stamp || session.mode !== mode || session.enhancedRoute !== body.enhancedRoute
+    if (session && (rotate || session.policyVersion !== policyVersion || session.stamp !== stamp || session.mode !== mode || session.enhancedRoute !== body.enhancedRoute
       || session.revision !== revision || session.additional.join() !== additional.join())) {
       this.forget(id)
       session = null
@@ -256,14 +312,30 @@ export class Desk {
         check(idle.length, '同时进行的对话过多，请稍后重试。', 429)
         this.forget(idle[0][0])
       }
-      session = { rpc: new CodexRpc(profile, this.#options, project, true), projectId, additional, project, profile,
+      session = { rpc: new CodexRpc(profile, this.#options, project, true,policy), policy,policyVersion,projectId, additional, project, profile,
         stamp, revision, mode, projectRef:workspace?.ref ?? null, enhancedRoute: body.enhancedRoute }
       this.#sessions.set(id, session)
     }
     clearTimeout(session.timer)
     session.busy = true
+    session.interrupted = session.interrupting = false
+    session.continueTask = session.preparing = session.prepared = false
+    session.capture = this.details.capture(profile,id)
+    session.steers = []
+    session.turnId = session.turnError = null
+    session.rotated = !!rotate
+    session.handoffNote = null
+    session.shortContext = rotate || saved?.shortText
+    const stats = session.stats = newStats(saved?.stats,policy,rotate)
+    stats.nativeCalls = saved?.stats?.nativeCalls ?? 0
+    stats.textCalls = saved?.stats?.textCalls ?? 0
+    stats.calls = rotate ? 0 : stats[callsKey]
+    session.cliTotal = !fresh ? session.cliTotal : project && !rotate ? saved?.stats?.nativeTotal : null
+    stats.nativeTotal = rotate && project ? null : saved?.stats?.nativeTotal
+    let checkpoint
     const stop = () => { if (this.#sessions.get(id) === session) this.forget(id) }
-    signal.addEventListener('abort', stop, { once: true })
+    const interrupt = () => interruptTurn(session)
+    signal.addEventListener('abort', interrupt, { once: true })
     const { rpc } = session
     try {
       let restored
@@ -285,14 +357,24 @@ export class Desk {
         if (saved && saved.route !== session.route) throw new WebError(routeNotice,409,'routeChanged')
         check(!revision || saved,'找不到原对话记录，请刷新列表或新建对话。',409,'historyMissing')
         session.record = saved
-        const resume = project && saved?.threadId
-        let history
+        const resume = project && saved?.threadId && !rotate
+        let history, previousName
         if (saved) check(saved.revision === revision,'会话已有更新，请从侧栏重新打开后继续。',409,'historyChanged')
         if (resume) {
           await readNative(rpc,home,saved.threadId,defaultProvider)
           check(await rpc.atCheckpoint(saved.threadId,saved.turnId),
             '原生会话已有更新，请从侧栏重新打开后继续。',409,'historyChanged')
-        } else if (saved) history = await textHistory(rpc,home,saved)
+        } else if (saved) {
+          if (rotate || saved.shortText || saved.previous?.length) {
+            if (saved.threadId) previousName = (await readNative(rpc,home,saved.threadId,defaultProvider)).name
+            const messages = await priorMessages(rpc,home,saved)
+            const result = await summarize({options:this.#options,home,record:saved,messages,rotate,signal,emit,
+              available:name=>!this.#stopped && !this.#writing.has(name) && this.#sessions.get(id)===session})
+            check(!signal.aborted && this.#sessions.get(id)===session,'已停止。')
+            if (rotate) session.handoffNote = {label:result.label,fallback:!!result.fallback,text:result.text}
+            history = [{role:'user',text:result.text}]
+          } else history = await textHistory(rpc,home,saved)
+        }
         // Keep the CLI's resolved defaults separate from per-chat overrides,
         // even if the first message already requests a temporary model.
         const thread = await rpc.thread(defaultProvider, resume ? saved.threadId : undefined)
@@ -303,6 +385,14 @@ export class Desk {
         session.info.mode = mode
         session.info.providerName = provider.name + ' (' + providerNote(provider) + ')'
         check(provider.id === session.info.provider, '当前服务商与所选配置不一致，请检查配置。', 502)
+        // Keep the CLI's own developer instructions. Apply web constraints as
+        // visible, profile-scoped guidance before the user's first request.
+        const changedScope = !resume || saved.mode !== mode || saved.additional?.join() !== additional.join()
+          || saved.agents !== policy.allowAgents || saved.nativeApproval !== project?.nativeApproval
+        const instructions = []
+        if (!resume && policy.initial.trim()) instructions.push(policy.initial.trim())
+        if (project && changedScope) instructions.push(workspaceGuidance(project,policy.allowAgents))
+        if (instructions.length) await rpc.injectHistory(session.threadId,[{role:'user',text:instructions.join('\n')}])
         if (resume) {
           if (saved.pending) {
             const blocks = await supplements(home,saved)
@@ -312,6 +402,10 @@ export class Desk {
         } else if (history?.length) {
           await rpc.injectHistory(session.threadId, history)
           restored = 'messages'
+        }
+        if (project && !resume) {
+          if (previousName) session.record = {...saved,name:previousName}
+          await bindThread(home,id,session)
         }
       } else if (session.reloadDefaults) {
         // A trusted project may override the profile's new defaults.
@@ -328,33 +422,50 @@ export class Desk {
       if (workspace) await this.#workspace(projectId, additional)
       check(!signal.aborted && this.#sessions.get(id) === session, '已停止。')
       const options = { model: model || session.info.model, effort: effort || session.info.effort }
-      emit({ type: 'ready', ...session.info, ...options,
-        route: session.route, resumed: !!restored, restored })
-      const usage = await runTurn(session, body.prompt, options, emit)
+      emit({ type: 'ready', ...session.info, ...options,native:!!session.record?.threadId,
+        route: session.route, resumed: !!restored, restored, rotated:!!rotate, handoffNote:session.handoffNote, stats:{...stats},project:session.projectRef })
+      const usage = await runTurn(session, body.prompt, options, emit, () => {
+        if (project) checkpoint = bindThread(home,id,session).catch(()=>false)
+      })
+      await checkpoint
       session.lastOptions = options
-      session.revision++
-      let stored = true
-      try { await saveThread(home, id, session, body.prompt) }
-      catch {
-        stored = false
+      stats[callsKey] = stats.calls
+      if (project) stats.nativeTotal = session.cliTotal
+      const persist = project || !session.interrupted
+      if (persist) session.revision++
+      let stored = false
+      try {
+        if (persist) {
+          await saveThread(home, id, session, [body.prompt,...session.steers].join('\n'))
+          stored = true
+        } else stored = !!saved
+      } catch {
         emit({type:'warning',message:'对话记录未完整保存，请在刷新前复制重要内容。'})
       }
       if (this.#sessions.get(id) !== session) return
-      // The CLI only permits one writer per native thread. Release the
-      // writer immediately so the terminal can pick up the next turn.
-      if (project) stop()
+      // Release the native writer by default. A profile can opt into a short lease.
+      if (session.interrupted || !stored || (project && !policy.keepAlive)) stop()
       else {
         session.last = Date.now()
         session.busy = false
-        session.timer = setTimeout(stop, idleMs).unref()
+        session.timer = setTimeout(stop, project ? policy.keepAlive*1000 : idleMs).unref()
         rpc.onClose = stop
       }
-      emit({ type: 'done', usage, revision: session.revision, stored, native:!!session.record?.threadId })
+      emit({ type: 'done', usage, stats, continueTask:session.continueTask,interrupted:session.interrupted,revision: session.revision, stored, native:!!session.record?.threadId })
     } catch (error) {
+      await checkpoint
+      if (project && checkpoint && session.record?.threadId === session.threadId) {
+        stats.nativeCalls = stats.calls
+        stats.nativeTotal = session.cliTotal
+        await writeIndex(home,{...session.record,stats}).catch(()=>{
+          emit({type:'warning',message:'中断记录未能更新，请重新打开会话核对进度。'})
+        })
+      }
       stop()
+      if (signal.aborted) throw new WebError('已停止。',409,'interrupted')
       throw error
     } finally {
-      signal.removeEventListener('abort', stop)
+      signal.removeEventListener('abort', interrupt)
     }
   }
 
@@ -377,7 +488,9 @@ export class Desk {
     signal.addEventListener('abort',abort,{once:true})
     try {
       await rpc.initialize()
-      return await this.#history.action(action,rpc,home,body,this.#projects)
+      const result = await this.#history.action(action,rpc,home,body,this.#projects,this.details.capture(profile,id))
+      if (action==='archiveChat') this.details.forget(profile,id)
+      return result
     } finally {
       signal.removeEventListener('abort',abort)
       this.#settings.delete(rpc)

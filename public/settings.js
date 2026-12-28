@@ -2,7 +2,7 @@ import { effortText, modelName, profileName, relayUrl, providerNote } from './ru
 import { modelPicker, resetModelLists } from './models.js'
 import { syncChoice } from './choices.js'
 import { $, copyButton, el } from './render.js'
-import { pref } from './storage.js'
+import { pref, saveView, viewPreferences } from './storage.js'
 
 function showValue(select, value, labels) {
   const options = Object.entries(labels).map(([id, label]) => new Option(label, id))
@@ -107,6 +107,7 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     const connection = editing()
     const confirmed = !!(host() && confirm.checked && (!key.value || key.value.trim()))
     picker.allowRefresh(!connection || confirmed)
+    $('configModelRefresh').title = connection ? '直接向确认的 API 主机请求 /models' : '获取模型列表'
     const validModel = modelName(model.value.trim())
     if (creating) {
       const profile = name.value.trim()
@@ -139,7 +140,7 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     confirm.disabled = !target
     $('trustText').textContent = !target ? '请输入有效的 HTTPS 或本机地址'
       : clearing ? '确认清除 ' + target + ' 的 Key'
-        : '允许向 ' + target + ' 发送请求' + (key.value ? '和新 Key' : '')
+        : '允许向 ' + target + ' 发送请求' + (key.value ? '和新 Key' : '') + (creating ? '，预览模型将直连该主机' : '')
     keyHint()
     $('clearKey').textContent = clearing ? '撤销清除' : '清除 Key'
     key.disabled = clearing
@@ -194,6 +195,80 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     editor.title = current?.writable === false ? '共享配置只读' : '在 VS Code 中打开 ' + file
     editor.setAttribute('aria-label', editor.title)
   }
+  const display = $('displayDialog')
+  const displayFields = {log:$('viewLog'),tool:$('viewTool'),handoff:$('viewHandoff')}
+  function displayDefaults(value) {
+    for (const [kind,input] of Object.entries(displayFields)) {
+      input.value = typeof value==='string' ? value : value[kind]
+      syncChoice(input)
+    }
+  }
+  $('openDisplay').onclick = () => {
+    displayDefaults(viewPreferences())
+    display.showModal()
+  }
+  $('expandDetails').onclick = ()=>displayDefaults('open')
+  $('foldDetails').onclick = ()=>displayDefaults('closed')
+  $('displayForm').onsubmit = event=>{
+    event.preventDefault()
+    const values = Object.fromEntries(Object.entries(displayFields).map(([kind,input])=>[kind,input.value]))
+    const saved = saveView(values)
+    display.close()
+    toast(saved?'已保存显示偏好':'浏览器无法存储，偏好仅在此页面生效。')
+  }
+
+  let summaries
+  $('openSummary').onclick = $('policySummary').onclick = async () => {
+    if (creating || saving) return
+    try {
+      summaries ??= (await import('./summary.js')).summaryDialog(toast)
+      await summaries()
+    } catch (e) { toast(e.message) }
+  }
+
+  const policyDialog = $('policyDialog')
+  const form = $('policyForm')
+  $('openPolicy').onclick = async () => {
+    const profile = select.value
+    if (saving || !profile) return
+    const button = $('openPolicy')
+    button.disabled = true
+    try {
+      const {policy,version} = await api('policy',{profile})
+      if (select.value !== profile || !dialog.open || creating) return
+      $('policyTitle').textContent = profile + ' · 运行策略'
+      $('policyIntro').textContent = profile.toLowerCase()==='pirten'
+        ? '这是网页的本机偏好，可自行调整。Pirten 仅用于可公开的个人项目，代码和工具结果可能用于训练及对外授权。'
+        : '仅影响当前配置的网页任务。策略保存在本机，单轮任务不限制时长。'
+      $('policyError').textContent = ''
+      for (const [key,value] of Object.entries(policy)) {
+        const input = form.elements.namedItem(key)
+        if (typeof value === 'boolean') input.checked = value
+        else input.value = value
+      }
+      form.onsubmit = async e => {
+        e.preventDefault()
+        const changes = {}
+        for (const key of Object.keys(policy)) {
+          const input = form.elements.namedItem(key)
+          changes[key] = input.type==='checkbox' ? input.checked : input.type==='number' ? input.valueAsNumber : input.value
+        }
+        $('savePolicy').disabled = true
+        try {
+          await api('policy',{profile,policy:changes,version})
+          resetModelLists()
+          if (profile===active) reloadDefaults()
+          policyDialog.close()
+          toast('已保存 '+profile+' 的运行策略')
+        } catch (error) { $('policyError').textContent=error.message }
+        finally { $('savePolicy').disabled=false }
+      }
+      policyDialog.showModal()
+      form.scrollTop = 0
+    } catch (e) { error(e.message) }
+    finally { button.disabled=false }
+  }
+
   editor.onclick = async () => {
     if (editor.disabled) return
     const profile = select.value
@@ -254,6 +329,7 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     saving = value
     updateEditor()
     reload.disabled = value || $('profileRow').hidden
+    $('openPolicy').disabled = value
     scope.disabled = value
     select.disabled = $('newProfile').disabled = dialog.querySelector('.close').disabled = value
     $('configFields').disabled = value || (!creating && !current?.writable)
@@ -340,7 +416,7 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     reset()
     creating = show
     $('settingsTitle').querySelector('span').textContent = show ? '新建配置' : '配置管理'
-    $('profileRow').hidden = reload.hidden = submit.hidden = show
+    $('openDisplay').hidden = $('openSummary').hidden = $('profileRow').hidden = reload.hidden = submit.hidden = show
     $('connectionSummary').hidden = $('scopeRow').hidden = show
     $('createBox').hidden = create.hidden = !show
     $('cancelProfile').hidden = !show || !select.length
@@ -391,7 +467,7 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     }
   }
   dialog.oncancel = e => { if (saving) e.preventDefault() }
-  dialog.onclose = () => { editingProfile = null; reset() }
+  dialog.onclose = () => { if (!dialog.open) { editingProfile = null; reset() } }
   // Returning from VS Code must never discard a pending key or form change.
   window.addEventListener('focus', async () => {
     if (!dialog.open || !editingProfile || editingProfile !== select.value || $('profileRow').hidden

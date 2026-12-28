@@ -9,7 +9,7 @@ const root = '/test/project'
 const change = { kind: { type: 'update', move_path: root + '/next.js' }, path: root + '/old.js',
   diff: '@@ -1 +1 @@\n-old-private\n+new-private\n' }
 
-test('执行摘要可识别移动、删除和未公开文件，限制展示数量和内容', () => {
+test('执行摘要可识别移动、删除和未公开文件，超过 80 步仍保留脱敏记录', () => {
   const events = []
   const observe = projectActivity(root, event => events.push(event))
   const item = { type: 'fileChange', id: 'private-id', changes: [
@@ -28,8 +28,8 @@ test('执行摘要可识别移动、删除和未公开文件，限制展示数�
     aggregatedOutput:'private-output', command:'private-command', exitCode:0, durationMs:18
   }})
   assert.equal(events[2].step.label,'npm test')
-  assert.equal(events.at(-1).step.kind,'limit')
-  assert.equal(events.length,82)
+  assert.equal(events.at(-1).index,100)
+  assert.equal(events.length,102)
   assert.doesNotMatch(JSON.stringify(events), /private|\.env|a\.key|other|\/test\//)
 })
 

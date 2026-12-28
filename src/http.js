@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Jobs } from './jobs.js'
 import { Desk } from './desk.js'
 import { check, WebError, publicError, fields, chatId } from './validation.js'
 
@@ -11,13 +12,13 @@ const assets = new Map([['/', ['index.html', 'text/html']]])
 for (const [type, files] of [
   ['text/css', ['styles.css', 'detail.css']],
   ['text/javascript', ['app.js', 'api.js', 'chat.js', 'composer.js', 'sidebar.js', 'projects.js',
-    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'choices.js', 'rules.js']],
+    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'choices.js', 'rules.js']],
   ['image/svg+xml', ['icon.svg', 'desk.svg']]
 ]) {
   for (const file of files) assets.set('/' + file, [file, type])
 }
 const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','attachChat'])
-const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'forget', 'projects', 'project', 'approval', ...historyRoutes])
+const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'approval', ...historyRoutes])
 
 function json(res, value, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -42,6 +43,7 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
   const token = randomUUID()
   const cwd = await mkdtemp(join(tmpdir(), 'codex-web-'))
   const desk = new Desk({cwd, env, choose, openEditor})
+  const jobs = new Jobs(desk)
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -91,17 +93,27 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
           return json(res, await desk.openConfig(body))
         case 'projects':
           fields(body, [])
-          return json(res, desk.projects())
+          return json(res, await desk.projects())
+        case 'workspace': return json(res, await desk.workspace(body,control.signal))
         case 'project':
           return json(res, await desk.selectProject(body, control.signal))
         case 'approval':
           return json(res, await desk.decide(body))
+        case 'detail': return json(res,desk.details.read(body))
+        case 'summary': return json(res,await desk.summary(body))
+        case 'policy': return json(res,await desk.policy(body))
+        case 'control': return json(res,await jobs.control(body))
+        case 'running': return json(res,jobs.list(body))
+        case 'watch':
+          await jobs.watch(body,control.signal,emit)
+          return res.end()
         case 'ask':
-          await desk.ask(body, control.signal, emit)
+          await jobs.start(body, control.signal, emit)
           return res.end()
         case 'forget':
           fields(body, ['id','profile'])
           chatId(body.id)
+          check(!jobs.active(body.id),'任务仍在进行，请先停止。',409)
           desk.forget(body.id)
           return json(res, { ok: true })
         default:
@@ -128,8 +140,10 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
   return {
     url: 'http://127.0.0.1:' + server.address().port,
     async close() {
-      desk.close()
       const closed = new Promise(resolve => server.close(resolve))
+      const tasks = jobs.close()
+      desk.close()
+      await tasks
       server.closeAllConnections()
       await closed
       await rm(cwd, {recursive: true, force: true})

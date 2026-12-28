@@ -1,0 +1,177 @@
+import { randomUUID } from 'node:crypto'
+import { validateChat, check, chatId, fields, profileName, publicError, WebError } from './validation.js'
+
+// A job owns the CLI run. HTTP streams subscribe to a bounded projection of the
+// latest turn, never to raw RPC events. Reconnecting must not resubmit a task.
+class Job {
+  constructor(body) {
+    this.body = body
+    this.runId = body.runId || randomUUID()
+    this.controller = new AbortController()
+    this.listeners = new Set()
+    this.queue = []
+    this.automatic = false
+    this.reset()
+  }
+  reset() {
+    this.runStarted = Promise.withResolvers()
+    this.pending = new Map()
+    this.steps = []
+    this.text = ''
+    this.steers = []
+    this.started = this.compacted = false
+    this.status = this.ready = this.progress = this.usage = null
+  }
+  publish(event) {
+    switch (event.type) {
+      case 'status': this.status = event = {...event,runId:this.runId}; break
+      case 'ready': this.ready = event; break
+      case 'started': this.started = true; this.runStarted.resolve(); break
+      case 'delta': this.text += event.text; this.progress = null; break
+      case 'replace': this.text = event.text; this.progress = null; break
+      case 'step': this.steps[event.index] = event; break
+      case 'compacted': this.compacted = true; break
+      case 'activity': this.progress = event; break
+      case 'usage': this.usage = event; break
+      case 'approval': this.pending.set(event.requestId,event); break
+      case 'resolved': this.pending.delete(event.requestId); break
+      case 'steered': this.steers.push(event.text); break
+    }
+    for (const send of this.listeners) send(event)
+  }
+  summary() {
+    const {profile,id,prompt,model,effort,mode,revision,route} = this.body
+    return {id,profile,model,effort,revision,route,mode,runId:this.runId,
+      name:prompt.trim().slice(0,55),project:this.ready?.project,updated:this.since}
+  }
+  replay(send, prior) {
+    send({type:'snapshot',...this.summary(),prompt:this.body.prompt,prior,steers:this.steers,queue:this.queue})
+    for (const e of [this.status,this.ready,this.started && {type:'started'},...this.steps,
+      {type:'replace',text:this.text},this.usage,this.compacted && {type:'compacted'},this.progress,...this.pending.values()]) if (e) send(e)
+  }
+  attach(send, signal) {
+    this.listeners.add(send)
+    const detach = () => {
+      this.listeners.delete(send)
+      if (this.policy?.background === false && !this.listeners.size) this.controller.abort()
+    }
+    signal.addEventListener('abort',detach,{once:true})
+    if (signal.aborted) detach()
+  }
+}
+
+export class Jobs {
+  #active = new Map()
+  constructor(desk) { this.desk = desk }
+
+  list(body) {
+    fields(body,['profile'])
+    check(profileName(body.profile))
+    return [...this.#active.values()].filter(j=>j.body.profile===body.profile).map(j=>j.summary())
+  }
+  find(body) {
+    chatId(body.id)
+    chatId(body.runId)
+    const job = this.#active.get(body.id)
+    check(job && job.runId === body.runId && job.body.profile === body.profile,
+      '任务已结束。请重新打开对话查看最新结果。',409,'ended')
+    return job
+  }
+  async watch(body,signal,send) {
+    fields(body,['id','runId','profile'])
+    const job = this.find(body)
+    const prompt = job.body
+    if (job.body.revision && !job.started) await Promise.race([job.runStarted.promise,job.finished])
+    this.find(body)
+    const prior = await this.desk.prior(body.id).catch(()=>[])
+    this.find(body)
+    if (job.body !== prompt) return this.watch(body,signal,send)
+    job.replay(send,prior)
+    job.attach(send,signal)
+    await job.finished
+  }
+  async control(body) {
+    fields(body,['id','runId','profile','action','text','requestId','answers','itemId'])
+    const job = this.find(body)
+    const {action,text} = body
+    if (action === 'stop') {
+      job.controller.abort()
+      return {ok:true}
+    }
+    check(!job.controller.signal.aborted && job.policy,'任务正在连接或停止。',409)
+    if (action === 'answer') {
+      await this.desk.follow(body.id,action,body)
+    } else if (action === 'remove') {
+      const i = job.queue.findIndex(item=>item.id===body.itemId)
+      check(i>=0,'这条消息已经出队。',409)
+      job.queue.splice(i,1)
+      job.publish({type:'queue',queue:job.queue})
+    } else {
+      check(typeof text==='string' && text.trim() && text.length<=job.policy.promptLimit,'请输入有效的补充消息。')
+      if (action === 'queue') {
+        check(job.queue.length < 10,'最多可排队 10 条消息。')
+        job.queue.push({id:randomUUID(),text})
+        job.publish({type:'queue',queue:job.queue})
+      } else {
+        check(action === 'steer')
+        const current = job.body
+        await this.desk.follow(body.id,action,body)
+        if (current === job.body) job.publish({type:'steered',text})
+      }
+    }
+    return {ok:true}
+  }
+  async start(body,signal,send) {
+    validateChat(body,256000)
+    check(profileName(body.profile))
+    check(!this.#active.has(body.id),'此对话已有进行中的任务，请刷新查看。',409,'running')
+    check(this.#active.size < 6,'同时进行的对话过多，请稍后重试。',429)
+    const job = new Job(body)
+    job.since = Date.now()
+    const done = Promise.withResolvers()
+    job.finished = done.promise
+    this.#active.set(body.id,job)
+    job.attach(send,signal)
+    try {
+      while (true) {
+        let end
+        await this.desk.ask(job.body,job.controller.signal,event=>{
+          if (event.type === 'done') end = event
+          else job.publish(event)
+        },policy=>{
+          job.policy = policy
+          if (!policy.background && !job.listeners.size) job.controller.abort()
+        })
+        check(end,'任务连接已关闭。',409)
+        // Explicit queued messages take precedence. A model cannot trigger
+        // an unbounded chain of new jobs with handoff markers.
+        const automatic = end.continueTask && !job.automatic && !job.queue.length
+        if ((!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
+          job.publish({...end,unsent:job.queue.map(item=>item.text)})
+          break
+        }
+        const text = automatic
+          ? '【网页自动交接】请核对工作区和交接摘要，继续本次尚未完成的工作，避免重复执行已完成的操作。'
+          : job.queue.shift().text
+        job.automatic = automatic
+        job.body = {...job.body,prompt:text,revision:end.revision,route:job.ready.route,handoff:!!end.continueTask}
+        job.reset()
+        job.publish({type:'next',end,prompt:text,queue:job.queue})
+      }
+    } catch (error) {
+      if (!job.status && job.body===body && !job.controller.signal.aborted) throw error
+      job.publish({type:'error',message:publicError(error),
+        code:job.controller.signal.aborted?'interrupted':error instanceof WebError ? error.code : undefined,
+        unsent:job.queue.map(item=>item.text)})
+    } finally {
+      this.#active.delete(body.id)
+      done.resolve()
+      job.listeners.clear()
+    }
+  }
+  active(id) { return this.#active.has(id) }
+  close() {
+    for (const job of this.#active.values()) job.controller.abort()
+    return Promise.all([...this.#active.values()].map(job=>job.finished))
+  }
+}

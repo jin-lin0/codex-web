@@ -30,7 +30,7 @@ const filePrompts = [
   ['list', '整理目录', '请查看下面的目录，给出整理建议，先不要移动或删除文件。']
 ]
 
-export function setupComposer({ submit, chooseProfile, refresh, changeOptions, changeMode, chooseProject, toast }) {
+export function setupComposer({ submit, follow, chooseProfile, refresh, changeOptions, changeMode, chooseProject, toast }) {
   const box = $('prompt')
   box.maxLength = limits.prompt
   let chat, busy, available, menu, suggestions
@@ -54,7 +54,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
       b.append(icon(glyph), label)
       b.onclick = () => {
         const text = prompt + '\n' + box.value
-        if (text.length > limits.prompt) return toast('已达到输入长度上限。')
+        if (text.length > box.maxLength) return toast('已达到输入长度上限。')
         setText(text)
         box.focus()
       }
@@ -121,16 +121,24 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
   async function reloadDefaults(force = false) {
     loading?.abort()
     defaults = {}
+    box.maxLength = limits.prompt
     if (!target) { loading = null; modelTitle(); return }
     const pending = new AbortController()
     loading = pending
     modelTitle()
     try {
+      const policyRequest = api('policy',{profile:target.profile},pending.signal).then(r=>r.policy).catch(()=>null)
       const result = target.projectId ? await api('defaults', target, pending.signal)
         : await api('settings', {profile:target.profile, refresh:force}, pending.signal)
+      const policy = await policyRequest
       if (loading === pending) {
+        box.maxLength = policy?.promptLimit || limits.prompt
+        if (policy?.workspaceOnly && !busy && ['ask','enhanced'].includes(chat.mode)) {
+          changeMode(defaultMode(chat.project))
+          toast('此配置仅允许工作区模式和仅聊天。')
+        }
         const { model, effort, writable, version, provider, providers } = result
-        defaults = { model, effort, writable, version, connection: result.connection || providers?.find(p=>p.id === provider) }
+        defaults = { model, effort, writable, version, policy, connection: result.connection || providers?.find(p=>p.id === provider) }
       }
     } catch (error) {
       if (loading === pending) defaults = { error: error.message, code: error.code }
@@ -224,6 +232,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
     $('cancelEnhanced').focus()
   }
   $('mode').onclick = () => {
+    renderMode(chat.mode || defaultMode(chat.project))
     if (!toggleMenu('mode','modePanel')) return
     $('modeList').querySelector('[aria-checked=true]').focus({preventScroll:true})
   }
@@ -237,6 +246,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
       const option = el('button','mode-option')
       option.type = 'button'
       option.dataset.mode = key
+      option.disabled = !!defaults.policy?.workspaceOnly && !['workspace','chat'].includes(key)
       option.setAttribute('role','menuitemradio')
       option.setAttribute('aria-checked',String(mode === key))
       option.tabIndex = mode === key ? 0 : -1
@@ -323,6 +333,11 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
   }
   box.oninput = () => { resize(); updateSend() }
   box.onkeydown = e => {
+    if (busy && !e.shiftKey && !e.isComposing && e.keyCode!==229 && box.value.trim() && !menu
+      && (e.key==='Enter' || e.key==='Tab')) {
+      e.preventDefault()
+      return follow(e.key==='Enter'?'steer':'queue')
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !busy && !applying) {
       e.preventDefault()
       submit()
@@ -352,6 +367,8 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
     render(current, profiles, projects, running) {
       chat = current
       busy = running
+      $('followup').hidden = !busy
+      $('shortcuts').hidden = busy
       const valid = profiles.includes(chat.profile)
       const linked = projects.has(chat.project)
       const mode = chat.mode || defaultMode(chat.project)
@@ -372,7 +389,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
       $('project').classList.toggle('missing', !linked)
       const more = chat.project?.extra?.length || 0
       $('project').querySelector('span').textContent = linked ? chat.project
-        ? chat.project.name + (more ? ' +' + more : '') : '选择项目目录' : '重新选择 · ' + chat.project.name
+        ? (projects.match(chat.project)?.name || chat.project.name) + (more ? ' +' + more : '') : '选择项目目录' : '重新选择 · ' + chat.project.name
       $('project').title = projects.path(chat.project) || '选择工作目录，启用文件编辑和终端命令'
       $('choicesTitle').textContent = chat.messages.length ? '切换 CLI 配置会新建对话' : '选择 CLI 配置'
       $('profileHint').hidden = valid
@@ -385,7 +402,7 @@ export function setupComposer({ submit, chooseProfile, refresh, changeOptions, c
       picker.replaceChildren()
       if (chat.profile) picker.append(avatar(chat.profile, profiles))
       picker.append(el('span', '', chat.profile || '选择配置'), icon('chevron'))
-      box.placeholder = !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
+      box.placeholder = busy ? 'Enter 立即补充，Tab 加入队列…' : !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
         : chat.messages.length ? '继续提问…' : mode === 'chat' ? '输入问题，或粘贴代码…'
           : chat.project ? '描述你想在这个项目里完成的任务…' : '描述任务，或告诉 Codex 要找什么文件…'
       $('modeHint').textContent = !linked ? '请重新确认工作目录' : mode === 'chat'

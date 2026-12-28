@@ -127,7 +127,9 @@ test('拒绝笼统提权、联网、隐藏路径、符号链接、互相冲突�
   }
   manager.request({id:0,method:'item/commandExecution/requestApproval',params:{...params,command:'pwd'}},reply)
   assert.deepEqual(answers.pop(),{decision:'decline'})
-  for (const target of [alias,home,'/','/etc',join(home,'.codex-demo'),join(home,'.codex-demo/config.toml')]) {
+  const protectedFiles = ['id_rsa','id_ed25519','cert.p12','cert.pfx'].map(file=>join(path,file))
+  for (const file of protectedFiles) await writeFile(file,'fixture')
+  for (const target of [alias,home,'/','/etc',join(home,'.codex-demo'),join(home,'.codex-demo/config.toml'),...protectedFiles]) {
     request({read:[target]})
     assert.deepEqual(answers.pop(),{scope:'turn',permissions:{}})
   }

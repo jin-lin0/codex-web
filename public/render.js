@@ -1,3 +1,5 @@
+import { defaultOpen } from './storage.js'
+
 export const $ = id => document.getElementById(id)
 
 const paths = {
@@ -82,7 +84,7 @@ export function button(name, title, fn, label = '') {
 }
 
 export function copyButton(text, showLabel = false) {
-  const label = showLabel ? '复制代码' : ''
+  const label = typeof showLabel==='string' ? showLabel : showLabel ? '复制代码' : ''
   const b = button('copy', label || '复制', async () => {
     try {
       await navigator.clipboard.writeText(text)
@@ -203,6 +205,22 @@ export function messageNode(item, profile, retry) {
     node.append(meta)
     body.append(markdown(item.text))
   } else body.textContent = item.text
+  if (item.handoff) {
+    const note = item.handoffNote
+    const tag = el('details',note?.fallback?'handoff-label fallback':'handoff-label')
+    tag.dataset.view='handoff'
+    tag.open=defaultOpen('handoff')
+    const heading=el('summary')
+    heading.append(icon('list'),el('span','','已交接至新线程 · '+(note?.label || '历史交接')),icon('chevron'))
+    tag.append(heading)
+    if (note?.text) {
+      const toolbar=el('div','detail-toolbar','新线程收到的摘要')
+      toolbar.append(copyButton(note.text,'复制摘要'))
+      tag.append(toolbar,el('pre','detail-text',note.text))
+    } else tag.append(el('p','muted','这次交接没有可读取的摘要原文。'))
+    node.append(tag)
+  }
+  if (item.compacted) node.append(el('p','compact-note','Codex 已执行原生上下文压缩，CLI 未返回摘要正文。'))
   node.append(body)
   if (item.error) node.append(el('p','error',item.error))
   const buttons = el('div', 'actions')
@@ -210,11 +228,16 @@ export function messageNode(item, profile, retry) {
   if (item.stopped) buttons.append(el('small','','已停止'))
   if (retry && (item.stopped || item.error)) {
     const label = item.needsNewChat ? '新建对话' : '重试'
-    const again = button(item.needsNewChat ? 'compose' : 'refresh',label,retry,label)
+    if (!item.needsNewChat && (item.steps?.length || item.stopped)) {
+      const resume = button('arrow','继续任务',()=>retry('continue'),'继续')
+      resume.className = 'retry'
+      buttons.append(resume)
+    }
+    const again = button(item.needsNewChat ? 'compose' : 'refresh',label,()=>retry('retry'),label)
     again.className = 'retry'
     buttons.append(again)
   }
-  if (item.usage) buttons.append(el('small','',item.usage.toLocaleString()+' tokens'))
+  if (item.usage) buttons.append(el('small','','本轮 '+item.usage.toLocaleString()+' tokens'))
   node.append(buttons)
   return node
 }

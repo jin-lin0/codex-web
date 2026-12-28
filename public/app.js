@@ -1,7 +1,7 @@
-import { $, icon } from './render.js'
+import { $, icon, el } from './render.js'
 import { pref, saveOptions, applyOptions } from './storage.js'
 import { api } from './api.js'
-import { beginTurn, nameOf, newChat, projectRef, runTurn } from './chat.js'
+import { beginTurn, nameOf, newChat, projectRef, runTurn, ticket } from './chat.js'
 import { setupSidebar, mobile, hideMobile } from './sidebar.js'
 import { setupMessages } from './messages.js'
 import { setupProjects } from './projects.js'
@@ -67,6 +67,7 @@ async function loadHistory(more = false) {
         chats.push(applyOptions({...item,stored:true,messages:[],match:query}))
       }
     }
+    if (!query && !more) await reconnect(profile)
     cursor = result.nextCursor
     renderHistory()
   } catch(e) {
@@ -128,17 +129,104 @@ async function remove(chat) {
 }
 
 function renderTitle() {
-  const name = nameOf(current)
+  const group = projects.match(current.project)
+  const name = group && !current.messages.length ? group.name+' · 新对话' : nameOf(current)
   $('title').textContent = name
   document.title = name + ' · Codex Web'
 }
 function renderHistory() {
   if (listedProfile !== current.profile) loadHistory()
   const rows = chats.filter(c=>c.profile===current.profile).sort((a,b)=>b.updated-a.updated)
-  sidebar.history(rows, current, jobs, drafts)
+  sidebar.history(rows, current, jobs, drafts, projects.groups)
 }
+function renderSession() {
+  const job = jobs.get(current.id)
+  const stats = current.stats
+  $('sessionBar').hidden = !stats && !current.revision
+  const parts = []
+  if (stats) {
+    if (stats.segment > 1) parts.push('第 ' + stats.segment + ' 段')
+    if (stats.context != null) parts.push('上下文约 ' + stats.context + '%')
+    parts.push(stats.calls ? '约 ' + stats.calls + (stats.limit ? '/' + stats.limit : '') + ' 次调用' : '等待用量数据')
+    if (stats.rotate && stats.calls >= stats.rotate) parts.push('下轮自动交接')
+    if (stats.totalTokens) parts.push('累计 ' + stats.totalTokens.toLocaleString() + ' tokens')
+  }
+  $('usageLabel').textContent = parts.join(' · ') || '已恢复历史'
+  $('usageLabel').title = '按 CLI 用量通知估算，终端操作和部分重试可能未计入。'
+  $('handoff').hidden = !!job || !current.stored || !!current.readOnly || !!(stats?.rotate && stats.calls>=stats.rotate)
+  $('handoff').textContent = current.handoff ? '下一条交接 · 取消' : '交接到新线程'
+  $('handoff').setAttribute('aria-pressed',String(!!current.handoff))
+  $('steer').disabled = !job?.started
+  $('enqueue').disabled = !job?.request.runId
+  const queue = job?.queue || []
+  $('pendingMessages').hidden = !queue.length
+  $('pendingMessages').replaceChildren(...queue.map((item,i)=>{
+    const row = el('div')
+    const remove = el('button','link-btn','移除')
+    remove.onclick = ()=>control('remove',{itemId:item.id})
+    const label = el('span','', (i+1)+'. '+item.text)
+    label.title = item.text
+    row.append(label,remove)
+    return row
+  }))
+}
+
 function renderControls() {
   composer.render(current, profiles, projects, jobs.has(current.id))
+  renderSession()
+}
+
+async function control(action,values={}) {
+  const owner = current
+  const job = jobs.get(owner.id)
+  if (!job || job.stopping || (job.sending && action !== 'stop')) return
+  const message = action==='steer' || action==='queue'
+  const text = composer.text
+  if (message && !text.trim()) return composer.focus()
+  if (action === 'stop') {
+    job.stopping = true
+    job.status = '正在停止任务…'
+    messages.refresh()
+  }
+  try {
+    job.sending = true
+    await api('control',{...ticket(job),action,...values,...(message && {text:text.trim()})})
+    if (message && owner === current && text===composer.text) {
+      composer.setText('')
+      drafts.delete(owner.id)
+      composer.focus()
+    }
+  } catch (e) {
+    job.stopping = false
+    toast(e.message)
+  } finally { job.sending = false }
+}
+
+async function reconnect(profile, restore=false) {
+  const active = await api('running',{profile})
+  if (profile !== current.profile) return
+  for (const item of active) {
+    if (jobs.has(item.id)) {
+      if (restore && !current.messages.length && !composer.text) {
+        const selected = chats.find(c=>c.id===item.id && c.profile===profile)
+        if (selected) show(selected)
+      }
+      continue
+    }
+    let chat = chats.find(c=>c.id===item.id && c.profile===profile)
+    if (!chat) {
+      chat = {...item,messages:[]}
+      chats.push(chat)
+    }
+    chat.messages = []
+    const job = beginTurn(chat,item.name)
+    job.request.runId = item.runId
+    job.watch = true
+    jobs.set(chat.id,job)
+    if ((restore && !current.messages.length && !composer.text) || chat===current) show(chat)
+    monitor(chat,job)
+  }
+  renderHistory()
 }
 
 function rememberDraft() {
@@ -203,6 +291,7 @@ function chooseProject(project) {
     current.enhancedRoute = undefined
   }
   save(current)
+  renderTitle()
   if (previous && current.messages.length && JSON.stringify(previous.extra || []) !== JSON.stringify(current.project.extra)) {
     toast('已更新工作目录。历史消息保留，下次提问时使用新范围。')
   }
@@ -235,7 +324,7 @@ async function refresh() {
 async function send(retry = false) {
   const chat = current
   const job = jobs.get(chat.id)
-  if (job) return job.controller.abort()
+  if (job) return control('stop')
   if (chat.readOnly) return toast(chat.readOnly)
   if (chat.stale) return openChat(chat)
   if (!projects.has(chat.project)) return projects.open(chat)
@@ -266,13 +355,41 @@ async function send(retry = false) {
   chats = [chat, ...chats.filter(c => c !== chat)]
   save(chat)
   show(chat, { append: !retry })
-  await runTurn(chat, turn, type => {
+  await monitor(chat,turn)
+}
+
+async function monitor(chat,turn) {
+  await runTurn(chat, turn, (type,data) => {
     if (type === 'ready') save(chat)
     if (type === 'warning') toast(turn.warning)
     if (type === 'approval' || type === 'resolved') renderHistory()
-    if (current === chat) messages.refresh()
+    if (current !== chat) return
+    if (['next','snapshot','steered'].includes(type) || (type==='ready' && data.rotated)) {
+      messages.render(chat,turn)
+      renderControls()
+      renderTitle()
+    } else {
+      if (['usage','ready','queue','started','status'].includes(type)) renderSession()
+      messages.refresh()
+    }
   })
   jobs.delete(chat.id)
+  if (turn.unsent?.length) {
+    const draft = [...turn.unsent,current === chat ? composer.text : drafts.get(chat.id)].filter(Boolean).join('\n\n')
+    drafts.set(chat.id,draft)
+    if (current === chat) composer.setText(draft)
+    toast('未发送的排队消息已放回草稿。')
+  }
+  if (turn.reload) {
+    renderControls()
+    chat.stale = true
+    chat.stored = true
+    if (current === chat) {
+      await reconnect(chat.profile).catch(()=>{})
+      if (!jobs.has(chat.id)) await openChat(chat)
+    }
+    return
+  }
   if (chat.stale && current === chat && !composer.text) {
     composer.setText(turn.request.prompt)
     toast('会话已有更新，问题已放回输入框。请重新打开对话。')
@@ -293,10 +410,39 @@ document.querySelectorAll('[data-icon]').forEach(n => n.append(icon(n.dataset.ic
 setupChoices()
 document.querySelectorAll('dialog .close').forEach(n => n.onclick = () => n.closest('dialog').close())
 const openSettings = setupSettings(api, toast, refresh, chooseProfile, () => composer.reloadDefaults())
-const projects = setupProjects(chooseProject)
-const messages = setupMessages(() => current.messages.at(-1)?.needsNewChat ? create() : send(true))
+const projects = setupProjects({
+  select:chooseProject, toast, confirmAction,
+  create(project) {
+    const group=projects.match(project)
+    if (group) pref.set('fold-project-'+group.key,'0')
+    create({project})
+  },
+  refresh() { renderHistory(); renderControls(); renderTitle() }
+})
+const messages = setupMessages(action => {
+  const last = current.messages.at(-1)
+  if (last?.needsNewChat) return create()
+  if (action==='continue') {
+    composer.setText(composer.text || '请先核对已完成的操作和当前文件状态，再继续上次未完成的任务，避免重复执行。')
+    return composer.focus()
+  }
+  if ((current.native && (last?.started || last?.stopped)) || last?.steps?.length) {
+    return confirmAction('重新执行原任务？','会再次发送原问题。已执行的操作不会撤销。',()=>{
+      composer.setText(current.messages.at(-2).text)
+      return send()
+    },undefined,'重新执行')
+  }
+  return send(true)
+})
+$('handoff').onclick = () => {
+  current.handoff = !current.handoff
+  renderSession()
+  if (current.handoff) toast('下一条消息将携带摘要开启新线程。原记录仍在当前对话。')
+}
+$('enqueue').onclick = () => control('queue')
+$('steer').onclick = () => control('steer')
 const composer = setupComposer({
-  submit: () => send(), chooseProfile, refresh, chooseProject: () => projects.open(current), toast,
+  submit: () => send(), follow:control, chooseProfile, refresh, chooseProject: () => projects.open(current), toast,
   changeMode(mode, enhancedRoute) {
     if (jobs.has(current.id)) return
     current.mode = mode
@@ -314,6 +460,9 @@ const composer = setupComposer({
 })
 const sidebar = setupSidebar({
   create: () => create(), show:openChat, search,
+  addProject:()=>projects.open(null),
+  editProject:item=>projects.open(null,item),
+  projectChat:item=>projects.start(item),
   rename: chat => confirmAction('重命名对话', '', async name => {
     if (chat.stored) await api('renameChat',{...handle(chat),name})
     chat.name = name
@@ -324,7 +473,12 @@ const sidebar = setupSidebar({
     ? confirmAction('归档对话','将「'+nameOf(chat)+'」移至 CLI 归档。',()=>remove(chat),undefined,'归档')
     : confirmAction('删除对话','将删除「'+nameOf(chat)+'」及其仅聊天记录。',()=>remove(chat))
 })
-$('reloadHistory').onclick = () => loadHistory()
+$('reloadHistory').onclick = async () => {
+  await projects.load().catch(e=>toast(e.message))
+  renderControls()
+  renderTitle()
+  await loadHistory()
+}
 $('moreHistory').onclick = () => loadHistory(true)
 $('manage').onclick = () => { composer.closeMenus(); openSettings(profiles, current.profile) }
 $('clearAll').onclick = () => {
@@ -343,4 +497,5 @@ $('manage').disabled = true
 renderControls()
 await projects.load().catch(e => toast(e.message))
 await refresh()
+if (current.profile) await reconnect(current.profile,true).catch(e=>toast(e.message))
 if (!mobile.matches && !composer.text && document.activeElement === document.body) composer.focus()

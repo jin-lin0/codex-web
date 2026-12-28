@@ -11,9 +11,9 @@ export async function api(action, body = {}, signal) {
   } catch { throw new Error(disconnected) }
   if (!response.ok) {
     const result = await response.json().catch(() => null)
-    throw Object.assign(new Error(result?.error || '本地请求失败。'), {code: result?.code})
+    throw Object.assign(new Error(result?.error || '本地请求失败。'), {code: result?.code,http:response.status})
   }
-  return action === 'ask' ? response.body : response.json()
+  return action === 'ask' || action === 'watch' ? response.body : response.json()
 }
 
 // A JSON record or a UTF-8 character can span multiple network chunks.

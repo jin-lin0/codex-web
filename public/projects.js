@@ -1,7 +1,11 @@
 import { $, el, icon, button } from './render.js'
 import { api } from './api.js'
 
-export function setupProjects(select) {
+export function workspaceKey(project) {
+  return project?.id && [project.id,...(project.extra || []).map(p=>p.id)].join(',')
+}
+
+export function setupProjects({select,create,refresh,confirmAction,toast}) {
   const dialog = $('projectDialog')
   const input = $('projectPath')
   const browse = $('browseProject')
@@ -12,7 +16,25 @@ export function setupProjects(select) {
   const fields = () => [input, ...extra.querySelectorAll('input')]
   const roots = project => [project, ...(project.extra || [])]
   const has = project => !project || roots(project).every(p => paths.has(p.id))
-  let request, focused, original
+  let request, focused, original, editing, purpose
+  let workspaces = [], version = ''
+  const remember = $('rememberProject')
+  const name = $('projectName')
+  const ref = dirs => ({...dirs[0],extra:dirs.slice(1)})
+  function match(project) {
+    const key=workspaceKey(project)
+    return key && workspaces.find(item=>item.signature===key)
+  }
+  function receive(result) {
+    paths.clear()
+    for (const project of result.projects) paths.set(project.id,project)
+    browse.hidden = !result.browse
+    version = result.version
+    workspaces = result.workspaces.map(item=>({...item,project:ref(item.dirs),signature:workspaceKey(ref(item.dirs))}))
+  }
+  async function load() {
+    receive(await api('projects'))
+  }
 
   function error(text = '') {
     $('projectError').textContent = text
@@ -28,6 +50,13 @@ export function setupProjects(select) {
       field.title = value
       if (i) heading.querySelector('label').textContent = '附加目录 ' + i
       heading.querySelector('span').textContent = value.split('/').filter(Boolean).at(-1) || ''
+    }
+    name.placeholder = $('rootName').textContent || '留空使用主目录名称'
+    $('projectSharing').hidden = purpose==='chat' && !remember.checked
+    if (purpose!=='chat') {
+      $('projectNote').textContent = editing?.missing ? '部分目录已移动或被替换。请核对实际目录，确认后再使用。'
+        : editing ? '更改目录组合只影响以后新建的对话。沿用原目录的旧对话仍可从最近对话查看。' : ''
+      return
     }
     const switching = original?.messages.length && paths.get(original.project?.id)?.path !== input.value.trim()
     $('projectNote').textContent = !has(original?.project)
@@ -59,28 +88,37 @@ export function setupProjects(select) {
     pending(true)
     try {
       if (target) {
-        const { project } = await api('project', {}, controller.signal)
+        const { project } = await api('project', {preview:true}, controller.signal)
         if (!project || controller.signal.aborted) return
         target.value = project.path
         focused = target
         showRecent()
         return
       }
-      const dirs = []
-      for (const field of fields()) {
-        const { project } = await api('project', {path:field.value.trim()}, controller.signal)
-        if (controller.signal.aborted) return
-        if (dirs.some(p => p.id === project.id)) return error('目录已添加，请移除重复的路径。')
-        dirs.push(project)
-      }
-      for (const project of dirs) {
-        for (const [id, stored] of paths) if (stored.path === project.path) paths.delete(id)
-        paths.set(project.id, project)
-      }
+      const result = await api('workspace',{
+        action:purpose==='chat' && !remember.checked ? 'use' : 'save',
+        version,key:editing?.key,name:purpose==='chat'?undefined:name.value.trim(),
+        paths:fields().map(field=>field.value.trim())
+      },controller.signal)
+      if (controller.signal.aborted) return
+      receive(result)
+      const project=ref(result.dirs)
       dialog.close()
-      select({ ...dirs[0], extra:dirs.slice(1) })
+      if (purpose==='chat') select(project)
+      else if (purpose==='edit') {
+        refresh()
+        toast('项目已更新')
+      } else create(project)
     } catch (e) {
-      if (!controller.signal.aborted) error(e.message)
+      if (!controller.signal.aborted) {
+        if (e.code==='projectChanged') {
+          await load().then(refresh).catch(()=>{})
+          dialog.close()
+          toast(e.message)
+          return
+        }
+        error(e.message)
+      }
     } finally {
       if (!controller.signal.aborted) {
         request = null
@@ -102,7 +140,7 @@ export function setupProjects(select) {
     field.spellcheck = false
     field.placeholder = project ? '重新选择 ' + project.name : '附加目录路径'
     field.setAttribute('aria-label', field.placeholder)
-    field.value = paths.get(project?.id)?.path || ''
+    field.value = project?.path || paths.get(project?.id)?.path || ''
     const choose = button('folder', '浏览附加目录', () => resolve(field))
     choose.hidden = browse.hidden
     choose.className = 'outline'
@@ -128,41 +166,85 @@ export function setupProjects(select) {
     request?.abort()
     request = null
     input.value = ''
-    original = null
+    original = editing = null
+    name.value = ''
     extra.replaceChildren()
     pending(false)
     error()
   }
   $('projectForm').onsubmit = e => { e.preventDefault(); resolve() }
   $('projectForm').oninput = () => { error(); update() }
-  $('projectForm').onfocusin = e => { if (e.target.tagName === 'INPUT') focused = e.target }
+  $('projectForm').onfocusin = e => { if (fields().includes(e.target)) focused = e.target }
   browse.onclick = () => resolve(input)
   $('addDir').onclick = () => { add().focus(); update(); showRecent() }
   $('noProject').onclick = () => { dialog.close(); select(null) }
 
+  $('removeProject').onclick = () => {
+    const item=editing
+    confirmAction('移除项目','从侧栏移除「'+item.name+'」？本地文件、历史对话和当前打开的工作目录都会保留。',async()=>{
+      receive(await api('workspace',{action:'remove',key:item.key,version}))
+      dialog.close()
+      refresh()
+      toast('已从侧栏移除项目')
+    },undefined,'移除')
+  }
+
+  function open(chat,item=null) {
+    request?.abort()
+    request=null
+    error()
+    original=chat
+    editing=item
+    purpose=chat?'chat':item?'edit':'new'
+    const project=item?.project || match(chat?.project)?.project || chat?.project
+    const heading=chat?'工作目录':item?'编辑项目':'添加项目'
+    $('projectHeadingText').textContent=heading
+    $('projectNameRow').hidden=!!chat
+    $('rememberRow').hidden=!chat
+    $('removeProject').hidden=!item
+    $('noProject').hidden=!chat?.project
+    remember.checked=true
+    name.value=item?.name || ''
+    apply.replaceChildren(chat?'确认工作目录':item?'保存项目':'添加并新建对话',icon('arrow'))
+    focused=input
+    input.value=project?.path || paths.get(project?.id)?.path || ''
+    extra.replaceChildren()
+    for (const other of project?.extra || []) add(other)
+    showRecent()
+    pending(false)
+    dialog.showModal()
+    $('projectForm').scrollTop=0
+    if (chat?.suggestRoot && project?.id && !input.value) {
+      api('project',{preview:true,suggestion:project.id}).then(result=>{
+        if (!result.project || !dialog.open || original!==chat || input.value) return
+        input.value=result.project.path
+        update()
+        $('projectNote').textContent='已核对原主目录。确认后可继续原对话，勾选保存后可跨重启使用。'
+        showRecent()
+      }).catch(()=>{})
+    }
+    if (item && !item.missing) name.select()
+    else input.select()
+  }
+
   return {
-    has,
-    invalidate: project => roots(project).forEach(p => paths.delete(p.id)),
-    path: project => project && roots(project).map(p => paths.get(p.id)?.path).join('\n'),
-    async load() {
-      const result = await api('projects')
-      for (const project of result.projects) paths.set(project.id, project)
-      browse.hidden = !result.browse
+    has, load, open, match,
+    get groups() { return workspaces },
+    invalidate(project) {
+      if (!project) return
+      for (const p of roots(project)) paths.delete(p.id)
+      for (const item of workspaces) if (!has(item.project)) item.missing=true
     },
-    open(chat) {
-      request?.abort()
-      request = null
-      error()
-      original = chat
-      focused = input
-      input.value = paths.get(chat.project?.id)?.path || ''
-      extra.replaceChildren()
-      for (const project of chat.project?.extra || []) add(project)
-      $('noProject').hidden = !chat.project
-      showRecent()
-      pending(false)
-      dialog.showModal()
-      input.select()
+    path: project=>project && roots(project).map(p=>paths.get(p.id)?.path).join('\n'),
+    async start(item) {
+      try {
+        await load()
+        const latest=workspaces.find(w=>w.key===item.key)
+        refresh()
+        if (!latest) return toast('项目已移除。')
+        if (latest.missing || latest.signature!==item.signature) return open(null,latest)
+        create(latest.project)
+      } catch (e) { toast(e.message) }
     }
   }
 }

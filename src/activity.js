@@ -1,4 +1,5 @@
 import { projectPath } from './projects.js'
+import { failureReason } from './details.js'
 
 // Tool arguments, output, diffs and RPC ids may all carry private content.
 // Project activity uses a small, fixed vocabulary and project-relative names.
@@ -36,7 +37,8 @@ function fileSummary(change, root) {
   return { kind, path, to, ...counts(change.diff, kind) }
 }
 
-export function projectActivity(root, emit) {
+export function projectActivity(root, emit, capture) {
+  const commandsById = new Map()
   const ids = new Map()
   return (method, event) => {
     const item = event.item
@@ -44,21 +46,16 @@ export function projectActivity(root, emit) {
     const command = item.type === 'commandExecution'
     if (!command && item.type !== 'fileChange') return
     if (!ids.has(item.id)) {
-      if (ids.size >= 80) {
-        if (ids.size === 80) {
-          ids.set(item.id, 80)
-          emit({ type: 'step', index: 80, step: { kind: 'limit' } })
-        }
-        return
-      }
       ids.set(item.id, ids.size)
     }
     const index = ids.get(item.id)
-    if (index === 80) return
     const status = method === 'item/started' ? 'inProgress'
       : ['completed', 'failed', 'declined'].includes(item.status) ? item.status : 'unknown'
     const step = { kind: command ? 'command' : 'patch', status }
     if (command) {
+      if (item.command) commandsById.set(item.id,item.command)
+      const reason = failureReason(item)
+      if (reason) step.reason = reason
       step.label = commandName(item)
       if (Number.isSafeInteger(item.exitCode)) step.exitCode = item.exitCode
     } else {
@@ -68,6 +65,12 @@ export function projectActivity(root, emit) {
     }
     const duration = item.durationMs ?? (item.completedAtMs - item.startedAtMs)
     if (status !== 'inProgress' && Number.isSafeInteger(duration) && duration >= 0) step.duration = duration
+    if (capture) {
+      const info = command && !item.command ? {...item,command:commandsById.get(item.id)} : item
+      const detailId = capture(info,root)
+      if (detailId) step.detailId = detailId
+    }
+    if (method==='item/completed') commandsById.delete(item.id)
     emit({ type: 'step', index, step })
   }
 }

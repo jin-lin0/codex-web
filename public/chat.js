@@ -31,68 +31,124 @@ export function beginTurn(chat, prompt, retry = false) {
   chat.updated = Date.now()
   const { id, profile, model, effort, route, revision } = chat
   return {
-    answer, controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
+    answer, queue:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
     status: '正在连接 ' + profile + '…',
-    request: { id, profile, model, effort, route, revision, mode:chat.mode || defaultMode(chat.project),
+    request: { id, profile, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode:chat.mode || defaultMode(chat.project),
       enhancedRoute: chat.enhancedRoute, projectId: chat.project?.id,
       additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt }
   }
 }
 
-export async function runTurn(chat, job, changed, request = api) {
-  const { answer, controller } = job
-  try {
-    const stream = await request('ask', job.request, controller.signal)
-    for await (const data of readEvents(stream)) {
-      if (controller.signal.aborted) return
-      switch (data.type) {
-        case 'ready':
-          chat.route = data.route
-          answer.provider = data.providerName || data.provider
-          answer.model = data.model
-          answer.effort = data.effort
-          job.status = data.restored === 'native' ? '已恢复 Codex 线程，正在回答…'
-            : data.resumed ? '已恢复历史问答，正在回答…' : '正在等待回答…'
-          break
-        case 'warning': job.warning = data.message; break
-        case 'delta': job.status = ''; answer.text += data.text; break
-        case 'replace': job.status = ''; answer.text = data.text; job.replacements++; break
-        case 'retry': job.status = '连接中断，Codex 正在重试…'; break
-        case 'activity': job.status = data.status; break
-        case 'step':
-          answer.steps ??= []
-          answer.steps[data.index] = data.step
-          job.stepVersion++
-          break
-        case 'approval': job.approvals.set(data.requestId, data); break
-        case 'resolved':
-          job.approvals.delete(data.requestId)
-          job.status = '已处理审批，正在继续…'
-          break
-        case 'done':
-          chat.revision = data.revision
-          chat.stored = data.stored
-          chat.native = data.native
-          answer.usage = data.usage
-          answer.stopped = false
-          return
-        case 'error': throw Object.assign(new Error(data.message), {code:data.code})
-        default: continue
-      }
-      changed(data.type)
+function finish(chat,job,data) {
+  chat.revision = data.revision
+  chat.stored = data.stored
+  chat.native = data.native
+  chat.stats = data.stats
+  job.answer.usage = data.usage
+  job.answer.stopped = !!data.interrupted
+  job.unsent = data.unsent
+}
+
+function receive(chat, job, data) {
+  const answer = job.answer
+  switch (data.type) {
+    case 'snapshot': {
+      const {prompt,prior,steers,queue,mode,model,effort,revision,route,project} = data
+      Object.assign(chat,{mode,model,effort,revision,route,project})
+      job.request.prompt = prompt
+      job.answer = {role:'assistant',text:'',stopped:true}
+      chat.messages = [...prior,{role:'user',text:[prompt,...steers].join('\n')},job.answer]
+      job.approvals.clear()
+      job.queue = queue
+      job.started = false
+      break
     }
-    throw new Error('回答意外中断，可以重试。')
+    case 'next':
+      finish(chat,job,data.end)
+      job.request.prompt = data.prompt
+      job.answer = {role:'assistant',text:'',stopped:true}
+      chat.messages.push({role:'user',text:data.prompt},job.answer)
+      job.approvals.clear()
+      job.queue = data.queue
+      job.started = false
+      job.status = '正在发送下一条消息…'
+      break
+    case 'status': job.request.runId = data.runId; break
+    case 'started': job.started = answer.started = true; break
+    case 'usage': chat.stats = data.stats; break
+    case 'queue': job.queue = data.queue; break
+    case 'steered': chat.messages.at(-2).text += '\n'+data.text; job.status='补充已接收，等待当前步骤完成…'; break
+    case 'ready':
+      chat.route = data.route
+      if (data.native) chat.native = chat.stored = true
+      chat.project = data.project ?? chat.project
+      chat.stats = data.stats
+      chat.handoff = false
+      if (data.rotated) Object.assign(chat.messages.at(-2),{handoff:true,handoffNote:data.handoffNote})
+      answer.provider = data.providerName || data.provider
+      answer.model = data.model
+      answer.effort = data.effort
+      job.status = data.rotated ? '已交接至新线程，正在回答…'
+        : data.restored === 'native' ? '已恢复 Codex 线程，正在回答…'
+        : data.resumed ? '已恢复历史问答，正在回答…' : '正在等待回答…'
+      break
+    case 'warning': job.warning = data.message; break
+    case 'delta': job.status = ''; answer.text += data.text; break
+    case 'replace': job.status = ''; answer.text = data.text; job.replacements++; break
+    case 'retry': job.status = '连接中断，Codex 正在重试…'; break
+    case 'compacted': answer.compacted = true; job.status = 'Codex 已压缩上下文，正在继续…'; break
+    case 'activity': job.status = data.status; break
+    case 'step':
+      answer.steps ??= []
+      answer.steps[data.index] = data.step
+      job.stepVersion++
+      break
+    case 'approval': job.approvals.set(data.requestId,data); break
+    case 'resolved': job.approvals.delete(data.requestId); job.status = '正在继续…'; break
+    case 'done': finish(chat,job,data); return true
+    case 'error':
+      job.unsent = data.unsent
+      throw Object.assign(new Error(data.message),{code:data.code,terminal:true})
+    default: break
+  }
+}
+
+export function ticket(job) {
+  const {id,profile,runId} = job.request
+  return {id,profile,runId}
+}
+
+export async function runTurn(chat, job, changed, request = api) {
+  let watch = job.watch
+  try {
+    for (let attempt=0;;attempt++) {
+      try {
+        const stream = await request(watch?'watch':'ask',watch?ticket(job):job.request,job.controller.signal)
+        for await (const data of readEvents(stream)) {
+          if (receive(chat,job,data)) return
+          changed(data.type,data)
+        }
+        throw new Error('回答意外中断。')
+      } catch (error) {
+        if (error.terminal || error.code || error.http || request !== api || attempt>=4) throw error
+        watch = true
+        job.status = '连接中断，正在重新连接任务…'
+        changed('activity')
+        await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)))
+      }
+    }
   } catch (error) {
-    if (controller.signal.aborted) return
+    if (error.code === 'interrupted') return
+    if (error.code === 'ended' || error.code === 'running') job.reload = true
     if (error.code === 'projectExpired') job.projectExpired = true
     if (error.code === 'historyChanged') chat.stale = true
-    if (error.code === 'routeChanged' || error.code === 'historyMissing') answer.needsNewChat = true
-    answer.error = error instanceof TypeError || error instanceof SyntaxError
-      ? '回答意外中断，可以重试。' : error.message
-    answer.stopped = false
+    if (error.code === 'routeChanged' || error.code === 'historyMissing') job.answer.needsNewChat = true
+    job.answer.error = error instanceof TypeError || error instanceof SyntaxError
+      ? '回答意外中断，请重新打开对话查看进度。' : error.message
+    job.answer.stopped = false
   } finally {
     job.approvals.clear()
-    for (const step of answer.steps ?? []) {
+    for (const step of job.answer.steps ?? []) {
       if (step.status === 'inProgress') step.status = 'unknown'
     }
   }

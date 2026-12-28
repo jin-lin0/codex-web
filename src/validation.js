@@ -68,9 +68,11 @@ export function chatId(id) {
   check(typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id), '对话标识无效。')
 }
 
-export function validateChat(input) {
+export function validateChat(input, max = limits.prompt) {
   fields(input, ['id', 'profile', 'prompt', 'effort', 'model', 'route', 'revision', 'projectId',
-    'additionalProjectIds', 'mode', 'enhancedRoute'])
+    'additionalProjectIds', 'mode', 'enhancedRoute','handoff','runId'])
+  if (input.runId !== undefined) chatId(input.runId)
+  check(input.handoff === undefined || typeof input.handoff === 'boolean')
   if (input.mode !== undefined) {
     check(typeof input.mode === 'string' && Object.hasOwn(permissionModes,input.mode), '不支持此权限模式。')
     check(input.mode !== 'workspace' || input.projectId, '工作区模式需要先选择项目目录。')
@@ -89,8 +91,8 @@ export function validateChat(input) {
       && new Set([input.projectId, ...ids]).size === ids.length + 1, '附加目录无效或重复，最多选择 16 个工作目录。')
   }
   chatId(input.id)
-  check(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= limits.prompt,
-    '请输入问题，单条上限为 64,000 个字符。')
+  check(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= max,
+    '请输入问题，单条上限为 ' + max.toLocaleString('en-US') + ' 个字符。')
   check(input.model === '' || modelName(input.model), '模型名称不正确。')
   check(input.effort === '' || efforts.includes(input.effort), '推理强度不正确。')
   check(Number.isSafeInteger(input.revision) && input.revision >= 0)

@@ -3,6 +3,7 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { projectPath, grantablePath } from './projects.js'
 import { check } from './validation.js'
+import { redact } from './policy.js'
 
 // Never send raw RPC, command output,
 // credential prompts or editable approval parameters to the browser.
@@ -70,14 +71,21 @@ function preview(method, params, changes, root, project) {
       || (params.environmentId != null && params.environmentId !== 'local')
       || (turn && !['ask','enhanced'].includes(project.mode))) return null
     const scope = requestedPaths(turn ? params.permissions : params.additionalPermissions, project)
-    // A plain command approval can rerun the shell outside the sandbox.
-    if (!scope) return null
-    if (turn) return { kind:'permissions', detail:scope.text, reason, scope }
+    if (turn) return scope ? { kind:'permissions', detail:scope.text, reason, scope } : null
     if (!readable(params.command) || !params.command.trim()
       || (params.kind && params.kind !== 'command')
       || params.networkApprovalContext
       || (params.availableDecisions && (!Array.isArray(params.availableDecisions)
         || !params.availableDecisions.includes('accept')))) return null
+    if (!scope) {
+      // Never reinterpret a malformed scoped request as a broader grant.
+      // Terminal-style escalation needs a distinct, explicit user decision.
+      if (!project.nativeApproval || params.additionalPermissions != null || params.kind !== 'command'
+        || params.environmentId !== 'local' || !params.availableDecisions?.includes('accept')
+        || params.proposedNetworkPolicyAmendments?.length || redact(params.command) !== params.command
+        || redact(reason) !== reason) return null
+      return {kind:'outside',detail:params.command,cwd:params.cwd,reason}
+    }
     return { kind: 'command', detail: scope.text + '\n\n' + params.command, cwd: params.cwd, reason, scope }
   }
   if (method === 'item/fileChange/requestApproval' && !params.grantRoot && Array.isArray(changes) && changes.length) {
@@ -119,7 +127,7 @@ export class Approvals {
     if (method === 'item/fileChange/patchUpdated' || method === 'item/completed') {
       const itemId = event.itemId ?? event.item?.id
       for (const [id, pending] of this.#pending) {
-        if (pending.itemId === itemId) this.decide(id, 'decline')
+        if (pending.itemId === itemId) pending.questions ? this.answer(id,[]) : this.decide(id, 'decline')
       }
       if (method === 'item/fileChange/patchUpdated') this.#changes.set(itemId, event.changes)
     }
@@ -128,7 +136,34 @@ export class Approvals {
     if (method === 'item/completed') this.#changes.delete(event.item.id)
   }
 
+  answer(requestId, values) {
+    const pending = this.#pending.get(requestId)
+    check(pending?.questions, '问题已失效。',409)
+    check(Array.isArray(values) && (!values.length || values.length === pending.questions.length)
+      && values.every(v=>readable(v) && v.trim() && v.length <= 4000),'请填写所有问题。')
+    this.#remove(requestId)
+    pending.respond(values)
+  }
+
   request({ id: rpcId, method, params }, reply) {
+    if (method === 'item/tool/requestUserInput') {
+      const questions = params?.questions
+      if (!Array.isArray(questions) || !questions.length || questions.length > 5 || this.#pending.size >= 8 ||
+        questions.some(q=>!q || q.isSecret || !readable(q.id) || !readable(q.question) || q.question.length > 4000
+          || (q.options != null && (!Array.isArray(q.options) || q.options.length > 20
+            || q.options.some(o=>!readable(o?.label) || o.label.length > 500 || !readable(o.description || '')))))) {
+        reply({answers:{}})
+        return true
+      }
+      const requestId = randomUUID()
+      const respond = values => reply({answers:Object.fromEntries(
+        values.map((v,i)=>[questions[i].id,{answers:[v]}]))})
+      this.#pending.set(requestId,{rpcId,questions,respond,itemId:params.itemId})
+      this.#emit({type:'approval',kind:'question',requestId,questions:questions.map(q=>({
+        question:q.question,options:q.options?.map(o=>({label:o.label,description:o.description?.slice(0,1000)}))
+      }))})
+      return true
+    }
     if (!['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', permissionsMethod].includes(method)) return false
     const data = params && preview(method, params, this.#changes.get(params.itemId), this.#root, this.#project)
     const respond = decision => {
@@ -144,7 +179,7 @@ export class Approvals {
     }
     const requestId = randomUUID()
     const { scope, ...display } = data
-    this.#pending.set(requestId, { rpcId, respond, valid:scope?.valid, itemId: params.itemId })
+    this.#pending.set(requestId, { rpcId, respond, outside:data.kind==='outside', valid:scope?.valid, itemId: params.itemId })
     this.#emit({ type: 'approval', requestId, ...display })
     return true
   }
@@ -156,8 +191,9 @@ export class Approvals {
 
   decide(requestId, decision) {
     const pending = this.#pending.get(requestId)
-    check(pending, '此审批已处理或失效。', 409)
-    check(['accept', 'decline'].includes(decision), '审批选项无效。')
+    check(pending && !pending.questions, '此审批已处理或失效。', 409)
+    check(decision === 'decline' || decision === (pending.outside ? 'acceptOutside' : 'accept'), '审批选项无效。')
+    if (decision==='acceptOutside') decision='accept'
     this.#remove(requestId)
     if (decision === 'accept' && pending.valid && !pending.valid()) {
       pending.respond('decline')

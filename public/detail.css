@@ -3,7 +3,7 @@
 .message:last-child { margin: 0 }
 .user { display: flex; align-items: flex-end; flex-direction: column }
 .user .body { max-width: min(86%, 670px); white-space: pre-wrap; background: var(--side); padding: 12px 17px; border-radius: 18px 18px 4px 18px; font-size: 15px; line-height: 1.75; overflow-wrap: anywhere }
-.msg-meta { font-weight: 600; font-size: 14px; gap: 9px; margin-bottom: 10px }
+.msg-meta { white-space: nowrap; font-weight: 600; font-size: 14px; gap: 9px; margin-bottom: 10px }
 .msg-meta img { width: 25px; height: 25px }
 .msg-meta small { font-size: 12px; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .assistant .body { font-size: 15.5px; line-height: 1.83 }
@@ -88,7 +88,7 @@ fieldset:disabled { opacity: .7 }
 .field-row .outline svg, .link-btn svg { width: 15px; height: 15px }
 .link-btn { padding: 3px 4px; gap: 4px; font-weight: 500; color: var(--accentText); font-size: 13px }
 #trustText { overflow-wrap: anywhere; min-width: 0 }
-:is(#settings,#preferences) .check { display: flex; align-items: center; gap: 8px; cursor: pointer; line-height: 1.55 }
+:is(#settings,#preferences,#policyForm) .check { display: flex; align-items: center; gap: 8px; cursor: pointer; line-height: 1.55 }
 #settings .check { color: var(--accentText); padding: 8px 10px; border-radius: 9px; background: var(--accentSoft) }
 #scopeRow { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line) }
 #preferences #applyOptions { margin-left: auto }
@@ -138,14 +138,14 @@ fieldset:disabled { opacity: .7 }
 
 /* Project activity */
 .work-log { margin: 12px 0 15px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 13px }
-.work-log summary, .step-head, .file-row { display: flex; align-items: center; gap: 9px }
-.work-log summary { font-size: 13px; line-height: 1.6; min-height: 42px; padding: 9px 14px; list-style: none; color: var(--text); background: var(--side) }
-.work-log summary::-webkit-details-marker { display: none }
-.work-log summary:hover { background: var(--hover) }
-.work-log summary:focus-visible { outline-offset: -2px }
+.work-log > summary, .step-head, .file-row { display: flex; align-items: center; gap: 9px }
+.work-log > summary { font-size: 13px; line-height: 1.6; min-height: 42px; padding: 9px 14px; list-style: none; color: var(--text); background: var(--side) }
+.work-log > summary::-webkit-details-marker { display: none }
+.work-log > summary:hover { background: var(--hover) }
+.work-log > summary:focus-visible { outline-offset: -2px }
 .work-log svg { width: 16px; height: 16px; color: var(--muted) }
-.work-log summary svg:last-child { margin-left: auto }
-.work-log[open] summary svg:last-child { transform: rotate(180deg) }
+.work-log > summary svg:last-child { margin-left: auto }
+.work-log[open] > summary svg:last-child { transform: rotate(180deg) }
 .work-log ol { list-style: none; margin: 0; padding: 0 14px; max-height: min(42dvh, 360px); overflow: auto }
 .work-log li { padding: 10px 0 }
 .work-log li + li { border-top: 1px solid var(--line) }
@@ -203,7 +203,7 @@ fieldset:disabled { opacity: .7 }
   .hint { padding-bottom: max(10px, env(safe-area-inset-bottom)) }
 }
 @media (max-width: 590px) {
-  .work-log summary { padding: 10px }
+  .work-log > summary { padding: 10px }
   .work-log ol { padding: 0 10px }
   .file-row { margin-left: 0; gap: 6px }
   .control, #project { padding: 0 7px; font-size: 12px; gap: 5px }
@@ -359,4 +359,108 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #mode { gap: 4px; padding-inline: 5px }
   #mode .icon:first-child { display: none }
   .divider { display: none }
+}
+
+/* Runtime settings and active turns */
+#policyDialog[open] { display: flex; flex-direction: column; width: min(510px, 94vw); max-height: 88dvh }
+#policyTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#policyForm { overflow: auto; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) }
+#policyForm fieldset { border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 11px; padding: 14px; min-width: 0; margin: 0 }
+#policyForm legend { font-weight: 600; padding-inline: 6px; font-size: 13px }
+#policyForm .muted { line-height: 1.6; font-size: 12px }
+#policyForm .cols, .thresholds { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px }
+.thresholds { grid-template-columns: repeat(3,minmax(0,1fr)) }
+#policyForm label { min-width: 0 }
+#policyForm .protection { font-size: 13px; line-height: 1.6 }
+#policyForm .protection summary { color: var(--text); cursor: pointer }
+#policyForm .protection p { margin-top: 7px }
+#policyForm .check + .muted { margin: -6px 0 0 24px }
+#policyForm .check input { flex: 0 0 16px }
+#policyFooter { padding: 12px 20px; border-top: 1px solid var(--line); flex: none }
+#policyFooter .row { margin-top: 0 }
+#policyFooter .row button:first-child { margin-left: auto }
+#policyError { margin-bottom: 8px }
+#policyForm input[type=number] { display: block; width: 100%; margin-top: 4px; padding-inline: 8px }
+#policyForm textarea, .questions textarea { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; width: 100%; padding: 10px; margin-top: 6px; line-height: 1.6; resize: vertical }
+#policyForm textarea:focus, .questions textarea:focus { border-color: var(--accent) }
+#policyError:empty { display:none }
+.questions label { display:block; margin: 12px 0 }
+.questions label button { margin: 4px }
+#sessionBar, #followup, #pendingMessages > div { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size:12px; line-height: 1.6; margin: 0 6px 7px }
+#sessionBar > span, #pendingMessages span, #followup > span { flex: 1; min-width: 0 }
+#sessionBar button, #pendingMessages button { font-size: 12px; min-height: 24px }
+#sessionBar [aria-pressed=true] { color: var(--accentText) }
+#pendingMessages { max-height: min(115px,13dvh); overflow: auto }
+#pendingMessages > div { margin: 0 6px 3px; padding: 2px 9px; background: var(--side); border-radius: 8px }
+#pendingMessages span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#followup .text-btn, #followup .outline { min-height: 28px; font-size: 12px; padding-inline: 10px }
+.handoff-label { align-self: stretch; min-width: 0; max-width: 100%; font-size: 13px; color: var(--muted); margin: 0 0 20px; padding: 0 12px; border-radius:12px; border:1px solid var(--line); background:var(--surface) }
+.actions { flex-wrap: wrap }
+@media (max-width: 540px) {
+  #openPolicy, #newProfile { padding-inline: 7px; font-size: 12px }
+  #newProfile .icon { display: none }
+  #sessionBar { font-size: 11px }
+  #toast { top: max(62px, env(safe-area-inset-top)); bottom: auto }
+  #policyForm textarea, .questions textarea { font-size: 16px }
+  #policyForm fieldset { padding-inline: 10px }
+}
+
+/* Shared summary destination */
+#openDisplay { margin-left: auto }
+#openSummary, #openDisplay { padding: 7px 8px }
+#openSummary:not([hidden]) + #reloadConfig { margin-left: 6px }
+#summaryDialog[open] { display: flex; flex-direction: column; max-height: 90dvh; width: min(510px,calc(100vw - 24px)) }
+#summaryForm, #summaryTarget { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px }
+#summaryForm { overflow: auto; padding-block: 16px }
+#summaryForm .muted { font-size: 12px; line-height: 1.65 }
+#summaryConsentRow { display:flex; gap:9px; align-items:flex-start; cursor:pointer; background:var(--accentSoft); color:var(--accentText); border-radius:10px; padding:12px; font-size:13px; line-height:1.6; overflow-wrap:anywhere }
+#summaryConsentRow input { margin-top:2px }
+.summary-local { display:grid; align-items:center; gap:8px; grid-template-columns:minmax(0,1fr) 80px; border-top:1px solid var(--line); padding-top:14px }
+.summary-local p { grid-column:1/-1 }
+#summaryDialog footer { border-top:1px solid var(--line); padding:12px 20px }
+#summaryDialog .row { margin-top:0 }
+#summaryError:empty { display:none }
+#summaryError:not(:empty) { margin:0 0 8px }
+.handoff-label.fallback { color:var(--accentText) }
+
+/* Per-browser activity disclosures */
+#displayForm { display:grid; gap:15px; grid-template-columns:minmax(0,1fr) }
+#displayForm .muted { font-size:13px; line-height:1.6 }
+#displayForm .row { margin-top:0 }
+.handoff-label > summary, .tool-detail > summary { cursor:pointer; list-style:none }
+.handoff-label > summary::-webkit-details-marker, .tool-detail > summary::-webkit-details-marker { display:none }
+.handoff-label > summary { display:flex; align-items:center; gap:8px; padding-block:11px; line-height:1.6 }
+.handoff-label > summary span { flex:1; min-width:0; overflow-wrap:anywhere }
+.handoff-label[open] > summary svg:last-child, .tool-detail[open] > summary svg:last-child { transform:rotate(180deg) }
+.tool-detail > summary:hover b, .handoff-label > summary:hover { color:var(--accentText) }
+.tool-detail .step-head > svg:last-child { width:14px; height:14px }
+.tool-content { padding-top:5px }
+.tool-content p, .handoff-label > p { margin:6px 0 10px; font-size:12px; line-height:1.6 }
+.detail-toolbar { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--muted); padding:4px 0 }
+.detail-toolbar button { margin-left:auto; font-size:12px; padding:4px 6px }
+.detail-toolbar .icon { width:14px; height:14px }
+.message pre.detail-text { font:12.5px/1.65 var(--code); padding:11px 12px; margin:0 0 10px; background:var(--side); color:var(--ink); max-height:min(42dvh,360px); white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; border-radius:9px; unicode-bidi:plaintext; text-align:left; user-select:text }
+.handoff-label pre.detail-text { font-family:inherit; font-size:14px; line-height:1.8 }
+.compact-note { font-size:12px; color:var(--muted); margin-bottom:12px }
+@media (max-width:430px) {
+  #settings .dialog-title { padding-inline:12px }
+  #settings .dialog-title h2 { font-size:16px; gap:5px }
+  #settingsTitle i { display:none }
+  #openSummary, #openDisplay { padding-inline:5px; font-size:12px }
+  #openSummary:not([hidden]) + #reloadConfig { margin-left:0 }
+  #settings .dialog-title .close { margin-left:0 }
+  .message pre.detail-text { font-size:12px }
+}
+
+/* Saved projects */
+#projectNameRow { margin-top:14px }
+#rememberRow { display:flex; align-items:center; gap:8px; margin-top:16px; line-height:1.6; cursor:pointer }
+#rememberRow input { accent-color:var(--accent); width:16px; height:16px }
+#projectSharing { font-size:12px; line-height:1.6; margin-top:7px }
+#removeProject { margin-right:auto; padding-inline:5px }
+#projectForm .row { flex-wrap:wrap; padding:10px 0 1px; position:sticky; bottom:0; background:var(--surface) }
+@media (max-width:780px) {
+  .project-toggle { min-height:42px }
+  .project-row .icon-btn, #addProject { width:32px; height:36px }
+  .project-row:not(:hover,:focus-within) .edit-project { display:inline-flex }
 }

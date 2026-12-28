@@ -23,7 +23,7 @@ function missing(error) {
 
 export async function checkThreadHome(home) {
   for (const name of await readdir(home)) {
-    if (['sessions', 'archived_sessions', 'web-threads', 'web-messages'].includes(name)) {
+    if (['sessions', 'archived_sessions', 'web-threads', 'web-messages', 'web-summaries'].includes(name)) {
       const dir = await lstat(join(home, name)).catch(missing)
       check(!dir || dir.isDirectory(), '会话目录为共享链接或不可用，请检查配置。', 409)
     } else if (/^state(_\d+)?\.sqlite(-wal|-shm|-journal)?$/.test(name)) {
@@ -51,17 +51,25 @@ export async function checkThreadPath(home, thread) {
 async function readJson(home, id, folder) {
   const path = await fileFor(home, id, false, folder)
   if (!path) return null
+  return readLocal(path, !!folder)
+}
+
+export async function readLocal(path, large = false) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(missing)
   if (!file) return null
   try {
     const stat = await file.stat()
-    check(stat.isFile() && stat.nlink === 1 && (folder || stat.size < 65536), '对话索引不可用。', 409)
+    check(stat.isFile() && stat.nlink === 1 && (large || stat.size < 262144), '对话索引不可用。', 409)
     return JSON.parse(await file.readFile('utf8'))
   } finally { await file.close() }
 }
 
 async function writeJson(home, id, value, folder) {
   const path = await fileFor(home, id, true, folder)
+  return writeLocal(path,value)
+}
+
+export async function writeLocal(path,value) {
   const temp = path + '.' + randomUUID()
   try {
     await writeFile(temp, JSON.stringify(value), {mode:0o600, flag:'wx'})
@@ -73,10 +81,7 @@ export async function readThread(home, id) {
   const record = await readJson(home, id)
   if (!record) return null
   check(record.id === id && typeof record.route === 'string', '对话索引已损坏。', 409)
-  if (record.threadId) {
-    chatId(record.threadId)
-    chatId(record.turnId)
-  }
+  validateThread(record)
   return record
 }
 
@@ -91,11 +96,20 @@ export async function indexes(home) {
   return records
 }
 
-export async function writeIndex(home, record) {
+function validateThread(record) {
   if (record.threadId) {
     chatId(record.threadId)
-    chatId(record.turnId)
+    if (!record.starting || record.turnId) chatId(record.turnId)
+    if (record.previous) {
+      check(Array.isArray(record.previous) && !record.previous.includes(record.threadId)
+        && new Set(record.previous).size === record.previous.length)
+      record.previous.forEach(chatId)
+    }
   }
+}
+
+export async function writeIndex(home, record) {
+  validateThread(record)
   await writeJson(home,record.id,record)
 }
 
@@ -114,11 +128,33 @@ async function saveText(home, record, blocks) {
   record.hasText = true
 }
 
+// The CLI can create a rollout lazily. Bind its ID before the first turn and
+// retain the previous checkpoint until Codex confirms which turn started.
+export async function bindThread(home, id, session) {
+  const {revision, route, mode, additional, threadId, projectRef} = session
+  const record = {...session.record, id, revision, route, mode, additional, project:projectRef,
+    threadId, starting:true, updated:Date.now(), stats:session.stats}
+  if (session.record?.threadId !== threadId) {
+    if (session.record?.threadId) record.previous = [...(record.previous || []), session.record.threadId]
+    record.turnId = null
+  }
+  if (session.handoffNote) {
+    const {label,fallback} = session.handoffNote
+    record.handoffNotes = {...record.handoffNotes,[threadId]:{label,fallback}}
+  }
+  if (session.activeTurn) record.turnId = session.activeTurn
+  delete record.pending
+  await writeIndex(home,record)
+  session.record = record
+}
+
 export async function saveThread(home, id, session, prompt) {
   const {revision, route, mode, additional, threadId, turnId, projectRef} = session
   const record = {...session.record, id, revision, route, mode, additional, project:projectRef, updated:Date.now()}
+  record.stats = session.stats
   if (session.project) {
-    Object.assign(record,{threadId,turnId})
+    Object.assign(record,{threadId,turnId,agents:session.policy.allowAgents,nativeApproval:session.project.nativeApproval})
+    delete record.starting
     delete record.preview
     delete record.pending
     if (record.name) {
@@ -129,7 +165,8 @@ export async function saveThread(home, id, session, prompt) {
     const blocks = await supplements(home,record)
     const after = record.turnId ?? null
     if (blocks.at(-1)?.after !== after) blocks.push({after,messages:[]})
-    blocks.at(-1).messages.push({role:'user',text:prompt},session.answer)
+    blocks.at(-1).messages.push({role:'user',text:prompt,...(session.rotated && {handoff:true,handoffNote:session.handoffNote})},session.answer)
+    if (session.shortContext) record.shortText = true
     if (!record.threadId) record.preview ??= prompt.slice(0,80)
     record.pending = true
     await saveText(home,record,blocks)
@@ -138,8 +175,18 @@ export async function saveThread(home, id, session, prompt) {
   session.record = record
 }
 
+// Store only the last successful model summary, beside the source chat.
+// The browser cannot supply a checkpoint or request its raw contents.
+export function readCheckpoint(home,id) {
+  return readJson(home,id,'web-summaries')
+}
+
+export function saveCheckpoint(home,id,checkpoint) {
+  return writeJson(home,id,checkpoint,'web-summaries')
+}
+
 export async function removeThread(home, id) {
-  for (const folder of ['web-threads','web-messages']) {
+  for (const folder of ['web-threads','web-messages','web-summaries']) {
     const path = await fileFor(home, id, false, folder)
     if (path) await rm(path, {force:true})
   }

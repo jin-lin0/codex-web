@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
+import { open } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { handoffHeader, redact } from './policy.js'
 import { projectActivity } from './activity.js'
 import { check, fields, chatId, profileName } from './validation.js'
 import { providerData } from './profiles.js'
@@ -26,11 +29,36 @@ function summarize(record, thread, profile) {
   }
 }
 
+// Native turns omit pre-turn injected items. Read only our own marked
+// handoff from the validated CLI rollout, never other messages or metadata.
+export async function nativeHandoff(thread) {
+  const file = await open(thread.path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const stat = await file.stat()
+    if (!stat.isFile() || stat.nlink!==1) return
+    const buffer = Buffer.alloc(Math.min(stat.size,2*1024*1024))
+    const {bytesRead} = await file.read(buffer,0,buffer.length,0)
+    const lines = buffer.toString('utf8',0,bytesRead).split('\n')
+    const meta = JSON.parse(lines.shift())
+    if (meta.type!=='session_meta' || meta.payload?.id!==thread.id) return
+    for (const line of lines) {
+      if (!line) continue
+      const {type,payload} = JSON.parse(line)
+      if (type==='event_msg' && payload?.type==='task_started') break
+      if (type!=='response_item' || payload?.type!=='message' || payload.role!=='user' || payload.content?.length!==1) continue
+      const [part] = payload.content
+      if (part.type==='input_text' && typeof part.text==='string' && part.text.startsWith(handoffHeader+'\n')) {
+        return redact(part.text.slice(0,80000))
+      }
+    }
+  } finally { await file.close() }
+}
+
 // Only project the same public text and summaries as the live event stream.
 // Never pass through raw tool parameters, output, patches or hidden instructions.
-function messagesFor(turn, cwd) {
+function messagesFor(turn, cwd, capture) {
   const users = [], replies = [], steps = []
-  const observe = projectActivity([cwd], e => { steps[e.index] = e.step })
+  const observe = projectActivity([cwd], e => { steps[e.index] = e.step },capture)
   for (const item of turn.items) {
     if (item.type === 'userMessage') {
       for (const part of item.content) {
@@ -43,12 +71,13 @@ function messagesFor(turn, cwd) {
   }
   if (!users.length) return []
   const answer = {role:'assistant',text:replies.join('\n\n')}
+  if (turn.items.some(item=>item.type==='contextCompaction')) answer.compacted = true
   if (steps.length) answer.steps = steps
   if (turn.status !== 'completed' || !answer.text) answer.stopped = true
   return [{role:'user',text:users.join('\n')},answer]
 }
 
-async function transcript(rpc, thread, blocks) {
+async function transcript(rpc, thread, blocks, previous = [], omitTurn, notes = {}, capture) {
   const messages = []
   const extra = new Map(blocks.map(b => [b.after,b.messages]))
   function append(after) {
@@ -56,18 +85,33 @@ async function transcript(rpc, thread, blocks) {
     extra.delete(after)
   }
   append(null)
-  let cursor, last
-  do {
-    const page = await rpc.call('thread/turns/list',{
-      threadId:thread.id, cursor, limit:50, sortDirection:'asc', itemsView:'full',deferImages:true
-    },'读取原生会话失败。')
-    for (const turn of page.data) {
-      messages.push(...messagesFor(turn, thread.cwd))
-      append(turn.id)
-      last = turn
-    }
-    cursor = page.nextCursor
-  } while (cursor)
+  let last
+  for (const segment of [...previous,thread]) {
+    let cursor, boundary = !!notes[segment.id] || (segment !== previous[0] && previous.length > 0)
+    last = undefined
+    do {
+      const page = await rpc.call('thread/turns/list',{
+        threadId:segment.id, cursor, limit:50, sortDirection:'asc', itemsView:'full',deferImages:true
+      },'读取原生会话失败。')
+      for (const turn of page.data) {
+        if (turn.id === omitTurn) continue
+        const items = messagesFor(turn, segment.cwd,capture)
+        if (!items.length && messages.length && turn.items.some(item=>item.type==='contextCompaction')) {
+          messages.at(-1).compacted = true
+        }
+        if (boundary && items.length) {
+          items[0].handoff = true
+          const note = notes[segment.id]
+          if (note) items[0].handoffNote = {...note, text:capture ? await nativeHandoff(segment).catch(()=>null) : undefined}
+          boundary = false
+        }
+        messages.push(...items)
+        append(turn.id)
+        last = turn
+      }
+      cursor = page.nextCursor
+    } while (cursor)
+  }
   check(!extra.size,'原生会话已回退，无法定位仅聊天记录。',409)
   return {messages,last}
 }
@@ -78,6 +122,21 @@ export async function readNative(rpc,home,threadId,provider) {
   await checkThreadPath(home,thread)
   if (provider) check(provider === thread.modelProvider,'原生会话的服务商已改变，请检查配置。',409,'routeChanged')
   return thread
+}
+
+async function segments(rpc,home,record,provider) {
+  const earlier = []
+  for (const id of record?.previous || []) earlier.push(await readNative(rpc,home,id,provider))
+  return earlier
+}
+
+export async function priorMessages(rpc,home,record,omitTurn,capture) {
+  const blocks = await supplements(home,record)
+  if (!record?.threadId) return blocks.flatMap(b=>b.messages)
+  const thread = await readNative(rpc,home,record.threadId)
+  const {messages,last} = await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider),omitTurn,record.handoffNotes,capture)
+  if (!omitTurn) check(last?.id === record.turnId,'原生会话已有更新，请重新打开。',409,'historyChanged')
+  return messages
 }
 
 function completedMessages(messages) {
@@ -93,12 +152,7 @@ function completedMessages(messages) {
 // A cold text-only thread must receive only the visible question/answer
 // pairs, even when the user switched to it from a tool-enabled thread.
 export async function textHistory(rpc,home,record) {
-  const blocks = await supplements(home,record)
-  if (!record.threadId) return completedMessages(blocks.flatMap(b=>b.messages))
-  const thread = await readNative(rpc,home,record.threadId)
-  const {messages,last} = await transcript(rpc,thread,blocks)
-  check(last?.id === record.turnId,'原生会话已有更新，请重新打开。',409,'historyChanged')
-  return completedMessages(messages)
+  return completedMessages(await priorMessages(rpc,home,record))
 }
 
 const sourceKinds = ['cli','vscode','appServer','exec']
@@ -125,11 +179,16 @@ export class History {
     const active = new Set([...this.#sessions.values()].filter(s=>s.profile === profile).map(s=>s.threadId))
     const records = await indexes(home)
     const byThread = new Map(records.filter(r=>r.threadId).map(r=>[r.threadId,r]))
+    const older = new Map(records.flatMap(r=>(r.previous || []).map(id=>[id,r])))
+    const seen = new Set()
     const items = []
     for (const result of page.data) {
       const thread = query ? result.thread : result
       if (thread.ephemeral || thread.parentThreadId || thread.attachedToThreadId) continue
-      const record = byThread.get(thread.id)
+      if (!query && older.has(thread.id)) continue
+      const record = byThread.get(thread.id) || older.get(thread.id)
+      if (record && seen.has(record.id)) continue
+      if (record) seen.add(record.id)
       if (!record && (active.has(thread.id) || !thread.preview && !thread.name)) continue
       try {
         chatId(thread.id)
@@ -153,7 +212,7 @@ export class History {
     return {items,nextCursor:page.nextCursor}
   }
 
-  async action(action,rpc,home,body,projects) {
+  async action(action,rpc,home,body,projects,capture) {
     if (action === 'listChats') return this.list(rpc,home,body)
     const {id,profile} = body
     chatId(id)
@@ -172,6 +231,9 @@ export class History {
     }
     if (action === 'archiveChat') {
       if (thread) {
+        for (const earlier of await segments(rpc,home,record,thread.modelProvider)) {
+          await rpc.call('thread/archive',{threadId:earlier.id},'无法归档前一段会话。')
+        }
         await rpc.call('thread/archive',{threadId},'原生会话归档失败。')
         this.#listed.delete(key)
       } else await removeThread(home,id)
@@ -179,9 +241,12 @@ export class History {
     }
 
     const blocks = await supplements(home,record)
-    const {messages,last} = thread ? await transcript(rpc,thread,blocks) : {messages:blocks.flatMap(b=>b.messages)}
+    const {messages,last} = thread ? await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider),undefined,record?.handoffNotes,capture) : {messages:blocks.flatMap(b=>b.messages)}
     const chat = {...summarize(record,thread,profile),messages,model:'',effort:'',
-      revision:record?.revision ?? messages.length/2,route:record?.route}
+      revision:record?.revision ?? messages.length/2,route:record?.route,stats:record?.stats}
+    if (record?.stats && messages.at(-1)?.role === 'assistant' && (!last || last.id === record.turnId)) {
+      messages.at(-1).usage = record.stats.turnTokens
+    }
     if (thread && record?.project === undefined) {
       const detached = record && /^codex-web-/.test(basename(thread.cwd))
       chat.project = detached ? null : await projects.describe(thread.cwd)
@@ -201,6 +266,9 @@ export class History {
         chat.confirmProvider = [profile,provider.name,provider.host].filter(Boolean).join(' · ')
       }
     }
+    if (action==='openChat' && thread && chat.project?.id && !chat.readOnly) {
+      chat.suggestRoot = await projects.suggest(chat.project.id,thread.cwd)
+    }
     if (thread && !last) chat.readOnly = '该会话暂无可继续的轮次。'
     if (action === 'attachChat') {
       check(!record && thread && !chat.readOnly && chat.confirmProvider && body.route === chat.route,
@@ -208,10 +276,10 @@ export class History {
       await writeIndex(home,{id,threadId,turnId:last.id,revision:chat.revision,route:chat.route,
         project:chat.project,additional:[],mode:'workspace'})
       this.#listed.delete(key)
-    } else if (record && last && last.id !== record.turnId) {
+    } else if (record && last && (last.id !== record.turnId || record.starting)) {
       // Another client appended a turn. Only advance after reading its contents.
       chat.revision = record.revision+1
-      await writeIndex(home,{...record,turnId:last.id,revision:chat.revision})
+      await writeIndex(home,{...record,starting:false,turnId:last.id,revision:chat.revision})
     }
     return chat
   }

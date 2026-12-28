@@ -77,11 +77,40 @@ function setupPolicyPanel(lock, applied) {
   const error=$('policyError')
   const loading=$('policyLoading')
   let selected,request,saved
+  let testing
+
+  function resetBrowser() {
+    testing?.abort()
+    testing=null
+    $('testBrowser').disabled=false
+    $('browserStatus').textContent=''
+  }
+  $('testBrowser').onclick=async()=>{
+    resetBrowser()
+    const controller=testing=new AbortController()
+    const result=$('browserStatus')
+    $('testBrowser').disabled=true
+    result.className='muted'
+    result.textContent='正在检测…'
+    try {
+      const graphics=await api('testBrowser',{},controller.signal)
+      if (controller.signal.aborted) return
+      result.className=graphics.canvas2d && graphics.webgl2?'passed':'danger'
+      result.textContent='Canvas '+(graphics.canvas2d?'可用':'不可用')+' · WebGL 2 '+(graphics.webgl2?'可用':'不可用')
+    } catch (e) {
+      if (controller.signal.aborted) return
+      result.className='danger'
+      result.textContent=e.message
+    } finally {
+      if (testing===controller) $('testBrowser').disabled=false
+    }
+  }
 
   function values() {
     const changes={}
     for (const key of Object.keys(saved.policy)) {
       const input=form.elements.namedItem(key)
+      if (!input) { changes[key]=saved.policy[key]; continue }
       if (input.type==='checkbox') changes[key]=input.hasAttribute('data-invert')?!input.checked:input.checked
       else changes[key]=input.type==='number'?input.valueAsNumber:input.value
     }
@@ -94,9 +123,11 @@ function setupPolicyPanel(lock, applied) {
   function update() {
     if (!saved) return
     const next=values()
+    $('browserPolicy').hidden=next.browserCheck===undefined
+    $('browserOptions').hidden=!next.browserCheck
+    if (!next.browserCheck) resetBrowser()
     $('sensitivePolicy').hidden=!next.sensitiveFiles || next.workspaceOnly
-    $('sensitiveHint').hidden=next.workspaceOnly || next.sensitiveFiles==='deny'
-    $('sensitiveHint').textContent=next.sensitiveFiles ? '适用于已挂载的项目。旧线程未注册审批工具时，请先交接到新线程。' : '重启本机服务后可设置敏感文件策略。'
+    $('sensitiveHint').hidden=next.workspaceOnly || !!next.sensitiveFiles
     $('thresholds').hidden=!next.auto
     for (const input of $('thresholds').querySelectorAll('input')) input.disabled=!next.auto
     const dirty=Object.entries(next).some(([k,v])=>v!==saved.policy[k])
@@ -132,6 +163,7 @@ function setupPolicyPanel(lock, applied) {
   }
   function reset() {
     request?.abort()
+    resetBrowser()
     saved=request=selected=null
     form.hidden=true
     save.disabled=true
@@ -150,6 +182,7 @@ function setupPolicyPanel(lock, applied) {
       if (controller.signal.aborted) return
       for (const [key,value] of Object.entries(data.policy)) {
         const input=form.elements.namedItem(key)
+        if (!input) continue
         if (typeof value==='boolean') input.checked=input.hasAttribute('data-invert')?!value:value
         else input.value=value
       }

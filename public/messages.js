@@ -186,7 +186,12 @@ export function setupMessages(retry, saveAsTemplate) {
     follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 80
     $('latest').hidden = follow || !scroll.clientHeight
   }
-  new ResizeObserver(() => { if (follow) toBottom() }).observe(scroll)
+  new ResizeObserver(() => {
+    const focus=document.activeElement
+    if (list.contains(focus) && focus.matches('.preview-zoom')) {
+      focus.scrollIntoView({block:'nearest'})
+    } else if (follow) toBottom()
+  }).observe(scroll)
 
   function render(chat, job, append = false) {
     cancelAnimationFrame(frame)

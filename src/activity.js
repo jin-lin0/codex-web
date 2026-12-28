@@ -44,15 +44,19 @@ export function projectActivity(root, emit, capture) {
     const item = event.item
     if (!['item/started', 'item/completed'].includes(method) || typeof item?.id !== 'string') return
     const command = item.type === 'commandExecution'
-    if (!command && item.type !== 'fileChange') return
+    const browser = item.type==='dynamicToolCall' && !item.namespace && item.tool==='browser_check'
+    if (!command && !browser && item.type !== 'fileChange') return
     if (!ids.has(item.id)) {
       ids.set(item.id, ids.size)
     }
     const index = ids.get(item.id)
     const status = method === 'item/started' ? 'inProgress'
       : ['completed', 'failed', 'declined'].includes(item.status) ? item.status : 'unknown'
-    const step = { kind: command ? 'command' : 'patch', status }
-    if (command) {
+    const step = { kind: browser ? 'browser' : command ? 'command' : 'patch', status }
+    if (browser) {
+      step.label='浏览器验证'
+      if (item.success===false) step.status='failed'
+    } else if (command) {
       if (item.command) commandsById.set(item.id,item.command)
       const reason = failureReason(item)
       if (reason) step.reason = reason

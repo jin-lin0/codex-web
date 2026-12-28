@@ -4,6 +4,7 @@ import { effortText } from './rules.js'
 export const $ = id => document.getElementById(id)
 
 const paths = {
+  browser:'M4 4h16a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 4 4ZM3 9h18M6 6.5h.1M9 6.5h.1',
   target:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 11v2m-1-1h2',
   archive:'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
   restore:'M4 10h10a6 6 0 0 1 0 12h-3M10 4l-6 6 6 6',

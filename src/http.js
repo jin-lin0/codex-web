@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Jobs } from './jobs.js'
 import { Desk } from './desk.js'
+import { browserCheck } from './browser.js'
 import { check, WebError, publicError, fields, chatId } from './validation.js'
 
 // Deliberate allowlist. Never serve arbitrary paths from a selected project.
@@ -18,7 +19,7 @@ for (const [type, files] of [
   for (const file of files) assets.set('/' + file, [file, type])
 }
 const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
-const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'approval', ...historyRoutes])
+const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'approval', 'testBrowser', ...historyRoutes])
 
 function json(res, value, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -42,15 +43,17 @@ async function readJson(req) {
 export async function start({ port = 48621, env, choose, openEditor } = {}) {
   const token = randomUUID()
   const cwd = await mkdtemp(join(tmpdir(), 'codex-web-'))
-  const desk = new Desk({cwd, env, choose, openEditor})
+  const desk = new Desk({cwd, env, choose, openEditor,webPort:()=>server.address()?.port})
   const jobs = new Jobs(desk)
+  const shutdown=new AbortController()
+  const checks=new Set()
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('X-Frame-Options', 'DENY')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
     const control = new AbortController()
     res.on('close', () => { if (!res.writableEnded) control.abort() })
     res.on('error', () => control.abort())
@@ -86,6 +89,17 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
         return json(res,await desk.history(action,body,control.signal,id=>jobs.active(id)))
       }
       switch (action) {
+        case 'testBrowser': {
+          // The settings diagnostic can only render the built-in offline probe.
+          fields(body,[])
+          const probe=browserCheck({},{browserTool:true},AbortSignal.any([control.signal,shutdown.signal]))
+          checks.add(probe)
+          try {
+            const {success,contentItems:[result]}=await probe
+            check(success,result.text,503)
+            return json(res,JSON.parse(result.text).graphics)
+          } finally { checks.delete(probe) }
+        }
         case 'profiles':
           fields(body, [])
           return json(res, { profiles: await desk.profiles() })
@@ -143,9 +157,10 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
     url: 'http://127.0.0.1:' + server.address().port,
     async close() {
       const closed = new Promise(resolve => server.close(resolve))
+      shutdown.abort()
       const tasks = jobs.close()
       desk.close()
-      await tasks
+      await Promise.all([tasks,...checks])
       server.closeAllConnections()
       await closed
       await rm(cwd, {recursive: true, force: true})

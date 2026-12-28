@@ -310,6 +310,8 @@ export class Desk {
     if (project) {
       project.sensitiveTool = saved?.threadId && !rotate ? !!saved.sensitiveTool :
         project.paths.length>0 && project.sensitiveFiles==='ask'
+      project.browserTool = policy.browserCheck && (!saved?.threadId || rotate || !!saved.browserTool)
+      project.webPort = this.#options.webPort?.()
     }
     let session = this.#sessions.get(id)
     check(!session?.busy && !this.#historyBusy.has(id), '该对话正在使用，请稍后重试。', 409)
@@ -410,6 +412,7 @@ export class Desk {
         // Keep the CLI's own developer instructions. Apply web constraints as
         // visible, profile-scoped guidance before the user's first request.
         const changedScope = !resume || saved.mode !== mode || saved.additional?.join() !== additional.join()
+          || saved.browserEnabled !== project?.browserTool || saved.browserOrigin !== undefined
           || saved.sensitiveFiles !== project?.sensitiveFiles
           || saved.agents !== policy.allowAgents || saved.nativeApproval !== project?.nativeApproval
         const instructions = []
@@ -456,7 +459,7 @@ export class Desk {
         route: session.route, resumed: !!restored, restored, rotated:!!rotate, handoffNote:session.handoffNote, stats:{...stats},project:session.projectRef })
       const usage = await runTurn(session, body.prompt, options, emit, () => {
         if (project) checkpoint = bindThread(home,id,session).catch(()=>false)
-      })
+      },signal)
       await checkpoint
       if (goal) stats.goal=goal.finish(session.goalAnswer,session.interrupted || signal.aborted)
       session.lastOptions = options

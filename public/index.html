@@ -304,10 +304,19 @@
                 <label><input type="radio" name="sensitiveFiles" value="ask"><span>每次审批</span></label>
               </div>
             </div>
-            <p class="muted" id="sensitiveHint" hidden></p>
+            <p class="muted" id="sensitiveHint" hidden>重启本机服务后可设置敏感文件策略。</p>
             <label class="switch-row">允许子代理<input type="checkbox" role="switch" name="allowAgents"></label>
             <label class="switch-row">允许 CLI 应用和插件<input type="checkbox" role="switch" name="disableApps" data-invert></label>
             <label class="switch-row">允许 CLI 配置的 MCP 服务<input type="checkbox" role="switch" name="disableMcp" data-invert></label>
+          </fieldset>
+          <fieldset class="row-group" id="browserPolicy" hidden>
+            <label class="switch-row">浏览器验证<input type="checkbox" role="switch" name="browserCheck"></label>
+            <div id="browserOptions">
+              <div class="browser-test">
+                <button type="button" class="outline" id="testBrowser"><i data-icon="browser"></i>检测浏览器</button>
+                <span id="browserStatus" role="status"></span>
+              </div>
+            </div>
           </fieldset>
           <label>初始约定<textarea name="initial" rows="3" maxlength="8000" placeholder="新线程的工作要求（可选）"></textarea></label>
           <details class="policy-more">

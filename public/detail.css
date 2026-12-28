@@ -370,6 +370,33 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 .tool-detail > summary:hover b, .handoff-label > summary:hover { color:var(--accentText) }
 .tool-detail .step-head > svg:last-child { width:14px; height:14px }
 .tool-content { padding-top:5px }
+#browserOptions { display:grid; gap:8px; min-width:0 }
+.browser-test, .preview-stats span { display:flex; align-items:center; gap:6px }
+.browser-test { gap:12px; font-size:12px; flex-wrap:wrap }
+.browser-test button { min-height:32px; padding-inline:10px }
+.browser-test .passed, .preview-stats .passed, .preview-stats .passed svg { color:var(--ok) }
+.preview-zoom { display:block; width:100%; border:1px solid var(--border); overflow:hidden; cursor:zoom-in; margin:5px 0 7px; background:var(--side) }
+.preview-zoom img { display:block; max-width:100%; max-height:210px; margin:auto; object-fit:contain }
+.preview-zoom { scroll-margin-block:10px }
+.tool-content .preview-stats { flex-wrap:wrap; gap:6px 12px }
+.preview-stats span { gap:4px }
+.preview-stats .danger svg { color:var(--bad) }
+.preview-report, .preview-issues { font-size:12px; color:var(--muted); border-top:1px solid var(--line) }
+.preview-report summary, .preview-issues summary { cursor:pointer; padding:9px 0 }
+.preview-element { display:flex; justify-content:space-between; gap:6px 12px; padding:4px 0 10px; flex-wrap:wrap; font-variant-numeric:tabular-nums }
+.preview-element code { color:var(--text); overflow-wrap:anywhere }
+.work-log ol:has(> li:only-child .tool-detail[open] .preview-stats) { max-height:none }
+.preview-issues summary { color:var(--bad) }
+.screenshot-dialog { width:fit-content; max-width:94vw; max-height:94dvh; overflow:auto }
+.screenshot-dialog .dialog-title { position:sticky; top:0; left:0; gap:9px; padding:10px 12px 10px 16px }
+.screenshot-dialog h2 { margin-right:auto; font-size:15px }
+.screenshot-dialog a { display:flex; align-items:center; text-decoration:none; min-height:32px }
+.screenshot-dialog img { display:block; width:auto; max-width:93vw; max-height:calc(94dvh - 60px); cursor:zoom-in; margin:auto }
+.screenshot-dialog.original img { max-width:none; max-height:none; cursor:zoom-out }
+@media (max-width:420px) {
+  .tool-content .preview-stats { gap:5px; font-size:11px }
+  .preview-stats button { font-size:0; gap:0 }
+}
 .tool-content p, .handoff-label > p { margin:6px 0 10px; font-size:12px; line-height:1.6 }
 .detail-toolbar { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--muted); padding:4px 0 }
 .detail-toolbar button { margin-left:auto; font-size:12px; padding:4px 6px }

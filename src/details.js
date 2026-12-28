@@ -39,8 +39,22 @@ export class Details {
 
   capture(profile,id) {
     return (item,root) => {
-      let command='', output='', patch=''
-      if (item.type==='commandExecution') {
+      let command='', output='', patch='', screenshot
+      if (item.type==='dynamicToolCall' && !item.namespace && item.tool==='browser_check') {
+        for (const part of item.contentItems || []) {
+          if (part.type==='inputText' && typeof part.text==='string') {
+            // Redact strings independently so a diagnostic cannot truncate
+            // the rest of the JSON and hide layout/graphics results.
+            try {
+              const parsed=JSON.parse(part.text)
+              output=JSON.stringify(parsed,(_,v)=>typeof v==='string'?displayText(v,3200):v)
+              if (output.length>96000) output='验证报告过大。'
+            } catch { output=displayText(part.text) }
+          }
+          if (part.type==='inputImage' && typeof part.imageUrl==='string' && part.imageUrl.length<4*1024*1024+24
+            && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(part.imageUrl)) screenshot=part.imageUrl
+        }
+      } else if (item.type==='commandExecution') {
         const raw = item.command || item.commandActions?.[0]?.command || ''
         command = displayText(raw,16000)
         if (privateCommand.test(raw) || environmentDump.test(raw)) output='涉及敏感路径或环境变量，输出已隐藏。'
@@ -55,9 +69,9 @@ export class Details {
         }
         patch = displayText(patch)
       }
-      if (!command && !output && !patch) return
-      const data = {command,output,patch}
-      const size = 2*(command.length+output.length+patch.length)
+      if (!command && !output && !patch && !screenshot) return
+      const data = {command,output,patch,...(screenshot && {screenshot})}
+      const size = 2*(command.length+output.length+patch.length+(screenshot?.length || 0))
       const key = randomUUID()
       this.#entries.set(key,{id,profile,size,data})
       this.#bytes+=size

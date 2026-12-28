@@ -1,4 +1,4 @@
-import { el, icon, copyButton } from './render.js'
+import { el, icon, button, copyButton } from './render.js'
 import { defaultOpen } from './storage.js'
 import { api } from './api.js'
 
@@ -18,13 +18,95 @@ function fileRow(file) {
   return row
 }
 
+function enlarge(image) {
+  const modal=el('dialog','screenshot-dialog')
+  modal.setAttribute('aria-label','浏览器截图')
+  const bar=el('div','dialog-title')
+  const close=button('x','关闭',()=>modal.close())
+  close.className='icon-btn'
+  const download=el('a','outline','下载截图')
+  download.href=image.src
+  download.download='preview.jpg'
+  bar.append(el('h2','','浏览器截图'),download,close)
+  const picture=image.cloneNode()
+  picture.onclick=()=>modal.classList.toggle('original')
+  modal.append(bar,picture)
+  modal.onclose=()=>{
+    modal.remove()
+    const trigger=image.closest('.preview-zoom')
+    if (trigger?.isConnected) {
+      trigger.focus({preventScroll:true})
+      trigger.scrollIntoView({block:'nearest'})
+    }
+  }
+  document.body.append(modal)
+  modal.showModal()
+  close.focus()
+}
+
+function browserResult(content,{output,screenshot}) {
+  let result
+  try { result=JSON.parse(output) } catch {}
+  if (screenshot) {
+    const zoom=el('button','preview-zoom')
+    const image=el('img')
+    image.alt='浏览器验证截图'
+    image.onload=()=>{
+      if (content.previousElementSibling===document.activeElement) zoom.scrollIntoView({block:'nearest'})
+    }
+    image.src=screenshot
+    zoom.title='放大截图'
+    zoom.setAttribute('aria-label',zoom.title)
+    zoom.append(image)
+    zoom.onclick=()=>enlarge(image)
+    content.append(zoom)
+  }
+  if (!result?.graphics || !Array.isArray(result.viewport)) {
+    content.append(el('p','error',output || '没有可显示的验证结果。'))
+    return
+  }
+  const bar=el('div','detail-toolbar preview-stats')
+  bar.append(el('b','',result.viewport.join(' × ')))
+  for (const [name,ok] of [['Canvas',result.graphics.canvas2d],['WebGL 2',result.graphics.webgl2]]) {
+    const badge=el('span',ok?'passed':'danger')
+    badge.append(icon(ok?'check':'alert'),name)
+    bar.append(badge)
+  }
+  if (result.overflowX) bar.append(el('span','danger','横向溢出'))
+  const report=JSON.stringify(result,null,2)
+  bar.append(copyButton(report,'复制报告'))
+  content.append(bar)
+  if (result.failure) content.append(el('p','error',result.failure))
+  if (Array.isArray(result.elements) && result.elements.length) {
+    const layout=el('details','preview-report')
+    layout.append(el('summary','','布局 · '+result.elements.length+' 项'))
+    for (const item of result.elements) {
+      const size=item.error || (!item.count?'未找到':!item.visible?'不可见':item.width+' × '+item.height+'　('+item.x+', '+item.y+')')
+      const row=el('div','preview-element')
+      row.append(el('code','',item.selector),el('span',!item.visible || item.overflowX?'danger':'',size+(item.overflowX?' · 横向溢出':'')))
+      layout.append(row)
+    }
+    content.append(layout)
+  }
+  if (result.diagnostics?.length) {
+    const issues=el('details','preview-issues')
+    issues.append(el('summary','', '控制台 · '+result.diagnostics.length+' 条'),
+      el('pre','detail-text',result.diagnostics.map(d=>d.level+' · '+d.text).join('\n')))
+    content.append(issues)
+  }
+  const details=el('details','preview-report')
+  details.append(el('summary','','查看验证报告'),el('pre','detail-text',report))
+  content.append(details)
+}
+
 function stepNode(step, running, chat, open) {
   const row = el('li')
   const command = step.kind === 'command'
+  const browser = step.kind === 'browser'
   const status = !running && step.status === 'inProgress' ? 'unknown' : step.status
   const head = el(step.detailId ? 'summary' : 'div', 'step-head')
-  head.append(icon(command ? 'terminal' : 'edit'),
-    el('b', '', command ? step.label : '文件变更' + (step.total ? ' · ' + step.total : '')))
+  head.append(icon(browser ? 'browser' : command ? 'terminal' : 'edit'),
+    el('b', '', command || browser ? step.label : '文件变更' + (step.total ? ' · ' + step.total : '')))
   if (step.duration != null) {
     head.append(el('span', 'duration', step.duration < 1000 ? step.duration + ' ms' : (step.duration / 1000).toFixed(1) + ' s'))
   }
@@ -47,6 +129,7 @@ function stepNode(step, running, chat, open) {
       try {
         const result=await api('detail',{id:chat.id,profile:chat.profile,detailId:step.detailId})
         content.replaceChildren()
+        if (browser) return browserResult(content,result)
         for (const [label,text] of [['命令',result.command],['输出',result.output],['文件变更',result.patch]]) {
           if (!text) continue
           const bar=el('div','detail-toolbar',label)
@@ -63,7 +146,7 @@ function stepNode(step, running, chat, open) {
     panel.open = open ?? defaultOpen('tool')
     row.append(panel)
   } else row.append(head)
-  if (!command) {
+  if (step.kind==='patch') {
     for (const file of step.files) row.append(fileRow(file))
     if (step.total > step.files.length) row.append(el('div', 'file-row', '另有 ' + (step.total - step.files.length) + ' 个文件'))
   }
@@ -107,10 +190,11 @@ export function workLog(node, answer, chat, running = false, expanded, previousR
       previous.length = 0
     }
     const following = list.scrollHeight - list.scrollTop - list.clientHeight < 48
-    let commands = 0, patches = 0, failed = 0, changed = false
+    let commands = 0, patches = 0, previews = 0, failed = 0, changed = false
     for (const [index, step] of steps.entries()) {
       if (step.kind === 'command') commands++
       if (step.kind === 'patch') patches++
+      if (step.kind === 'browser') previews++
       if (['failed', 'declined', 'unknown'].includes(step.status)) failed++
       if (index < offset || previous[index] === step) continue
       const before = list.children[index-offset]?.querySelector('details')
@@ -124,6 +208,7 @@ export function workLog(node, answer, chat, running = false, expanded, previousR
     if (!changed) return
     title.textContent = [
       commands && commands + ' 条命令', patches && patches + ' 次文件变更',
+      previews && previews + ' 次浏览器验证',
       failed && failed + ' 步未完成'
     ].filter(Boolean).join(' · ')
     if (following && panel.open) list.scrollTop = list.scrollHeight

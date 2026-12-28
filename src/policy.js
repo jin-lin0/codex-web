@@ -14,6 +14,7 @@ function defaults(profile) {
     cliModels: pirten,
     workspaceOnly: false,
     sensitiveFiles: "deny",
+    browserCheck: true,
     disableApps: false,
     disableMcp: false,
     allowAgents: false,
@@ -59,6 +60,8 @@ function version(policy) {
 
 export async function readPolicy(home, profile) {
   const stored = await readLocal(join(home, "web-policy.json"));
+  // Per-site settings from earlier releases no longer grant access to a port.
+  if (stored) delete stored.browserOrigin;
   // Older policies had one switch covering both plugins and MCP.
   if (stored?.disableApps && !Object.hasOwn(stored, "disableMcp"))
     stored.disableMcp = true;
@@ -112,6 +115,7 @@ export function workNotes(messages) {
       }
       if (step.kind === "command")
         checks.push(step.label + " · " + step.status);
+      if (step.kind === "browser") checks.push("浏览器验证 · " + step.status);
     }
   }
   const lines = [];

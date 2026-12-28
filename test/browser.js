@@ -15,6 +15,7 @@ const app = await fixture({
   openEditor: path => opened.push(path),
   respond: event => {
     const action=actions.shift()
+    if (action?.browser) return toolAction(event,'browser_check',action.browser)
     if (action?.file) return toolAction(event,'request_project_file',{path:action.file,reason:'核对项目配置',operation:'read'})
     return action?.reply ? replyText(event,action.reply) : projectAction(event,action)
   }
@@ -1192,6 +1193,47 @@ try {
   await capture('sensitive-approval-mobile')
   await press('.approval.sensitive .outline')
   await until('!document.querySelector("#send.stop") && !document.querySelector(".approval")')
+  await size(1440,900)
+  await press('#manage')
+  await press('#openPolicy')
+  await until('!document.querySelector("#policyForm").hidden && !document.querySelector("#browserPolicy").hidden')
+  assert.equal(await evaluate('document.querySelector("[name=browserCheck]").checked'),true)
+  assert.equal(await evaluate('document.querySelector("#browserPolicy input[type=url]")'),null)
+  await press('[name=browserCheck]')
+  assert.equal(await evaluate('document.querySelector("#browserOptions").hidden'),true)
+  await press('[name=browserCheck]')
+  await press('#testBrowser')
+  await until('document.querySelector("#browserStatus").textContent.includes("Canvas 可用")')
+  await capture('browser-settings')
+  await press('#settings .close')
+  await press('#newChat')
+  actions.push({browser:{
+    width:960,height:540,
+    html:'<!doctype html><style>body{background:#edf5fd;font:32px system-ui;padding:52px;color:#1d3350}button{padding:14px 24px;border:0;background:#153f78;color:white;border-radius:14px;font:inherit}</style><h1>预览页</h1><button onclick="this.textContent=\'测试通过\'">开始</button><script>console.warn("测试警告")</script>',
+    actions:[{type:'click',selector:'button'}],selectors:['button']
+  }})
+  await set('#prompt','验证浏览器交互')
+  await press('#send')
+  await until('!document.querySelector("#send.stop") && document.querySelector(".work-log")?.textContent.includes("浏览器验证")')
+  for (const detail of ['.work-log','.tool-detail']) {
+    if (!await evaluate('document.querySelector("'+detail+'").open')) await press(detail+' > summary')
+  }
+  await until('document.querySelector(".preview-zoom img")?.naturalWidth===960')
+  assert.match(await evaluate('document.querySelector(".tool-content").textContent'),/测试通过/)
+  assert.match(await evaluate('document.querySelector(".preview-element").textContent'),/button.*×/)
+  assert.match(await evaluate('document.querySelector(".preview-issues").textContent'),/测试警告/)
+  await capture('browser-result')
+  await press('.preview-zoom')
+  await until('document.querySelector(".screenshot-dialog img")?.naturalHeight===540')
+  await capture('browser-zoom')
+  await press('.screenshot-dialog .icon-btn')
+  await size(320,568)
+  await fits('.preview-zoom')
+  await capture('browser-small')
+  await press('.preview-zoom')
+  await until('document.querySelector(".screenshot-dialog img")?.naturalHeight===540')
+  await fits('.screenshot-dialog .icon-btn','.screenshot-dialog img')
+  await press('.screenshot-dialog .icon-btn')
   assert.deepEqual(errors,[])
   console.log('项目选择、审批、跨对话切换、草稿和多尺寸布局均通过')
   console.log('Chrome 桌面、移动、深色模式、配置保存、中文输入、流式问答、停止、历史恢复与删除均通过')

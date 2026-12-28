@@ -2,6 +2,7 @@ import { WebError, turnFailure } from './validation.js'
 import { Approvals } from './approvals.js'
 import { projectActivity } from './activity.js'
 import { goalAnswer, goalReminder } from './goal.js'
+import { browserCheck, browserTool } from './browser.js'
 
 const textInput = text => [{type:'text',text,text_elements:[]}]
 
@@ -40,7 +41,21 @@ function turnOptions({ model, effort }, previous) {
     ...(effort && effort !== previous?.effort ? { effort } : {}) }
 }
 
-export function runTurn(session, prompt, options, emit, started) {
+export async function runTurn(session, prompt, options, emit, started, signal) {
+  const close=new AbortController()
+  const browser={
+    signal:signal ? AbortSignal.any([signal,close.signal]) : close.signal,
+    running:new Set()
+  }
+  try {
+    return await executeTurn(session,prompt,options,emit,started,browser)
+  } finally {
+    close.abort()
+    await Promise.allSettled(browser.running)
+  }
+}
+
+function executeTurn(session, prompt, options, emit, started, browser) {
   const { rpc, threadId } = session
   return new Promise((resolve, reject) => {
     const messages = new Map()
@@ -130,6 +145,15 @@ export function runTurn(session, prompt, options, emit, started) {
     rpc.onClose = () => fail(session.stopReason ?? new WebError('Codex 已断开，重新发送即可恢复对话。', 502))
     rpc.onRequest = (request, reply) => {
       if (!approvals || !turnId || request.params?.threadId !== threadId || request.params.turnId !== turnId) return false
+      if (request.method==='item/tool/call' && !request.params.namespace && request.params.tool===browserTool.name) {
+        const pending=browserCheck(request.params.arguments,session.project,browser.signal)
+        browser.running.add(pending)
+        pending.then(result=>{
+          browser.running.delete(pending)
+          if (!browser.signal.aborted && session.activeTurn===turnId) reply(result)
+        })
+        return true
+      }
       return approvals.request(request, reply)
     }
     rpc.onEvent = (method, event) => {
@@ -151,14 +175,15 @@ export function runTurn(session, prompt, options, emit, started) {
         if (method==='thread/compacted' || (method==='item/completed' && tool==='contextCompaction')) {
           emit({type:'compacted'})
         }
-        if (['commandExecution', 'fileChange', 'mcpToolCall', 'webSearch'].includes(tool)) {
+        const preview=tool==='dynamicToolCall' && !event.item.namespace && event.item.tool===browserTool.name
+        if (preview || ['commandExecution', 'fileChange', 'mcpToolCall', 'webSearch'].includes(tool)) {
           if (method === 'item/started') {
             // A provider may omit usage on tool-only responses. Use a local
             // estimate for non-overlapping tool batches until usage arrives.
             if (!activeTools.size) toolBatches++
             activeTools.add(event.item.id)
             meter()
-            const status = tool === 'commandExecution' ? '正在运行命令…' : tool === 'fileChange' ? '正在编辑文件…' : '正在使用工具…'
+            const status = preview ? '正在验证网页…' : tool === 'commandExecution' ? '正在运行命令…' : tool === 'fileChange' ? '正在编辑文件…' : '正在使用工具…'
             emit({ type: 'activity', status })
           }
           if (method === 'item/completed') {

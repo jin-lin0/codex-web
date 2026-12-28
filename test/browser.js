@@ -893,7 +893,7 @@ try {
   await capture('policy-mobile')
   await press('#policyForm [name=auto]')
   assert.equal(await evaluate('document.querySelector("#thresholds").hidden'),false)
-  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#thresholds input"),e=>[e.name,e.value])'),[['prepare','80'],['force','99']])
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#thresholds input"),e=>[e.name,e.value])'),[['prepare','75'],['force','99']])
   assert.equal(await evaluate('document.querySelector("#thresholds").textContent.replace(/\\s/g,"")'),'交接提醒强制交接')
   await fits('#thresholds [name=prepare]','#thresholds [name=force]')
   await capture('handoff-thresholds')

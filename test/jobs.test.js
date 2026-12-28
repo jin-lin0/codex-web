@@ -145,7 +145,7 @@ test('策略隔离和版本检查，Pirten 的本地权限可以独立设置',as
   const initial=await api('policy',{profile:'pirten'})
   assert.equal(initial.policy.cliModels,true)
   assert.equal(initial.policy.auto,true)
-  assert.equal(initial.policy.prepare,80)
+  assert.equal(initial.policy.prepare,75)
   assert.equal(initial.policy.force,99)
   assert.equal('limit' in initial.policy,false)
   assert.equal('rotate' in initial.policy,false)
@@ -189,17 +189,17 @@ test('主动问题只允许普通文本问答，回答后不可重放',()=>{
   assert.equal(events.at(-1).type,'resolved')
 })
 
-test('旧版默认阈值升级到 80/99，保留自定义数值，保存时移除旧字段',async t=>{
+test('旧版默认阈值升级到 75/99，保留自定义数值，保存时移除旧字段',async t=>{
   const {api,post,home}=await setup(t)
   const path=join(home,'web-policy.json')
   const profile='demo'
   const old={auto:true,prepare:60,rotate:75,limit:100,keepAlive:7,initial:'do work'}
   await writeFile(path,JSON.stringify(old))
   const {policy,version}=await api('policy',{profile})
-  assert.deepEqual([policy.prepare,policy.force,policy.keepAlive,policy.initial],[80,99,7,'do work'])
+  assert.deepEqual([policy.prepare,policy.force,policy.keepAlive,policy.initial],[75,99,7,'do work'])
   assert.equal('limit' in policy || 'rotate' in policy,false)
   assert.deepEqual(JSON.parse(await readFile(path,'utf8')),old)
-  for (const thresholds of [{prepare:0},{prepare:99},{force:79},{force:10001},{force:98.5}]) {
+  for (const thresholds of [{prepare:0},{prepare:99},{force:75},{force:74},{force:10001},{force:98.5}]) {
     assert.equal((await post('policy',{profile,version,policy:{...policy,...thresholds}})).status,400)
   }
   await api('policy',{profile,version,policy})
@@ -252,7 +252,7 @@ test('目标到第 99 次时等待工具收尾，无标记也能交接，恢复�
   assert.equal(opened.messages.at(-2).handoff,true)
 })
 
-test('目标前 79 次沿用原线程，80 次首次提醒，模型明确继续才提前交接',async t=>{
+test('目标前 74 次沿用原线程，75 次首次提醒，模型明确继续才提前交接',async t=>{
   const {api,app,send,key,home,index}=await setup(t,{respond(e){
     if(e.n===1) return replyText(e,'前一轮')
     if(e.n<4) return replyText(e,'已核对 '+e.n+'\n【目标继续】')
@@ -265,11 +265,11 @@ test('目标前 79 次沿用原线程，80 次首次提醒，模型明确继续�
   await api('policy',{profile,version,policy:{...policy,auto:true}})
   await send('先前任务')
   const saved=await index()
-  Object.assign(saved.stats,{nativeCalls:77,calls:77})
+  Object.assign(saved.stats,{nativeCalls:72,calls:72})
   await writeFile(join(home,'web-threads',key.id+'.json'),JSON.stringify(saved))
   const {events,done}=await send('执行新任务',{goalLimit:4})
-  assert.deepEqual(events.filter(e=>e.type==='ready').map(e=>e.stats.calls),[77,78,79,0])
-  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.end.stats.calls),[78,79,81])
+  assert.deepEqual(events.filter(e=>e.type==='ready').map(e=>e.stats.calls),[72,73,74,0])
+  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.end.stats.calls),[73,74,76])
   assert.ok(app.requests.slice(0,4).every(r=>!r.text.includes(goalReminder)))
   assert.ok(app.requests[4].text.includes(goalReminder))
   assert.equal(done.stats.goal.state,'complete')

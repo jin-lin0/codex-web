@@ -8,7 +8,7 @@ function defaults(profile) {
   const pirten = profile.toLowerCase() === "pirten";
   return {
     auto: pirten,
-    prepare: 80,
+    prepare: 75,
     force: 99,
     cliModels: pirten,
     workspaceOnly: false,

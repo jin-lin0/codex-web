@@ -31,7 +31,7 @@ export function beginTurn(chat, prompt, retry = false) {
   chat.updated = Date.now()
   const { id, profile, model, effort, route, revision } = chat
   return {
-    answer, queue:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
+    answer, since:chat.updated, queue:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
     status: '正在连接 ' + profile + '…',
     request: { id, profile, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode:chat.mode || defaultMode(chat.project),
       enhancedRoute: chat.enhancedRoute, projectId: chat.project?.id,
@@ -55,6 +55,7 @@ function receive(chat, job, data) {
     case 'snapshot': {
       const {prompt,prior,steers,queue,mode,model,effort,revision,route,project} = data
       Object.assign(chat,{mode,model,effort,revision,route,project})
+      job.since = data.updated || job.since
       job.request.prompt = prompt
       job.answer = {role:'assistant',text:'',stopped:true}
       chat.messages = [...prior,{role:'user',text:[prompt,...steers].join('\n')},job.answer]

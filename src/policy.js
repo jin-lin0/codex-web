@@ -1,104 +1,154 @@
-import { join } from 'node:path'
-import { createHash } from 'node:crypto'
-import { check, fields } from './validation.js'
-import { readLocal, writeLocal } from './threads.js'
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { check, fields } from "./validation.js";
+import { readLocal, writeLocal } from "./threads.js";
 
 function defaults(profile) {
   // Profile names select editable starting values, never permission checks.
-  const pirten = profile.toLowerCase() === 'pirten'
+  const pirten = profile.toLowerCase() === "pirten";
   return {
-    auto:pirten, prepare:60, rotate:75, limit:100,
-    cliModels:pirten, workspaceOnly:false, disableApps:false, disableMcp:false, allowAgents:false,
-    keepAlive:0, promptLimit:64000, background:true,
-    initial:pirten ? '只处理用户授权且可公开的个人项目。只访问任务需要的文件，不要查看、输出或更改密钥、凭证及敏感配置。任务较长时分阶段验证，交接时说明已完成的工作、文件变更、验证结果和下一步。' : ''
-  }
+    auto: pirten,
+    prepare: 60,
+    rotate: 75,
+    limit: 100,
+    cliModels: pirten,
+    workspaceOnly: false,
+    disableApps: false,
+    disableMcp: false,
+    allowAgents: false,
+    keepAlive: 0,
+    promptLimit: 64000,
+    background: true,
+    initial: pirten
+      ? "只访问任务需要的文件，不要查看、输出或更改密钥、凭证及敏感配置。任务较长时分阶段验证，交接时说明已完成的工作、文件变更、验证结果和下一步。"
+      : "",
+  };
 }
 
 function validate(profile, input) {
-  const base = defaults(profile)
-  fields(input,Object.keys(base))
-  const policy = {...base,...input}
-  for (const [key,value] of Object.entries(base)) {
-    check(typeof policy[key] === typeof value, '策略选项类型错误。')
-    if (typeof value === 'number') check(Number.isSafeInteger(policy[key]), '请输入整数。')
+  const base = defaults(profile);
+  fields(input, Object.keys(base));
+  const policy = { ...base, ...input };
+  for (const [key, value] of Object.entries(base)) {
+    check(typeof policy[key] === typeof value, "策略选项类型错误。");
+    if (typeof value === "number")
+      check(Number.isSafeInteger(policy[key]), "请输入整数。");
   }
-  const { prepare,rotate,limit,initial,keepAlive,promptLimit } = policy
-  check(prepare >= 1 && prepare < rotate && rotate < limit && limit <= 10000,
-    '请按从小到大的顺序填写准备、交接和参考上限（1 至 10000）。')
-  check(keepAlive >= 0 && keepAlive <= 600, '保留时间须为 0 至 600 秒。')
-  check(promptLimit >= 1000 && promptLimit <= 256000, '单条输入上限须为 1000 至 256000 字符。')
-  check(initial.length <= 8000 && !initial.includes('\0'), '初始约定最多 8000 字符。')
-  return policy
+  const { prepare, rotate, limit, initial, keepAlive, promptLimit } = policy;
+  check(
+    prepare >= 1 && prepare < rotate && rotate < limit && limit <= 10000,
+    "请按从小到大的顺序填写准备、交接和参考上限（1 至 10000）。",
+  );
+  check(keepAlive >= 0 && keepAlive <= 600, "保留时间须为 0 至 600 秒。");
+  check(
+    promptLimit >= 1000 && promptLimit <= 256000,
+    "单条输入上限须为 1000 至 256000 字符。",
+  );
+  check(
+    initial.length <= 8000 && !initial.includes("\0"),
+    "初始约定最多 8000 字符。",
+  );
+  return policy;
 }
 
 function version(policy) {
-  return createHash('sha256').update(JSON.stringify(policy)).digest('hex')
+  return createHash("sha256").update(JSON.stringify(policy)).digest("hex");
 }
 
-export async function readPolicy(home,profile) {
-  const stored = await readLocal(join(home,'web-policy.json'))
+export async function readPolicy(home, profile) {
+  const stored = await readLocal(join(home, "web-policy.json"));
   // Older policies had one switch covering both plugins and MCP.
-  if (stored?.disableApps && !Object.hasOwn(stored,'disableMcp')) stored.disableMcp = true
-  const policy = validate(profile,stored ?? {})
-  return {policy,version:version(policy)}
+  if (stored?.disableApps && !Object.hasOwn(stored, "disableMcp"))
+    stored.disableMcp = true;
+  const policy = validate(profile, stored ?? {});
+  return { policy, version: version(policy) };
 }
 
-export async function savePolicy(home,profile,input,previous) {
-  const policy = validate(profile,input)
-  const current = await readPolicy(home,profile)
-  check(previous === current.version, '策略已变更，请重新读取。',409)
-  await writeLocal(join(home,'web-policy.json'),policy)
-  return {policy,version:version(policy)}
+export async function savePolicy(home, profile, input, previous) {
+  const policy = validate(profile, input);
+  const current = await readPolicy(home, profile);
+  check(previous === current.version, "策略已变更，请重新读取。", 409);
+  await writeLocal(join(home, "web-policy.json"), policy);
+  return { policy, version: version(policy) };
 }
 
 export function shouldRotate(policy, calls) {
-  return policy.auto && calls >= policy.rotate
+  return policy.auto && calls >= policy.rotate;
 }
 
 // Redact before clipping so truncation cannot leave part of a private key.
 export function redact(text) {
   return text
-    .replace(/-----BEGIN [^\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY-----|$)/gi,'[已隐藏]')
-    .replace(/(?:sk-[\w-]{12,}|(?:ghp_|github_pat_)[\w-]+|Bearer\s+[\w.\-+/=]{8,})/gi,'[已隐藏]')
-    .replace(/(\b(?:api[_-]?key|access[_-]?token|password|secret|authorization)\b["']?\s*[:=]\s*["']?)[^"'\s,;]+/gi,'$1[已隐藏]')
+    .replace(
+      /-----BEGIN [^\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY-----|$)/gi,
+      "[已隐藏]",
+    )
+    .replace(
+      /(?:sk-[\w-]{12,}|(?:ghp_|github_pat_)[\w-]+|Bearer\s+[\w.\-+/=]{8,})/gi,
+      "[已隐藏]",
+    )
+    .replace(
+      /(\b(?:api[_-]?key|access[_-]?token|password|secret|authorization)\b["']?\s*[:=]\s*["']?)[^"'\s,;]+/gi,
+      "$1[已隐藏]",
+    );
 }
 
-export function clip(text,n) {
-  return text.length > n ? text.slice(0,n/2) + '\n…\n' + text.slice(-n/2) : text
+export function clip(text, n) {
+  return text.length > n
+    ? text.slice(0, n / 2) + "\n…\n" + text.slice(-n / 2)
+    : text;
 }
 
 export function workNotes(messages) {
-  const files = new Set(), checks = []
+  const files = new Set(),
+    checks = [];
   for (const message of messages) {
     for (const step of message.steps || []) {
-      if (step.kind === 'patch' && step.status === 'completed') {
-        for (const file of step.files) if (file.path) files.add(file.to || file.path)
+      if (step.kind === "patch" && step.status === "completed") {
+        for (const file of step.files)
+          if (file.path) files.add(file.to || file.path);
       }
-      if (step.kind === 'command') checks.push(step.label + ' · ' + step.status)
+      if (step.kind === "command")
+        checks.push(step.label + " · " + step.status);
     }
   }
-  const lines = []
-  if (files.size) lines.push('涉及文件：'+clip([...files].join('、'),1600))
-  if (checks.length) lines.push('最近执行情况：'+clip(checks.slice(-12).join('、'),600))
-  return redact(lines.join('\n'))
+  const lines = [];
+  if (files.size) lines.push("涉及文件：" + clip([...files].join("、"), 1600));
+  if (checks.length)
+    lines.push("最近执行情况：" + clip(checks.slice(-12).join("、"), 600));
+  return redact(lines.join("\n"));
 }
 
-export const handoffHeader = '以下是同一网页对话的历史摘要。以当前问题为准，先核对工作区现状，避免重复执行。'
+export const handoffHeader =
+  "以下是同一网页对话的历史摘要。以当前问题为准，先核对工作区现状，避免重复执行。";
 
 // Local handoffs also carry the last verified checkpoint during an outage.
-export function handoff(messages, count=40, summary='') {
-  const lines = [handoffHeader]
-  const first = messages.find(m=>m.role === 'user')
-  if (first) lines.push('最初需求：' + clip(redact(first.text),1800))
-  if (summary) lines.push('此前阶段摘要（仅供参考）：\n'+redact(summary))
-  lines.push(workNotes(messages))
-  const earlier = messages.slice(0,-count).filter(m=>m.role==='user' && m!==first)
-  if (earlier.length) lines.push('此前补充：'+earlier.slice(-10).map(m=>clip(redact(m.text),180)).join('\n'))
+export function handoff(messages, count = 40, summary = "") {
+  const lines = [handoffHeader];
+  const first = messages.find((m) => m.role === "user");
+  if (first) lines.push("最初需求：" + clip(redact(first.text), 1800));
+  if (summary) lines.push("此前阶段摘要（仅供参考）：\n" + redact(summary));
+  lines.push(workNotes(messages));
+  const earlier = messages
+    .slice(0, -count)
+    .filter((m) => m.role === "user" && m !== first);
+  if (earlier.length)
+    lines.push(
+      "此前补充：" +
+        earlier
+          .slice(-10)
+          .map((m) => clip(redact(m.text), 180))
+          .join("\n"),
+    );
   for (const item of messages.slice(-count)) {
-    if (item === first) continue
-    const label = item.role === 'user' ? '用户' : item.stopped ? '助手（中断）' : '助手'
-    const limit = item === messages.at(-1) ? 4000 : Math.min(1000,Math.floor(36000/count))
-    lines.push(label+'：'+clip(redact(item.text),limit))
+    if (item === first) continue;
+    const label =
+      item.role === "user" ? "用户" : item.stopped ? "助手（中断）" : "助手";
+    const limit =
+      item === messages.at(-1)
+        ? 4000
+        : Math.min(1000, Math.floor(36000 / count));
+    lines.push(label + "：" + clip(redact(item.text), limit));
   }
-  return lines.filter(Boolean).join('\n')
+  return lines.filter(Boolean).join("\n");
 }

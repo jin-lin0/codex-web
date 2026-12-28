@@ -5,7 +5,10 @@ import { workspaceKey } from './projects.js'
 
 export const mobile = matchMedia('(max-width:780px)')
 
-function theme(value) {
+const scheme = matchMedia('(prefers-color-scheme: dark)')
+export function setTheme(choice) {
+  const value = choice === 'system' ? (scheme.matches ? 'dark' : 'light') : choice
+  pref.set('theme',choice)
   document.documentElement.dataset.theme = value
   $('theme').replaceChildren(icon(value === 'dark' ? 'sun' : 'moon'))
   $('theme').title = value === 'dark' ? '切换浅色模式' : '切换深色模式'
@@ -24,11 +27,103 @@ export function hideMobile() {
   if (mobile.matches) sidebar(false)
 }
 
+function setupResize() {
+  const handle=$('railResize')
+  let preferred=Number(pref.get('rail-width')) || 268
+  const maxWidth=()=>Math.max(268,Math.min(408,innerWidth-540))
+  function apply(value) {
+    const width=Math.round(Math.max(232,Math.min(value,maxWidth())))
+    $('shell').style.setProperty('--rail',width+'px')
+    handle.setAttribute('aria-valuemax',String(maxWidth()))
+    handle.setAttribute('aria-valuenow',String(width))
+  }
+  function commit() {
+    preferred=Number(handle.getAttribute('aria-valuenow'))
+    pref.set('rail-width',String(preferred))
+  }
+  handle.title='拖动调整侧栏宽度，双击还原'
+  handle.onpointerdown=e=>{
+    if (e.button!==0 || mobile.matches) return
+    e.preventDefault()
+    handle.setPointerCapture(e.pointerId)
+    $('shell').classList.add('resizing')
+  }
+  handle.onpointermove=e=>{ if (handle.hasPointerCapture(e.pointerId)) apply(e.clientX) }
+  handle.onlostpointercapture=()=>{
+    $('shell').classList.remove('resizing')
+    commit()
+  }
+  handle.ondblclick=()=>{ apply(268); commit() }
+  handle.onkeydown=e=>{
+    if (!['ArrowLeft','ArrowRight','Home','End','Enter'].includes(e.key)) return
+    e.preventDefault()
+    const width=Number(handle.getAttribute('aria-valuenow'))
+    apply({ArrowLeft:width-12,ArrowRight:width+12,Home:232,End:maxWidth(),Enter:268}[e.key])
+    commit()
+  }
+  apply(preferred)
+  window.addEventListener('resize',()=>apply(preferred))
+}
+
+function shortTime(value) {
+  if (!value) return ''
+  const then=new Date(value)
+  if (Number.isNaN(then.getTime())) return ''
+  const now=new Date()
+  if (now.toDateString()===then.toDateString()) return then.toTimeString().slice(0,5)
+  now.setDate(now.getDate()-1)
+  if (now.toDateString()===then.toDateString()) return '昨天'
+  return (then.getMonth()+1)+'/'+then.getDate()
+}
+
+let menu, anchor
+function dismissMenu(restore=false) {
+  if (!menu) return
+  menu.remove()
+  anchor.setAttribute('aria-expanded','false')
+  if (restore) anchor.focus({preventScroll:true})
+  menu=anchor=null
+}
+function showActions(chat,trigger,actions) {
+  if (anchor===trigger) return dismissMenu()
+  dismissMenu()
+  anchor=trigger
+  trigger.setAttribute('aria-expanded','true')
+  menu=el('div','chat-actions')
+  menu.setAttribute('role','menu')
+  menu.setAttribute('aria-label','对话操作')
+  const label=chat.native?'归档对话':'删除对话'
+  const rename=button('edit','重命名',()=>{dismissMenu(); actions.rename(chat)},'重命名')
+  const remove=button(chat.native?'archive':'trash',label,()=>{dismissMenu(); actions.remove(chat)},label)
+  remove.className='danger'
+  menu.append(rename,remove)
+  for (const item of menu.children) item.setAttribute('role','menuitem')
+  $('sidebar').append(menu)
+  const rect=trigger.getBoundingClientRect()
+  const x=Math.max(8,rect.right-menu.offsetWidth)
+  const below=rect.bottom+menu.offsetHeight+8<=innerHeight
+  menu.style.left=x+'px'
+  menu.style.top=(below?rect.bottom+4:rect.top-menu.offsetHeight-4)+'px'
+  menu.onkeydown=e=>{
+    if (e.key==='Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      return dismissMenu(true)
+    }
+    if (e.key==='ArrowDown'||e.key==='ArrowUp') {
+      e.preventDefault()
+      ;(document.activeElement===rename?remove:rename).focus()
+    }
+  }
+  rename.focus({preventScroll:true})
+}
+
 function historyRow(chat, job, active, actions, text) {
   const draft = !chat.stored && !chat.messages.length
   const title = draft && !chat.name && text ? text.trim().replace(/\s+/g, ' ').slice(0, 55) : nameOf(chat)
   const waiting = !!job?.approvals.size
   const row = el('div', 'history-row' + (active ? ' active' : ''))
+  row.dataset.chatId=chat.id
   const question = waiting && [...job.approvals.values()].some(item=>item.kind==='question')
   const status = question ? '待回答' : waiting ? '待审批' : job ? '生成中' : chat.loading ? '读取中' : draft ? '草稿' : ''
   const extra = chat.project?.extra || []
@@ -38,17 +133,31 @@ function historyRow(chat, job, active, actions, text) {
   if (active) open.setAttribute('aria-current', 'true')
   if (job) open.className = waiting ? 'waiting' : 'running'
   const lines = el('span', 'history-text')
-  lines.append(el('span', '', (status ? status + ' · ' : '') + title))
+  const line=el('span','history-name')
+  if (status) line.append(el('b','history-status',status))
+  line.append(el('span','',title))
+  lines.append(line)
   const context = el('span', 'history-project')
+  context.hidden=!chat.project
   if (chat.project) context.append(icon('folder'))
   context.append(el('span', '', [chat.profile, chat.project?.name].filter(Boolean).join(' · ') + (extra.length ? ' +' + extra.length : '')))
   lines.append(context)
   open.append(lines)
-  const edit = button('edit', '重命名', () => actions.rename(chat))
-  const del = chat.native ? button('archive','归档对话',()=>actions.remove(chat)) : button('trash', '删除对话', () => actions.remove(chat))
-  edit.disabled = del.disabled = !!job || !!chat.loading
-  edit.className = del.className = 'icon-btn'
-  row.append(open, edit, del)
+  const time=el('time','chat-time',shortTime(chat.updated))
+  if (chat.updated) time.title=new Date(chat.updated).toLocaleString()
+  const more=el('button','icon-btn chat-more','•••')
+  more.title='对话操作'
+  more.setAttribute('aria-label','对话操作 · '+title)
+  more.setAttribute('aria-haspopup','menu')
+  more.setAttribute('aria-expanded','false')
+  more.disabled=!!job || !!chat.loading
+  more.onclick=()=>showActions(chat,more,actions)
+  row.oncontextmenu=e=>{
+    if (more.disabled) return
+    e.preventDefault()
+    showActions(chat,more,actions)
+  }
+  row.append(open,time,more)
   return row
 }
 
@@ -88,18 +197,55 @@ function projectGroup(group,chats,current,jobs,drafts,actions,query) {
 }
 
 export function setupSidebar(actions) {
-  theme(pref.get('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
-  $('theme').onclick = () => {
-    const value = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
-    theme(value)
-    pref.set('theme', value)
-  }
+  setupResize()
+  document.addEventListener('pointerdown',e=>{
+    if (menu && !menu.contains(e.target) && !anchor.contains(e.target)) dismissMenu()
+  })
+  document.addEventListener('focusin',e=>{
+    if (menu && !menu.contains(e.target) && !anchor.contains(e.target)) dismissMenu()
+  })
+  $('historyScroll').addEventListener('scroll',()=>dismissMenu())
+  window.addEventListener('resize',()=>dismissMenu())
+  setTheme(pref.get('theme') || 'system')
+  scheme.onchange = () => { if (pref.get('theme')==='system') setTheme('system') }
+  $('theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')
   $('expand').onclick = () => { sidebar(true); $('collapse').focus() }
   $('collapse').onclick = $('scrim').onclick = () => { sidebar(false); $('expand').focus() }
   mobile.onchange = () => sidebar(!mobile.matches)
   $('newChat').onclick = $('quickNew').onclick = actions.create
   $('addProject').onclick = actions.addProject
-  $('search').oninput = actions.search
+  const search=$('search')
+  search.oninput=actions.search
+  function searchKeys(e) {
+    if (e.isComposing) return
+    if (e.key==='Escape' && (search.value || e.target===search)) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (search.value) {
+        search.value=''
+        actions.search()
+        search.focus()
+      } else {
+        hideMobile()
+        $('prompt').focus()
+      }
+      return
+    }
+    if (!search.value.trim() || !['ArrowDown','ArrowUp','Enter'].includes(e.key)) return
+    const rows=Array.from($('historyScroll').querySelectorAll('.history-row > button:first-child')).filter(row=>row.getClientRects().length)
+    if (!rows.length) return
+    const index=rows.indexOf(e.target)
+    if (index<0 && e.target!==search) return
+    if (e.key==='Enter') {
+      if (index===-1) { e.preventDefault(); rows[0].click() }
+      return
+    }
+    e.preventDefault()
+    const next=e.key==='ArrowDown'?index+1:index-1
+    ;(rows[next] || search).focus()
+  }
+  search.onkeydown=searchKeys
+  $('historyScroll').onkeydown=searchKeys
   $('about').onclick = () => $('info').showModal()
   if (!/Mac/.test(navigator.platform)) $('shortcut').textContent = 'Ctrl K'
   document.addEventListener('keydown', e => {
@@ -113,6 +259,8 @@ export function setupSidebar(actions) {
   })
   return {
     history(chats, current, jobs, drafts, projects) {
+      const focused=document.activeElement.closest('.history-row')?.dataset.chatId
+      dismissMenu()
       const query = $('search').value.trim().toLowerCase()
       const list = $('historyList')
       const waiting = chats.filter(chat => chat !== current && jobs.get(chat.id)?.approvals.size).length
@@ -139,18 +287,18 @@ export function setupSidebar(actions) {
         if (match || items.length) folders.append(projectGroup(project,items,current,jobs,drafts,actions,query))
       }
       const found = !!folders.childElementCount
-      if (!projects.length && !query) {
-        const add=button('folder','添加项目',actions.addProject,'添加项目')
-        add.className='project-empty'
-        folders.append(add)
-      }
+      $('addProject').classList.toggle('first-project', !projects.length && !query)
       $('projectGroups').replaceChildren(folders)
-      if (!rows.childElementCount && !(query && found)) {
+      if (!rows.childElementCount && !found) {
         const blank = el('div', 'blank')
         blank.append(icon(query ? 'search' : 'chat'), query ? '没有匹配的对话' : projects.length ? '暂无其他对话' : '还没有对话')
         rows.append(blank)
       }
       list.replaceChildren(rows)
+      if (focused) {
+        const row=Array.from($('historyScroll').querySelectorAll('.history-row')).find(row=>row.dataset.chatId===focused)
+        row?.firstElementChild.focus({preventScroll:true})
+      }
     }
   }
 }

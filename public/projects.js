@@ -52,30 +52,30 @@ export function setupProjects({select,create,refresh,confirmAction,toast}) {
       heading.querySelector('span').textContent = value.split('/').filter(Boolean).at(-1) || ''
     }
     name.placeholder = $('rootName').textContent || '留空使用主目录名称'
-    $('projectSharing').hidden = purpose==='chat' && !remember.checked
     if (purpose!=='chat') {
-      $('projectNote').textContent = editing?.missing ? '部分目录已移动或被替换。请核对实际目录，确认后再使用。'
-        : editing ? '更改目录组合只影响以后新建的对话。沿用原目录的旧对话仍可从最近对话查看。' : ''
+      $('projectNote').textContent = editing?.missing ? '目录已变更，请重新确认。' : ''
       return
     }
     const switching = original?.messages.length && paths.get(original.project?.id)?.path !== input.value.trim()
     $('projectNote').textContent = !has(original?.project)
-      ? '请重新选择失效的目录，或移除不再需要的附加目录。'
-      : switching ? '更换主目录会新建对话，已有消息留在原对话。'
-        : original?.messages.length ? '增删附加目录会保留当前对话。移除全部工作目录会新建对话。' : ''
+      ? '请重新确认失效的目录。'
+      : switching ? '切换主目录将新建对话。' : ''
   }
   function pending(value) {
-    for (const node of $('projectForm').querySelectorAll('button,input')) node.disabled = value
+    for (const node of dialog.querySelectorAll('#projectForm button,input,#noProject,#removeProject')) node.disabled = value
     update()
   }
   function showRecent() {
     recent.replaceChildren()
-    for (const project of [...paths.values()].reverse().slice(0, 5)) {
-      if (fields().some(f => f.value === project.path)) continue
+    const choices = [...paths.values()].reverse().filter(p=>!fields().some(f=>f.value===p.path)).slice(0,5)
+    if (choices.length) recent.append(el('span','recent-label','最近使用'))
+    for (const project of choices) {
       const b = el('button')
       b.type = 'button'
       b.title = '使用 ' + project.path
-      b.append(icon('clock'), el('span', '', project.path))
+      const duplicate=choices.some(p=>p!==project && p.name===project.name)
+      b.append(icon('folder'), el('span', '', duplicate ? project.path.split('/').slice(-2).join('/') : project.name))
+      b.setAttribute('aria-label','使用 '+project.path)
       b.onclick = () => { focused.value = project.path; focused.focus(); error(); update(); showRecent() }
       recent.append(b)
     }
@@ -173,7 +173,7 @@ export function setupProjects({select,create,refresh,confirmAction,toast}) {
     error()
   }
   $('projectForm').onsubmit = e => { e.preventDefault(); resolve() }
-  $('projectForm').oninput = () => { error(); update() }
+  $('projectForm').oninput = () => { error(); update(); showRecent() }
   $('projectForm').onfocusin = e => { if (fields().includes(e.target)) focused = e.target }
   browse.onclick = () => resolve(input)
   $('addDir').onclick = () => { add().focus(); update(); showRecent() }
@@ -205,7 +205,7 @@ export function setupProjects({select,create,refresh,confirmAction,toast}) {
     $('noProject').hidden=!chat?.project
     remember.checked=true
     name.value=item?.name || ''
-    apply.replaceChildren(chat?'确认工作目录':item?'保存项目':'添加并新建对话',icon('arrow'))
+    apply.textContent=chat?'确认':item?'保存':'添加项目'
     focused=input
     input.value=project?.path || paths.get(project?.id)?.path || ''
     extra.replaceChildren()
@@ -219,7 +219,7 @@ export function setupProjects({select,create,refresh,confirmAction,toast}) {
         if (!result.project || !dialog.open || original!==chat || input.value) return
         input.value=result.project.path
         update()
-        $('projectNote').textContent='已核对原主目录。确认后可继续原对话，勾选保存后可跨重启使用。'
+        $('projectNote').textContent='已填入原主目录。'
         showRecent()
       }).catch(()=>{})
     }

@@ -1,4 +1,4 @@
-import { $, el, icon, messageNode } from './render.js'
+import { $, el, icon, button, messageNode, messageMeta } from './render.js'
 import { ticket } from './chat.js'
 import { api } from './api.js'
 import { workLog } from './activity.js'
@@ -69,10 +69,7 @@ function approvalCard(chat, request) {
   if (request.reason) card.append(el('p', '', request.reason))
   if (request.cwd) card.append(el('p', 'approval-path', request.cwd))
   card.append(el('pre', '', request.detail))
-  card.append(el('p', outside ? 'error' : 'muted', outside
-    ? '此命令及其子进程可能访问工作区外的文件、凭证和网络。仅在理解完整命令并信任其来源时允许。'
-    : turn ? '本轮后续命令也可使用此权限，回答结束后自动收回。'
-    : '请核对路径与操作。批准只对这一次操作有效。'))
+  if (outside) card.append(el('p','error','此命令及子进程可能访问工作区外的文件、凭证和网络。'))
   const error = el('p', 'error')
   error.hidden = true
   const row = el('div', 'row')
@@ -105,13 +102,12 @@ function streamingMessage(chat, job) {
   const body = node.querySelector('.body')
   const meta = node.querySelector('small')
   const text = document.createTextNode('')
-  const progress = el('div', 'progress')
+  const progress = $('taskStatus')
   const approvals = el('div', 'approvals')
-  progress.setAttribute('role', 'status')
   approvals.setAttribute('aria-live', 'polite')
   body.classList.add('streaming')
   body.append(text)
-  node.append(progress, approvals)
+  node.append(approvals)
   const steps = workLog(node, job.answer, chat, true)
   let replacements = 0, stepVersion = 0
   const cards = new Map()
@@ -127,10 +123,13 @@ function streamingMessage(chat, job) {
       text.data = answer.text
     } else if (text.length < answer.text.length) text.appendData(answer.text.slice(text.length))
     body.hidden = !text.length
-    const summary = [chat.profile, answer.provider, answer.model, answer.effort].filter(Boolean).join(' · ')
-    if (meta.textContent !== summary) meta.title = meta.textContent = summary
-    progress.hidden = !job.status || !!job.approvals.size
-    if (progress.textContent !== job.status) progress.textContent = job.status
+    messageMeta(meta, chat.profile, answer)
+    const pending = job.approvals.values().next().value
+    const status = pending ? pending.kind==='question'?'等待回答':'等待审批' : job.status || '正在回复…'
+    if (progress.textContent!==status) {
+      progress.textContent=progress.title=status
+      progress.classList.toggle('needs-action',!!pending)
+    }
     for (const [id, card] of cards) {
       if (job.approvals.has(id)) continue
       card.remove()
@@ -147,10 +146,21 @@ function streamingMessage(chat, job) {
   return { node, update }
 }
 
-export function setupMessages(retry) {
+export function setupMessages(retry, saveAsTemplate) {
   const scroll = $('scroll')
   const list = $('messages')
-  let follow = true, stream, frame
+  let follow = true, stream, frame, ticker
+  function timeTask(job) {
+    clearInterval(ticker)
+    if (!job) return
+    const tick=()=>{
+      const elapsed=Math.max(0, Math.floor((Date.now()-job.since)/1000))
+      const minutes=Math.floor(elapsed/60)
+      $('taskTimer').textContent=minutes+':'+String(elapsed%60).padStart(2,'0')
+    }
+    tick()
+    ticker=setInterval(tick,1000)
+  }
 
   function toBottom() {
     follow = true
@@ -168,6 +178,7 @@ export function setupMessages(retry) {
     cancelAnimationFrame(frame)
     frame = null
     stream = null
+    timeTask(job)
     waiting(false)
     $('conversation').classList.toggle('empty', !chat.messages.length)
     if (!append) list.replaceChildren()
@@ -178,7 +189,11 @@ export function setupMessages(retry) {
         list.append(stream.node)
       } else {
         const last = message === chat.messages.at(-1)
-        list.append(savedMessage(message, chat, last ? retry : null))
+        const node=savedMessage(message, chat, last ? retry : null)
+        if (message.role==='user' && message.text) {
+          node.querySelector('.actions').append(button('list','存为模板',()=>saveAsTemplate(message.text)))
+        }
+        list.append(node)
       }
     }
     toBottom()
@@ -194,6 +209,7 @@ export function setupMessages(retry) {
       })
     },
     finish(chat, answer) {
+      timeTask(null)
       cancelAnimationFrame(frame)
       frame = null
       const expanded = stream?.node.querySelector('.work-log')?.open

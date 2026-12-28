@@ -1,4 +1,5 @@
 import { defaultOpen } from './storage.js'
+import { effortText } from './rules.js'
 
 export const $ = id => document.getElementById(id)
 
@@ -191,6 +192,13 @@ export function markdown(text) {
   return out
 }
 
+export function messageMeta(node, profile, item) {
+  const summary=[profile,item.model,effortText[item.effort] || item.effort].filter(Boolean).join(' · ')
+  if (node.textContent!==summary) node.textContent=summary
+  const detail=[profile,item.provider,item.model,item.effort].filter(Boolean).join(' · ')
+  if (node.title!==detail) node.title=detail
+}
+
 export function messageNode(item, profile, retry) {
   const assistant = item.role === 'assistant'
   const node = el('article','message ' + item.role)
@@ -200,8 +208,9 @@ export function messageNode(item, profile, retry) {
     const image = el('img')
     image.src = '/icon.svg'
     image.alt = ''
-    const summary = [profile, item.provider, item.model, item.effort].filter(Boolean).join(' · ')
-    meta.append(image, 'Codex', el('small','',summary))
+    const info=el('small')
+    messageMeta(info,profile,item)
+    meta.append(image,'Codex',info)
     node.append(meta)
     body.append(markdown(item.text))
   } else body.textContent = item.text

@@ -12,7 +12,7 @@ const assets = new Map([['/', ['index.html', 'text/html']]])
 for (const [type, files] of [
   ['text/css', ['styles.css', 'detail.css']],
   ['text/javascript', ['app.js', 'api.js', 'chat.js', 'composer.js', 'sidebar.js', 'projects.js',
-    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'choices.js', 'rules.js']],
+    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'choices.js', 'rules.js']],
   ['image/svg+xml', ['icon.svg', 'desk.svg']]
 ]) {
   for (const file of files) assets.set('/' + file, [file, type])

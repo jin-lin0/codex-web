@@ -1,8 +1,11 @@
+import { api } from './api.js'
 import { effortText, modelName, profileName, relayUrl, providerNote } from './rules.js'
 import { modelPicker, resetModelLists } from './models.js'
 import { syncChoice } from './choices.js'
 import { $, copyButton, el } from './render.js'
 import { pref, saveView, viewPreferences } from './storage.js'
+import { setTheme } from './sidebar.js'
+import { setupSummaryPanel } from './summary.js'
 
 function showValue(select, value, labels) {
   const options = Object.entries(labels).map(([id, label]) => new Option(label, id))
@@ -24,7 +27,145 @@ export function strength(select, value) {
 let pageScope
 export function optionScope() { return pageScope ?? (pref.get('option-scope') === 'chat' ? 'chat' : 'profile') }
 
-export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults) {
+function setupDisplayPanel() {
+  const form=$('displayForm')
+  const status=$('displayStatus')
+  const scope=form.elements.modelScope
+  const save=$('saveDisplay')
+  const names={log:'viewLog',tool:'viewTool',handoff:'viewHandoff'}
+  function values() {
+    return Object.fromEntries(Object.entries(names).map(([key,name])=>[key,form.elements[name].value]))
+  }
+  function changed() {
+    const saved=viewPreferences()
+    const dirty=scope.value!==optionScope() || form.elements.themeChoice.value!==(pref.get('theme') || 'system')
+      || Object.entries(values()).some(([key,value])=>saved[key]!==value)
+    $('openDisplay').classList.toggle('dirty',dirty)
+    save.disabled=!dirty
+    status.textContent=''
+  }
+  function choose(value) {
+    for (const [key,name] of Object.entries(names)) form.elements[name].value=typeof value==='string'?value:value[key]
+    changed()
+  }
+  form.onchange=changed
+  $('expandDetails').onclick=()=>choose('open')
+  $('foldDetails').onclick=()=>choose('closed')
+  form.onsubmit=event=>{
+    event.preventDefault()
+    if (save.disabled) return
+    setTheme(form.elements.themeChoice.value)
+    pref.set('option-scope',scope.value)
+    pageScope=pref.get('option-scope')===scope.value ? undefined : scope.value
+    const stored=saveView(values()) && !pageScope && pref.get('theme')===form.elements.themeChoice.value
+    changed()
+    status.textContent=stored?'已保存':'仅在当前页面生效'
+  }
+  return ()=>{
+    form.elements.themeChoice.value=pref.get('theme') || 'system'
+    scope.value=optionScope()
+    choose(viewPreferences())
+    form.scrollTop=0
+  }
+}
+
+function setupPolicyPanel(lock, applied) {
+  const form=$('policyForm')
+  const status=$('policyStatus')
+  const save=$('savePolicy')
+  const error=$('policyError')
+  const loading=$('policyLoading')
+  let selected,request,saved
+
+  function values() {
+    const changes={}
+    for (const key of Object.keys(saved.policy)) {
+      const input=form.elements.namedItem(key)
+      if (input.type==='checkbox') changes[key]=input.hasAttribute('data-invert')?!input.checked:input.checked
+      else changes[key]=input.type==='number'?input.valueAsNumber:input.value
+    }
+    // Keep the draft when toggling the switch, but don't submit invisible fields.
+    if (!changes.auto) {
+      for (const key of ['prepare','rotate','limit']) changes[key]=saved.policy[key]
+    }
+    return changes
+  }
+  function update() {
+    if (!saved) return
+    const next=values()
+    $('thresholds').hidden=!next.auto
+    for (const input of $('thresholds').querySelectorAll('input')) input.disabled=!next.auto
+    const dirty=Object.entries(next).some(([k,v])=>v!==saved.policy[k])
+    save.disabled=!dirty
+    $('openPolicy').classList.toggle('dirty',dirty)
+    status.textContent=error.textContent=''
+  }
+  form.oninput=update
+  form.onchange=update
+  form.addEventListener('invalid',event=>{
+    const section=event.target.closest('details')
+    if (section) section.open=true
+  },true)
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    if (save.disabled || !saved) return
+    const policy=values()
+    if (policy.prepare>=policy.rotate || policy.rotate>=policy.limit) {
+      error.textContent='准备次数、切换次数和上限需依次递增。'
+      form.elements.prepare.focus()
+      return
+    }
+    lock(true)
+    save.textContent='保存中…'
+    try {
+      saved=await api('policy',{profile:selected,policy,version:saved.version})
+      resetModelLists()
+      applied(selected)
+      update()
+      status.textContent='已保存'
+    } catch (e) { error.textContent=e.message }
+    finally { lock(false); save.textContent='保存策略' }
+  }
+  function reset() {
+    request?.abort()
+    saved=request=selected=null
+    form.hidden=true
+    save.disabled=true
+    status.textContent=error.textContent=''
+    $('openPolicy').classList.remove('dirty')
+  }
+  async function open(profile) {
+    if (selected===profile && (saved || request)) return
+    reset()
+    selected=profile
+    const controller=request=new AbortController()
+    loading.textContent='正在读取…'
+    $('policyScroll').scrollTop=0
+    try {
+      const data=await api('policy',{profile},controller.signal)
+      if (controller.signal.aborted) return
+      for (const [key,value] of Object.entries(data.policy)) {
+        const input=form.elements.namedItem(key)
+        if (typeof value==='boolean') input.checked=input.hasAttribute('data-invert')?!value:value
+        else input.value=value
+      }
+      saved=data
+      form.querySelector('details').open=false
+      form.hidden=false
+      update()
+    } catch (e) {
+      if (!controller.signal.aborted) error.textContent=e.message
+    } finally {
+      if (request===controller) {
+        request=null
+        loading.textContent=''
+      }
+    }
+  }
+  return {reset,open}
+}
+
+export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, templates) {
   const dialog = $('settings')
   const select = $('configProfile')
   const provider = $('configProvider')
@@ -35,7 +176,6 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
   const key = $('apiKey')
   const confirm = $('confirmHost')
   const submit = $('saveConfig')
-  const scope = $('configScope')
   const reload = $('reloadConfig')
   const editor = $('openConfig')
   const create = $('createProfile')
@@ -120,15 +260,15 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     }
     const validConnection = !connection || (confirmed && (selected || $('providerName').value.trim()))
     const profileChanged = connection || Object.keys(diff()).length > 0
-    reload.disabled = saving || profileChanged || scope.value !== optionScope()
+    $('openAccount').classList.toggle('dirty',profileChanged)
+    reload.disabled = saving || profileChanged
     const switching = active !== select.value
     submit.disabled = saving || (profileChanged
       ? !current.writable || !validConnection || !validModel
-      : !switching && scope.value === optionScope())
-    const preferenceOnly = !profileChanged && scope.value !== optionScope()
-    submit.textContent = preferenceOnly ? '保存偏好' : switching ? (profileChanged ? '保存并切换配置' : '使用此配置')
+      : !switching)
+    submit.textContent = switching ? (profileChanged ? '保存并切换配置' : '使用此配置')
       : !selected ? '保存并设为默认' : '保存配置'
-    $('saveHint').textContent = preferenceOnly ? '仅此浏览器' : profileChanged ? '同步到 CLI' : ''
+    $('saveHint').textContent = profileChanged ? '同步到 CLI' : ''
     if (model.value.trim() && !modelName(model.value.trim())) $('saveHint').textContent = '模型 ID 无效'
   }
   function connectionChanged() {
@@ -180,6 +320,7 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     loading = null
     clearSecrets()
     current = selected = null
+    $('openAccount').classList.remove('dirty')
     expandAdvanced(false)
     error('')
     $('settingsBody').hidden = $('settingsFooter').hidden = true
@@ -195,78 +336,50 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     editor.title = current?.writable === false ? '共享配置只读' : '在 VS Code 中打开 ' + file
     editor.setAttribute('aria-label', editor.title)
   }
-  const display = $('displayDialog')
-  const displayFields = {log:$('viewLog'),tool:$('viewTool'),handoff:$('viewHandoff')}
-  function displayDefaults(value) {
-    for (const [kind,input] of Object.entries(displayFields)) {
-      input.value = typeof value==='string' ? value : value[kind]
-      syncChoice(input)
+  const navigation=dialog.querySelector('.settings-tabs')
+  const tabs=Array.from(navigation.querySelectorAll('[role=tab]'))
+  const narrow=matchMedia('(max-width:710px)')
+  const orientation=()=>navigation.setAttribute('aria-orientation',narrow.matches?'horizontal':'vertical')
+  narrow.addEventListener('change',orientation)
+  orientation()
+  const display=setupDisplayPanel()
+  const summary=setupSummaryPanel(lock)
+  const strategy=setupPolicyPanel(lock,profile=>{ if (profile===active) reloadDefaults() })
+  let page,locked=false
+  function lock(value) {
+    locked=value
+    dialog.inert=value
+  }
+  function navigate(tab) {
+    if (saving || locked || tab.disabled) return
+    page=tab
+    for (const item of tabs) {
+      const current=tab===item
+      item.setAttribute('aria-selected',String(current))
+      item.tabIndex=current?0:-1
+      $(item.getAttribute('aria-controls')).hidden=!current
     }
+    const account=tab===$('openAccount')
+    const policy=tab===$('openPolicy')
+    $('settingsTitle').textContent=account&&creating?'新建配置':tab.textContent.trim()
+    $('settingsScope').textContent=tab===$('openDisplay') || tab===$('openTemplates') ? '此浏览器' : tab===$('openSummary')?'所有配置':''
+    reload.hidden=!account || creating
+    if (account || policy) {
+      const scroll=$(policy?'policyScroll':'configScroll')
+      if ($('profileRow').parentNode!==scroll) scroll.prepend($('profileRow'))
+      if (policy) strategy.open(select.value)
+      else if (!creating && !loading && !current) load()
+    } else if (tab===$('openSummary')) summary.open()
   }
-  $('openDisplay').onclick = () => {
-    displayDefaults(viewPreferences())
-    display.showModal()
-  }
-  $('expandDetails').onclick = ()=>displayDefaults('open')
-  $('foldDetails').onclick = ()=>displayDefaults('closed')
-  $('displayForm').onsubmit = event=>{
+  for (const tab of tabs) tab.onclick=()=>navigate(tab)
+  navigation.onkeydown=event=>{
+    if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key)) return
+    const options=tabs.filter(tab=>!tab.disabled)
+    const dir=['ArrowLeft','ArrowUp'].includes(event.key)?-1:1
+    const index=event.key==='Home'?0:event.key==='End'?options.length-1:(options.indexOf(page)+dir+options.length)%options.length
     event.preventDefault()
-    const values = Object.fromEntries(Object.entries(displayFields).map(([kind,input])=>[kind,input.value]))
-    const saved = saveView(values)
-    display.close()
-    toast(saved?'已保存显示偏好':'浏览器无法存储，偏好仅在此页面生效。')
-  }
-
-  let summaries
-  $('openSummary').onclick = $('policySummary').onclick = async () => {
-    if (creating || saving) return
-    try {
-      summaries ??= (await import('./summary.js')).summaryDialog(toast)
-      await summaries()
-    } catch (e) { toast(e.message) }
-  }
-
-  const policyDialog = $('policyDialog')
-  const form = $('policyForm')
-  $('openPolicy').onclick = async () => {
-    const profile = select.value
-    if (saving || !profile) return
-    const button = $('openPolicy')
-    button.disabled = true
-    try {
-      const {policy,version} = await api('policy',{profile})
-      if (select.value !== profile || !dialog.open || creating) return
-      $('policyTitle').textContent = profile + ' · 运行策略'
-      $('policyIntro').textContent = profile.toLowerCase()==='pirten'
-        ? '这是网页的本机偏好，可自行调整。Pirten 仅用于可公开的个人项目，代码和工具结果可能用于训练及对外授权。'
-        : '仅影响当前配置的网页任务。策略保存在本机，单轮任务不限制时长。'
-      $('policyError').textContent = ''
-      for (const [key,value] of Object.entries(policy)) {
-        const input = form.elements.namedItem(key)
-        if (typeof value === 'boolean') input.checked = value
-        else input.value = value
-      }
-      form.onsubmit = async e => {
-        e.preventDefault()
-        const changes = {}
-        for (const key of Object.keys(policy)) {
-          const input = form.elements.namedItem(key)
-          changes[key] = input.type==='checkbox' ? input.checked : input.type==='number' ? input.valueAsNumber : input.value
-        }
-        $('savePolicy').disabled = true
-        try {
-          await api('policy',{profile,policy:changes,version})
-          resetModelLists()
-          if (profile===active) reloadDefaults()
-          policyDialog.close()
-          toast('已保存 '+profile+' 的运行策略')
-        } catch (error) { $('policyError').textContent=error.message }
-        finally { $('savePolicy').disabled=false }
-      }
-      policyDialog.showModal()
-      form.scrollTop = 0
-    } catch (e) { error(e.message) }
-    finally { button.disabled=false }
+    options[index].focus()
+    navigate(options[index])
   }
 
   editor.onclick = async () => {
@@ -329,8 +442,7 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     saving = value
     updateEditor()
     reload.disabled = value || $('profileRow').hidden
-    $('openPolicy').disabled = value
-    scope.disabled = value
+    for (const tab of tabs) tab.disabled=value || (creating && tab===$('openPolicy'))
     select.disabled = $('newProfile').disabled = dialog.querySelector('.close').disabled = value
     $('configFields').disabled = value || (!creating && !current?.writable)
     create.disabled = name.disabled = $('authType').disabled = $('cancelProfile').disabled = value
@@ -340,7 +452,7 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     if (creating || !current || submit.disabled || saving) return
     const profile = select.value
     const body = { profile, version:current.version, changes: diff() }
-    if (!editing() && !Object.keys(body.changes).length && scope.value === optionScope() && profile !== active) {
+    if (!editing() && !Object.keys(body.changes).length && profile !== active) {
       dialog.close()
       chooseProfile(profile)
       return
@@ -359,23 +471,13 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     error('')
     submit.textContent = '保存中…'
     try {
-      const profileChanged = !!body.connection || Object.keys(body.changes).length > 0
-      const result = profileChanged ? await api('save',body) : null
-      if (profileChanged) resetModelLists()
-      const scopeChanged = scope.value !== optionScope()
-      if (scopeChanged) {
-        pref.set('option-scope',scope.value)
-        pageScope = pref.get('option-scope') === scope.value ? undefined : scope.value
-      }
+      const result = await api('save',body)
+      resetModelLists()
       clearSecrets()
       dialog.close()
-      if (profileChanged) {
-        if (profile !== active || body.connection || body.changes.provider) chooseProfile(profile, true)
-        // A profile switch reloads the composer automatically.
-        if (profile === active || !active) reloadDefaults()
-      }
-      if (scopeChanged && pageScope) return toast('浏览器无法存储偏好，生效范围仅在此页面保留。')
-      if (!profileChanged) return toast('已保存对话选项的生效范围')
+      if (profile !== active || body.connection || body.changes.provider) chooseProfile(profile, true)
+      // A profile switch reloads the composer automatically.
+      if (profile === active || !active) reloadDefaults()
       toast(result.overridden ? '已写入，部分设置受更高优先级配置覆盖。'
         : body.connection?.create ? '已设为默认服务商' : profile + ' 的配置已保存')
     } catch (e) {
@@ -412,22 +514,23 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     }
     nameChanged()
   }
-  function createMode(show) {
+  function createMode(show,loadProfile=true) {
     reset()
     creating = show
-    $('settingsTitle').querySelector('span').textContent = show ? '新建配置' : '配置管理'
-    $('openDisplay').hidden = $('openSummary').hidden = $('profileRow').hidden = reload.hidden = submit.hidden = show
-    $('connectionSummary').hidden = $('scopeRow').hidden = show
+    $('settingsTitle').textContent = show ? '新建配置' : '配置管理'
+    $('openPolicy').disabled = show
+    $('profileRow').hidden = reload.hidden = submit.hidden = show
+    $('connectionSummary').hidden = show
     $('createBox').hidden = create.hidden = !show
     $('cancelProfile').hidden = !show || !select.length
-    dialog.querySelector('.dialog-body').scrollTop = 0
+    $('configScroll').scrollTop = 0
     if (show) {
       name.value = ''
       $('authApi').checked = true
       $('settingsFooter').hidden = false
       selectAuth()
       name.focus()
-    } else return load()
+    } else if (loadProfile) return load()
   }
   $('authType').onchange = selectAuth
   name.oninput = nameChanged
@@ -466,8 +569,15 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
       changed()
     }
   }
-  dialog.oncancel = e => { if (saving) e.preventDefault() }
-  dialog.onclose = () => { if (!dialog.open) { editingProfile = null; reset() } }
+  dialog.oncancel = e => { if (saving || locked || templates.cancelEdit()) e.preventDefault() }
+  dialog.onclose = () => {
+    if (!dialog.open) {
+      editingProfile=null
+      summary.reset()
+      strategy.reset()
+      reset()
+    }
+  }
   // Returning from VS Code must never discard a pending key or form change.
   window.addEventListener('focus', async () => {
     if (!dialog.open || !editingProfile || editingProfile !== select.value || $('profileRow').hidden
@@ -481,7 +591,13 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     await load(true)
     if (current && select.value === active) reloadDefaults()
   }
-  select.onchange = () => load()
+  select.onchange = () => {
+    strategy.reset()
+    if (page===$('openPolicy')) {
+      reset()
+      strategy.open(select.value)
+    } else load()
+  }
   $('newProfile').onclick = () => createMode(true)
   $('cancelProfile').onclick = () => createMode(false)
   toggle.onclick = () => expandAdvanced(advanced.hidden)
@@ -506,7 +622,7 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
     showAddress(false)
     connectionChanged()
   }
-  $('providerName').oninput = effort.onchange = verbosity.onchange = confirm.onchange = scope.onchange = changed
+  $('providerName').oninput = effort.onchange = verbosity.onchange = confirm.onchange = changed
   address.oninput = () => {
     key.value = ''
     if (!selected) model.value = ''
@@ -514,13 +630,19 @@ export function setupSettings(api, toast, refresh, chooseProfile, reloadDefaults
   }
   key.oninput = connectionChanged
   submit.onclick = save
-  return (profiles, profile) => {
+  return (profiles, profile, firstTab='openAccount', chat) => {
     active = profile
-    scope.value = optionScope()
-    syncChoice(scope)
     select.replaceChildren(...profiles.map(p=>new Option(p,p)))
     select.value = profiles.includes(active) ? active : profiles[0] || ''
+    for (const tab of tabs) tab.classList.remove('dirty')
+    display()
+    templates.reset(chat)
+    summary.reset()
+    strategy.reset()
+    createMode(!profiles.length,false)
+    navigate(creating && firstTab==='openPolicy' ? $('openAccount') : $(firstTab))
     dialog.showModal()
-    createMode(!profiles.length)
+    if (creating && page===$('openAccount')) name.focus()
+    else page.focus({preventScroll:true})
   }
 }

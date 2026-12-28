@@ -8,6 +8,7 @@ import { setupProjects } from './projects.js'
 import { setupComposer } from './composer.js'
 import { setupSettings } from './settings.js'
 import { setupChoices } from './choices.js'
+import { setupTemplates } from './templates.js'
 
 const jobs = new Map()
 const drafts = new Map()
@@ -19,7 +20,7 @@ function toast(text) {
   clearTimeout(toastTimer)
   $('toast').textContent = text
   $('toast').hidden = false
-  toastTimer = setTimeout(() => $('toast').hidden = true, 3500)
+  toastTimer = setTimeout(() => $('toast').hidden = true, text.length>25 ? 4000 : 2100)
 }
 
 function save(chat) {
@@ -96,6 +97,7 @@ async function openChat(chat) {
     toast(e.message)
   } finally {
     chat.loading = false
+    if (current===chat) renderSession()
     renderHistory()
   }
 }
@@ -131,7 +133,14 @@ async function remove(chat) {
 function renderTitle() {
   const group = projects.match(current.project)
   const name = group && !current.messages.length ? group.name+' · 新对话' : nameOf(current)
-  $('title').textContent = name
+  const crumb=$('projectCrumb')
+  const folder=group?.name || current.project?.name
+  crumb.hidden=$('crumbDivider').hidden=!folder || !current.messages.length
+  crumb.querySelector('span').textContent=folder || ''
+  crumb.title=projects.path(current.project) || folder || ''
+  const title=$('title')
+  title.textContent = name
+  title.title = current.messages.length && !jobs.has(current.id) ? '重命名 · '+name : name
   document.title = name + ' · Codex Web'
 }
 function renderHistory() {
@@ -142,22 +151,29 @@ function renderHistory() {
 function renderSession() {
   const job = jobs.get(current.id)
   const stats = current.stats
-  $('sessionBar').hidden = !stats && !current.revision
+  $('title').disabled = !current.messages.length || !!job || !!current.loading
+  $('title').setAttribute('aria-label',($('title').disabled?'':'重命名对话 · ')+$('title').textContent)
+  $('projectCrumb').disabled=!!job
   const parts = []
   if (stats) {
     if (stats.segment > 1) parts.push('第 ' + stats.segment + ' 段')
-    if (stats.context != null) parts.push('上下文约 ' + stats.context + '%')
-    parts.push(stats.calls ? '约 ' + stats.calls + (stats.limit ? '/' + stats.limit : '') + ' 次调用' : '等待用量数据')
+    if (stats.context != null) parts.push('上下文 ' + stats.context + '%')
+    if (stats.calls) parts.push('调用 ' + stats.calls + (stats.limit ? '/' + stats.limit : ''))
     if (stats.rotate && stats.calls >= stats.rotate) parts.push('下轮自动交接')
-    if (stats.totalTokens) parts.push('累计 ' + stats.totalTokens.toLocaleString() + ' tokens')
+    if (stats.totalTokens) parts.push(stats.totalTokens.toLocaleString() + ' tokens')
   }
-  $('usageLabel').textContent = parts.join(' · ') || '已恢复历史'
+  $('usageLabel').textContent = parts.join('  ·  ')
+  $('sessionBar').hidden = !parts.length && (!current.stored || !!job || !!current.readOnly)
+  const pending=!!current.handoff && !job
+  $('usageLabel').hidden=pending
+  $('handoffPending').hidden=$('summaryShortcut').hidden=!pending
+  $('sessionBar').classList.toggle('scheduled',pending)
   $('usageLabel').title = '按 CLI 用量通知估算，终端操作和部分重试可能未计入。'
   $('handoff').hidden = !!job || !current.stored || !!current.readOnly || !!(stats?.rotate && stats.calls>=stats.rotate)
-  $('handoff').textContent = current.handoff ? '下一条交接 · 取消' : '交接到新线程'
+  $('handoff').textContent = pending ? '撤销' : '交接到新线程'
+  $('handoff').title = pending ? '撤销本次交接' : '下一条消息用摘要开启新线程'
   $('handoff').setAttribute('aria-pressed',String(!!current.handoff))
-  $('steer').disabled = !job?.started
-  $('enqueue').disabled = !job?.request.runId
+  composer.updateSend()
   const queue = job?.queue || []
   $('pendingMessages').hidden = !queue.length
   $('pendingMessages').replaceChildren(...queue.map((item,i)=>{
@@ -166,13 +182,25 @@ function renderSession() {
     remove.onclick = ()=>control('remove',{itemId:item.id})
     const label = el('span','', (i+1)+'. '+item.text)
     label.title = item.text
-    row.append(label,remove)
+    const edit=el('button','link-btn','取回')
+    edit.title='移出队列并放回输入框'
+    const owner=current
+    edit.onclick=async ()=>{
+      const value=owner===current ? composer.text : drafts.get(owner.id)
+      if ((value?.length || 0)+item.text.length+(value?2:0)>$('prompt').maxLength) return toast('草稿过长，请先保存当前输入。')
+      if (!await control('remove',{itemId:item.id})) return
+      const draft=owner===current ? composer.text : drafts.get(owner.id)
+      const text=[draft,item.text].filter(Boolean).join('\n\n')
+      drafts.set(owner.id,text)
+      if (owner===current) { composer.setText(text); composer.focus() }
+    }
+    row.append(label,edit,remove)
     return row
   }))
 }
 
 function renderControls() {
-  composer.render(current, profiles, projects, jobs.has(current.id))
+  composer.render(current, profiles, projects, jobs.get(current.id))
   renderSession()
 }
 
@@ -190,16 +218,18 @@ async function control(action,values={}) {
   }
   try {
     job.sending = true
+    composer.updateSend()
     await api('control',{...ticket(job),action,...values,...(message && {text:text.trim()})})
     if (message && owner === current && text===composer.text) {
       composer.setText('')
       drafts.delete(owner.id)
       composer.focus()
     }
+    return true
   } catch (e) {
     job.stopping = false
     toast(e.message)
-  } finally { job.sending = false }
+  } finally { job.sending = false; composer.updateSend() }
 }
 
 async function reconnect(profile, restore=false) {
@@ -252,8 +282,10 @@ function show(chat, { discard = false, append = false } = {}) {
   if (switching) composer.setText(drafts.get(chat.id) || '')
   renderTitle()
   renderHistory()
-  messages.render(chat, jobs.get(chat.id), append)
+  // Settle composer height before scrolling to the active message so the
+  // approval buttons don't shift after the user returns to a running chat.
   renderControls()
+  messages.render(chat, jobs.get(chat.id), append)
   if (!mobile.matches) composer.focus()
 }
 
@@ -293,7 +325,7 @@ function chooseProject(project) {
   save(current)
   renderTitle()
   if (previous && current.messages.length && JSON.stringify(previous.extra || []) !== JSON.stringify(current.project.extra)) {
-    toast('已更新工作目录。历史消息保留，下次提问时使用新范围。')
+    toast('工作目录已更新')
   }
   renderControls()
   renderHistory()
@@ -310,7 +342,8 @@ async function refresh() {
   $('notice').hidden = !warning
   $('notice').textContent = warning
   $('connection').dataset.status = warning ? 'error' : 'ok'
-  $('connection').querySelector('b').textContent = warning ? '配置不可用' : '本机已连接'
+  $('connection').title = warning ? '配置不可用' : '本机已连接'
+  $('connection').querySelector('b').textContent = $('connection').title
   $('refresh').disabled = false
   $('manage').disabled = false
   if (!current.profile) {
@@ -365,8 +398,8 @@ async function monitor(chat,turn) {
     if (type === 'approval' || type === 'resolved') renderHistory()
     if (current !== chat) return
     if (['next','snapshot','steered'].includes(type) || (type==='ready' && data.rotated)) {
-      messages.render(chat,turn)
       renderControls()
+      messages.render(chat,turn)
       renderTitle()
     } else {
       if (['usage','ready','queue','started','status'].includes(type)) renderSession()
@@ -409,7 +442,8 @@ async function monitor(chat,turn) {
 document.querySelectorAll('[data-icon]').forEach(n => n.append(icon(n.dataset.icon)))
 setupChoices()
 document.querySelectorAll('dialog .close').forEach(n => n.onclick = () => n.closest('dialog').close())
-const openSettings = setupSettings(api, toast, refresh, chooseProfile, () => composer.reloadDefaults())
+const templates = setupTemplates(renderControls)
+const openSettings = setupSettings(toast, refresh, chooseProfile, () => composer.reloadDefaults(),templates)
 const projects = setupProjects({
   select:chooseProject, toast, confirmAction,
   create(project) {
@@ -419,6 +453,11 @@ const projects = setupProjects({
   },
   refresh() { renderHistory(); renderControls(); renderTitle() }
 })
+function saveAsTemplate(text) {
+  composer.closeMenus()
+  openSettings(profiles,current.profile,'openTemplates',current)
+  templates.fromDraft(text)
+}
 const messages = setupMessages(action => {
   const last = current.messages.at(-1)
   if (last?.needsNewChat) return create()
@@ -433,16 +472,20 @@ const messages = setupMessages(action => {
     },undefined,'重新执行')
   }
   return send(true)
-})
+}, saveAsTemplate)
 $('handoff').onclick = () => {
   current.handoff = !current.handoff
   renderSession()
-  if (current.handoff) toast('下一条消息将携带摘要开启新线程。原记录仍在当前对话。')
+  composer.focus()
+}
+$('summaryShortcut').onclick = () => {
+  composer.closeMenus()
+  openSettings(profiles, current.profile,'openSummary',current)
 }
 $('enqueue').onclick = () => control('queue')
 $('steer').onclick = () => control('steer')
 const composer = setupComposer({
-  submit: () => send(), follow:control, chooseProfile, refresh, chooseProject: () => projects.open(current), toast,
+  templates, submit: () => send(), follow:control, chooseProfile, refresh, chooseProject: () => projects.open(current), toast,
   changeMode(mode, enhancedRoute) {
     if (jobs.has(current.id)) return
     current.mode = mode
@@ -458,29 +501,53 @@ const composer = setupComposer({
     if (chat === current) renderControls()
   }
 })
+function renameChat(chat) {
+  if (jobs.has(chat.id) || chat.loading) return
+  confirmAction('重命名对话', '', async name=>{
+    if (chat.stored) await api('renameChat',{...handle(chat),name})
+    chat.name=name
+    renderHistory()
+    renderTitle()
+  },nameOf(chat))
+}
+$('title').onclick=()=>renameChat(current)
+$('projectCrumb').onclick=()=>projects.open(current)
+
 const sidebar = setupSidebar({
   create: () => create(), show:openChat, search,
   addProject:()=>projects.open(null),
   editProject:item=>projects.open(null,item),
   projectChat:item=>projects.start(item),
-  rename: chat => confirmAction('重命名对话', '', async name => {
-    if (chat.stored) await api('renameChat',{...handle(chat),name})
-    chat.name = name
-    renderHistory()
-    renderTitle()
-  }, nameOf(chat)),
+  rename: renameChat,
   remove: chat => chat.native
     ? confirmAction('归档对话','将「'+nameOf(chat)+'」移至 CLI 归档。',()=>remove(chat),undefined,'归档')
     : confirmAction('删除对话','将删除「'+nameOf(chat)+'」及其仅聊天记录。',()=>remove(chat))
 })
 $('reloadHistory').onclick = async () => {
+  $('reloadHistory').disabled = true
   await projects.load().catch(e=>toast(e.message))
   renderControls()
   renderTitle()
   await loadHistory()
+  if (!listing) $('reloadHistory').disabled=false
 }
 $('moreHistory').onclick = () => loadHistory(true)
-$('manage').onclick = () => { composer.closeMenus(); openSettings(profiles, current.profile) }
+$('editTemplates').onclick = $('editFromMenu').onclick = () => {
+  composer.closeMenus()
+  openSettings(profiles,current.profile,'openTemplates',current)
+}
+$('draftTemplate').onclick = () => saveAsTemplate(composer.text)
+$('manage').onclick = $('profileSettings').onclick = () => {
+  composer.closeMenus()
+  openSettings(profiles,current.profile,'openAccount',current)
+}
+$('manage').title = '设置 (' + (/Mac/.test(navigator.platform) ? '⌘ ,' : 'Ctrl + ,') + ')'
+document.addEventListener('keydown', e => {
+  if (e.isComposing || e.key!==',' || (!e.metaKey && !e.ctrlKey) || e.altKey || e.shiftKey) return
+  if (document.querySelector('dialog[open]')) return
+  e.preventDefault()
+  $('manage').click()
+})
 $('clearAll').onclick = () => {
   $('info').close()
   const profile = current.profile

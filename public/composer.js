@@ -5,35 +5,16 @@ import { modelPicker, resetModelLists } from './models.js'
 import { effortText, modelName, limits, providerNote, defaultMode, permissionModes } from './rules.js'
 
 const modeOptions = {
-  chat: ['chat','只用文字交流，关闭文件和终端工具'],
-  workspace: ['folder','在选定目录中读写文件、运行命令'],
-  ask: ['shield','访问工作区外的文件时向你申请权限'],
-  enhanced: ['search','可搜索用户目录，工作区外写入需审批']
+  chat: ['chat','不使用文件和终端工具'],
+  workspace: ['folder','读写项目、执行命令'],
+  ask: ['shield','额外目录需授权'],
+  enhanced: ['search','可读取用户目录，额外写入需授权']
 }
 
-const prompts = [
-  ['code', '解释代码', '请解释下面这段代码，说明它的作用、主要步骤和边界情况。'],
-  ['bug', '排查报错', '请帮我定位下面的报错，给出排查步骤和最小修复方案。'],
-  ['compare', '比较方案', '请从实现成本、性能和可维护性三个方面比较以下方案。'],
-  ['list', '整理要点', '请把以下内容整理成简明的要点，并列出下一步行动。']
-]
-const projectPrompts = [
-  ['folder', '了解项目', '请梳理项目的目录结构、技术栈和主要入口，说明如何在本地启动。只读分析，不修改文件。'],
-  ['compare', '审查改动', '请审查当前项目尚未提交的改动，按影响程度列出问题、文件位置和建议。先不要修改文件。'],
-  ['terminal', '运行测试', '请根据项目文档和已有脚本运行相关测试，汇总结果并分析失败原因。不要安装依赖或修改代码。'],
-  ['list', '补充测试', '请参考项目现有的测试风格，为下面的功能补充边界测试并运行验证。']
-]
-const filePrompts = [
-  ['search', '查找文件', '请根据下面的线索查找文件，先列出匹配的路径和修改时间，不要改动文件。'],
-  ['folder', '定位项目', '请帮我找到这个项目的根目录，并说明你是如何确认的。'],
-  ['compare', '比较文件', '请比较以下文件，概括主要差异，不要修改原文件。'],
-  ['list', '整理目录', '请查看下面的目录，给出整理建议，先不要移动或删除文件。']
-]
-
-export function setupComposer({ submit, follow, chooseProfile, refresh, changeOptions, changeMode, chooseProject, toast }) {
+export function setupComposer({ submit, follow, chooseProfile, refresh, changeOptions, changeMode, chooseProject, toast, templates }) {
   const box = $('prompt')
   box.maxLength = limits.prompt
-  let chat, busy, available, menu, suggestions
+  let chat, busy, available, menu, activeJob
   let target, loading, applying = false, defaults = {}
   const persistOptions = $('persistOptions')
   const models = modelPicker('model', {
@@ -41,25 +22,20 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       route: defaults.connection?.route, version: defaults.version }), change: () => {}, resize: placeMenu
   })
 
-  function suggest(mode) {
-    const next = mode === 'chat' ? prompts : chat.project ? projectPrompts : filePrompts
-    if (suggestions === next) return
-    suggestions = next
-    $('greeting').textContent = next === prompts ? '今天想问点什么？'
-      : next === projectPrompts ? '今天想改进什么？' : '想找什么文件？'
-    $('suggestions').replaceChildren(...next.map(([glyph, label, prompt]) => {
-      const b = el('button')
-      b.type = 'button'
-      b.title = prompt
-      b.append(icon(glyph), label)
-      b.onclick = () => {
-        const text = prompt + '\n' + box.value
-        if (text.length > box.maxLength) return toast('已达到输入长度上限。')
-        setText(text)
-        box.focus()
-      }
-      return b
-    }))
+  function insertTemplate(prompt) {
+    const text=prompt+'\n'+box.value
+    if (text.length>box.maxLength) return toast('模板和草稿合计超过了输入上限。')
+    closeMenus()
+    setText(text)
+    box.focus()
+    box.setSelectionRange(text.length,text.length)
+  }
+  $('useTemplate').onclick=()=>{
+    templates.choices(chat,insertTemplate)
+    if (toggleMenu('useTemplate','templateMenu')) {
+      const first=$('templateChoices').firstElementChild || $('editFromMenu')
+      first.focus({preventScroll:true})
+    }
   }
 
   function resize() {
@@ -67,7 +43,11 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     box.style.height = box.scrollHeight + 'px'
   }
   function updateSend() {
-    $('send').disabled = !busy && (applying || !available || !box.value.trim())
+    const empty=!box.value.trim()
+    $('draftTemplate').hidden=empty
+    $('send').disabled = busy ? !!activeJob.stopping : applying || !available || empty
+    $('steer').disabled = empty || !activeJob?.started || activeJob.sending || activeJob.stopping
+    $('enqueue').disabled = empty || !activeJob?.request.runId || activeJob.sending || activeJob.stopping
   }
   function setText(value) {
     box.value = value
@@ -85,7 +65,8 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     if (!menu) return
     const { panel, toggle } = menu
     const rect = toggle.getBoundingClientRect()
-    const left = Math.max(10, Math.min(rect.left, innerWidth - panel.offsetWidth - 10))
+    const anchor = toggle===$('picker') || toggle===$('tune') ? rect.right-panel.offsetWidth : rect.left
+    const left = Math.max(10, Math.min(anchor, innerWidth - panel.offsetWidth - 10))
     const top = window.visualViewport?.offsetTop || 0
     const above = rect.top - top - 20
     const below = top + (window.visualViewport?.height || innerHeight) - rect.bottom - 20
@@ -148,9 +129,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   }
   function scopeHint() {
     $('optionsHint').textContent = defaults.error || (defaults.writable === false
-      ? '此配置只读，更改仅对当前对话生效。'
-      : persistOptions.checked ? '同步到 ' + chat.profile + ' 的 config.toml'
-        : '仅当前对话生效')
+      ? '此配置只读。' : '')
     $('applyOptions').textContent = persistOptions.checked ? '保存并应用' : '应用到当前对话'
     placeMenu()
   }
@@ -167,14 +146,35 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     }
   }
   $('picker').onclick = () => {
+    $('profileFilter').value=''
+    filterProfiles()
     if (!toggleMenu('picker', 'choices')) return
     const list = $('profileList')
     const selected = list.querySelector('.selected') || list.firstElementChild || $('refresh')
     selected.focus()
   }
+  function filterProfiles() {
+    const text=$('profileFilter').value.trim().toLowerCase()
+    for (const item of $('profileList').children) item.hidden=!!text && !item.title.toLowerCase().includes(text)
+    if ($('profileList').childElementCount) {
+      const none=!$('profileList').querySelector('.option:not([hidden])')
+      $('profileHint').hidden=!none
+      if (none) $('profileHint').textContent='没有匹配的配置'
+    }
+    placeMenu()
+  }
+  $('profileFilter').oninput=filterProfiles
+  $('profileFilter').onkeydown=e=>{
+    if (e.key==='Enter' && !e.isComposing && e.keyCode!==229) {
+      e.preventDefault()
+      $('profileList').querySelector('.option:not([hidden])')?.click()
+    }
+  }
   function navigateMenu(e) {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
-    const items = [...$(e.currentTarget === $('choices') ? 'profileList' : 'modeList').children]
+    if (e.target===$('profileFilter') && ['Home','End'].includes(e.key)) return
+    const list=e.currentTarget===$('choices')?'profileList':e.currentTarget===$('templateMenu')?'templateChoices':'modeList'
+    const items = [...$(list).children].filter(item=>!item.hidden && !item.disabled)
     if (!items.length) return
     e.preventDefault()
     const at = items.indexOf(document.activeElement)
@@ -183,7 +183,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     else if (e.key === 'ArrowDown') items[(at + 1) % items.length].focus()
     else items[at <= 0 ? items.length - 1 : at - 1].focus()
   }
-  $('choices').onkeydown = $('modePanel').onkeydown = navigateMenu
+  $('choices').onkeydown = $('modePanel').onkeydown = $('templateMenu').onkeydown = navigateMenu
   const confirm = $('confirmEnhanced')
   const allow = $('allowEnhanced')
   const retry = $('retryEnhanced')
@@ -299,7 +299,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
         if (!sameTarget || defaults.effort === changes.effort) delete changes.effort
         if (sameTarget && defaults.error) toast('已保存，暂时无法重新读取配置。当前对话使用所选值。')
         else if (Object.keys(changes).length) toast('已写入 CLI，但有更高优先级的设置。当前对话临时使用所选值。')
-        else toast(result.overridden ? '已写入配置，部分默认值受更高优先级设置覆盖。' : '已保存到 ' + profile + ' 的 CLI 配置')
+        else toast(result.overridden ? '已保存，部分设置被覆盖。' : '已保存到 '+profile)
       }
       if (owner.profile !== profile || owner.project !== project) return
       if (owner === chat) closeMenus()
@@ -344,7 +344,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     }
   }
   document.addEventListener('pointerdown', e => {
-    if (!e.target.closest('.popover,#picker,#tune,#mode')) closeMenus()
+    if (!e.target.closest('.popover,#picker,#tune,#mode,#useTemplate')) closeMenus()
   })
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && menu) {
@@ -353,7 +353,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     }
   })
   document.addEventListener('focusin', e => {
-    if (!e.target.closest('.popover,#picker,#tune,#mode')) closeMenus()
+    if (!e.target.closest('.popover,#picker,#tune,#mode,#useTemplate')) closeMenus()
   })
   window.addEventListener('resize', () => { resize(); placeMenu() })
   window.visualViewport?.addEventListener('resize', placeMenu)
@@ -361,19 +361,20 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   $('conversation').addEventListener('scroll', placeMenu)
 
   return {
-    closeMenus, setText, reloadDefaults, confirmEnhanced,
+    closeMenus, setText, reloadDefaults, confirmEnhanced, updateSend,
     get text() { return box.value },
     focus: () => box.focus(),
-    render(current, profiles, projects, running) {
+    render(current, profiles, projects, job) {
       chat = current
-      busy = running
+      activeJob = job
+      busy = !!job
       $('followup').hidden = !busy
-      $('shortcuts').hidden = busy
       const valid = profiles.includes(chat.profile)
       const linked = projects.has(chat.project)
       const mode = chat.mode || defaultMode(chat.project)
       renderMode(mode)
-      suggest(mode)
+      templates.render(chat,insertTemplate)
+      $('useTemplate').hidden = !chat.messages.length
       available = valid && linked
       $('send').classList.toggle('stop', busy)
       $('send').replaceChildren(icon(busy ? 'stop' : 'up'))
@@ -389,12 +390,14 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       $('project').classList.toggle('missing', !linked)
       const more = chat.project?.extra?.length || 0
       $('project').querySelector('span').textContent = linked ? chat.project
-        ? (projects.match(chat.project)?.name || chat.project.name) + (more ? ' +' + more : '') : '选择项目目录' : '重新选择 · ' + chat.project.name
-      $('project').title = projects.path(chat.project) || '选择工作目录，启用文件编辑和终端命令'
-      $('choicesTitle').textContent = chat.messages.length ? '切换 CLI 配置会新建对话' : '选择 CLI 配置'
+        ? (projects.match(chat.project)?.name || chat.project.name) + (more ? ' +' + more : '') : '工作目录' : '重新选择 · ' + chat.project.name
+      $('project').title = projects.path(chat.project) || '选择工作目录'
+      $('choicesTitle').textContent = chat.messages.length ? '切换配置会新建对话' : '切换配置'
+      $('profileFilterRow').hidden = profiles.length<6
       $('profileHint').hidden = valid
       $('profileHint').textContent = profiles.length ? '原配置不可用，请选择其他配置。' : '没有可用配置，请刷新重试。'
       $('profileList').replaceChildren(...profiles.map(name => profileOption(name, profiles, chat.profile === name, chooseProfile)))
+      if (menu?.panel===$('choices')) filterProfiles()
       const picker = $('picker')
       picker.title = chat.profile ? '切换 CLI 配置 · ' + chat.profile : '选择或刷新 CLI 配置'
       picker.setAttribute('aria-label', picker.title)
@@ -402,14 +405,9 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       picker.replaceChildren()
       if (chat.profile) picker.append(avatar(chat.profile, profiles))
       picker.append(el('span', '', chat.profile || '选择配置'), icon('chevron'))
-      box.placeholder = busy ? 'Enter 立即补充，Tab 加入队列…' : !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
+      box.placeholder = busy ? '补充要求或排队发送…' : !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
         : chat.messages.length ? '继续提问…' : mode === 'chat' ? '输入问题，或粘贴代码…'
-          : chat.project ? '描述你想在这个项目里完成的任务…' : '描述任务，或告诉 Codex 要找什么文件…'
-      $('modeHint').textContent = !linked ? '请重新确认工作目录' : mode === 'chat'
-        ? '仅聊天 · 不访问本机文件或终端'
-        : mode === 'workspace' ? (more ? (more + 1) + ' 个工作目录' : '工作区') + ' · 可编辑文件和运行命令'
-          : mode === 'ask' ? '额外路径需审批 · 授权最多持续一轮'
-            : chat.enhancedRoute ? '可读取用户目录 · 工作区外写入需审批' : '首次发送前确认增强访问'
+          : chat.project ? '描述想做的改动…' : '描述任务…'
       updateSend()
       resize()
       placeMenu()

@@ -24,7 +24,7 @@
         <div id="historyScroll">
           <div class="history-head">
             <h2>项目</h2>
-            <button class="icon-btn" id="addProject" data-icon="plus" aria-label="添加项目" title="添加项目"></button>
+            <button class="icon-btn" id="addProject" aria-label="添加项目" title="添加项目"><i data-icon="plus"></i><span>添加项目</span></button>
           </div>
           <div id="projectGroups"></div>
           <div class="history-head"><h2 id="historyTitle">最近对话</h2><button class="icon-btn" id="reloadHistory" data-icon="refresh" aria-label="刷新会话" title="刷新会话"></button></div>
@@ -33,17 +33,35 @@
         </div>
       </section>
       <footer class="side-bottom">
-        <button id="about"><i data-icon="shield"></i>隐私与使用说明</button>
+        <button id="about"><i data-icon="shield"></i>使用说明</button>
         <button class="icon-btn" id="theme" data-icon="moon" title="切换深色模式" aria-label="切换深色模式"></button>
       </footer>
+      <div id="railResize" role="separator" aria-label="侧栏宽度" aria-orientation="vertical" aria-valuemin="232" aria-valuemax="408" aria-valuenow="268" tabindex="0"></div>
     </aside>
     <main>
       <header class="topbar">
         <button id="expand" aria-controls="sidebar" class="icon-btn" aria-label="展开侧栏" data-icon="panel" title="展开侧栏"></button>
         <button id="quickNew" class="icon-btn" aria-label="新建对话" title="新建对话" data-icon="compose"></button>
-        <div class="title" id="title">新对话</div>
-        <div class="connection" id="connection" role="status"><span></span><b>连接中</b></div>
-        <button id="manage" class="outline" title="管理 CLI 默认配置"><i data-icon="sliders"></i><span>配置管理</span></button>
+        <div class="heading-group">
+          <button id="projectCrumb" type="button" title="管理工作目录" hidden><i data-icon="folder"></i><span></span></button>
+          <span id="crumbDivider" hidden>/</span>
+          <button class="title" id="title" type="button" disabled>新对话</button>
+        </div>
+        <div class="account-control">
+          <button type="button" id="picker" aria-expanded="false" aria-controls="choices" aria-haspopup="true" class="control" title="切换 CLI 配置"></button>
+          <div class="connection" id="connection" role="status"><span></span><b>连接中</b></div>
+          <div id="choices" class="popover" role="group" aria-labelledby="choicesTitle" hidden>
+            <div class="choices-head">
+              <h3 id="choicesTitle">切换配置</h3>
+              <button type="button" class="icon-btn" id="refresh" aria-label="刷新配置" title="刷新配置" data-icon="refresh"></button>
+            </div>
+            <label id="profileFilterRow" class="search" hidden><i data-icon="search"></i><input id="profileFilter" type="search" placeholder="搜索配置" autocomplete="off" aria-label="搜索配置"></label>
+            <div id="profileList"></div>
+            <p class="muted" id="profileHint" role="status" hidden></p>
+            <button id="profileSettings" type="button"><i data-icon="sliders"></i>管理配置</button>
+          </div>
+        </div>
+        <button id="manage" class="outline" title="设置" aria-label="设置" aria-keyshortcuts="Meta+, Control+," aria-haspopup="dialog"><i data-icon="sliders"></i><span>设置</span></button>
       </header>
       <div id="notice" hidden role="alert"></div>
       <section id="conversation" class="empty">
@@ -56,21 +74,26 @@
           </div>
           <div id="sessionBar" hidden>
             <span id="usageLabel"></span>
+            <span id="handoffPending" role="status" hidden><i data-icon="compare"></i>下条消息在新线程继续</span>
+            <button id="summaryShortcut" class="link-btn" hidden>摘要设置</button>
             <button id="handoff" class="link-btn" aria-pressed="false" title="下一条消息用摘要开启新线程">交接到新线程</button>
           </div>
           <div id="pendingMessages" hidden></div>
           <form class="composer" id="composer">
-            <textarea rows="2" id="prompt" maxlength="64000" aria-label="输入问题" placeholder="输入问题，或粘贴代码…"></textarea>
+            <textarea rows="2" id="prompt" title="Enter 发送，Shift + Enter 换行" maxlength="64000" aria-label="输入问题" placeholder="输入问题，或粘贴代码…"></textarea>
             <div id="followup" hidden>
-              <span>任务进行中</span>
-              <button id="enqueue" class="text-btn" type="button" title="下一轮发送 (Tab)">排队</button>
-              <button id="steer" class="outline" type="button" title="加入当前任务 (Enter)">立即补充</button>
+              <div class="live-status">
+                <span id="taskStatus" role="status">正在连接…</span>
+                <time id="taskTimer"></time>
+              </div>
+              <button id="enqueue" class="text-btn" type="button" title="下一轮发送 (Tab)">排队<kbd>Tab</kbd></button>
+              <button id="steer" class="outline" type="button" title="加入当前任务 (Enter)">立即补充<kbd>↵</kbd></button>
             </div>
             <div class="toolbar">
-              <button type="button" id="project" class="control" aria-haspopup="dialog" aria-controls="projectDialog"><i data-icon="folder"></i><span>选择项目目录</span><i data-icon="chevron"></i></button>
+              <button type="button" id="project" class="control" aria-haspopup="dialog" aria-controls="projectDialog"><i data-icon="folder"></i><span>工作目录</span><i data-icon="chevron"></i></button>
               <button type="button" id="mode" class="control" aria-haspopup="menu" aria-expanded="false" aria-controls="modePanel"></button>
               <span class="divider" aria-hidden="true"></span>
-              <button type="button" id="picker" aria-expanded="false" aria-controls="choices" class="control" title="切换 CLI 配置"></button>
+              <button type="button" id="useTemplate" class="control" title="插入模板" aria-label="插入模板" aria-expanded="false" aria-controls="templateMenu" hidden><i data-icon="list"></i></button>
               <button type="button" id="tune" class="control" aria-expanded="false" aria-controls="preferences" title="模型和推理强度"><i data-icon="cube"></i><span>模型设置</span><i data-icon="chevron"></i></button>
               <button id="send" type="submit" aria-label="发送" title="发送 (Enter)" disabled data-icon="up"></button>
             </div>
@@ -78,13 +101,10 @@
               <h3 id="modeTitle">权限模式</h3>
               <div id="modeList" role="none"></div>
             </div>
-            <div id="choices" class="popover" role="group" aria-labelledby="choicesTitle" hidden>
-              <div class="choices-head">
-                <h3 id="choicesTitle">选择 CLI 配置</h3>
-                <button type="button" class="icon-btn" id="refresh" aria-label="刷新配置" title="刷新配置" data-icon="refresh"></button>
-              </div>
-              <div id="profileList"></div>
-              <p class="muted" id="profileHint" role="status" hidden></p>
+            <div id="templateMenu" class="popover" role="group" aria-label="快捷模板" hidden>
+              <div class="field-head"><h3>快捷模板</h3><button type="button" class="link-btn" id="editFromMenu">管理</button></div>
+              <div id="templateChoices"></div>
+              <p class="muted" id="templateEmpty" hidden>暂无模板</p>
             </div>
             <div id="preferences" class="popover" hidden>
               <div class="field-head"><h3 id="modelTitle">对话模型</h3><span class="muted" id="modelConnection"></span></div>
@@ -98,16 +118,20 @@
                 <p class="muted" role="status" id="modelStatus"></p>
               </div>
               <label>推理强度<select id="effort"></select></label>
-              <label class="check"><input type="checkbox" id="persistOptions" aria-describedby="optionsHint">同时设为后续对话的默认值</label>
+              <label class="check"><input type="checkbox" id="persistOptions" aria-describedby="optionsHint">设为默认模型和推理强度</label>
               <p id="optionsHint"></p>
               <div class="row"><button type="button" id="resetOptions" class="text-btn">撤销临时设置</button><button type="button" id="applyOptions" class="primary">应用</button></div>
             </div>
           </form>
-          <div id="suggestions" aria-label="快捷提示"></div>
-          <div class="hint">
-            <span id="shortcuts"><kbd>Enter</kbd> 发送 <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>
-            <span><i data-icon="lock"></i><span id="modeHint">仅聊天 · 选择项目目录后可操作文件和终端</span></span>
-          </div>
+          <section id="templateShelf" aria-labelledby="templateHeading">
+            <div class="template-head">
+              <h2 id="templateHeading">快捷模板</h2>
+              <button id="moreTemplates" aria-controls="suggestions" type="button" hidden>全部</button>
+              <button id="draftTemplate" type="button" hidden>存为模板</button>
+              <button id="editTemplates" type="button" title="管理快捷模板">管理</button>
+            </div>
+            <div id="suggestions"></div>
+          </section>
         </div>
       </section>
     </main>
@@ -116,9 +140,9 @@
   <dialog id="confirmEnhanced" aria-labelledby="enhancedTitle" aria-describedby="enhancedNote">
     <div class="dialog-title"><h2 id="enhancedTitle"><i data-icon="shield"></i>启用增强访问？</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></div>
     <div class="dialog-body">
-      <p id="enhancedNote">Codex 可以在你的用户目录中搜索和读取普通文件，无需逐次询问。路径、文件内容和命令输出可能发给当前服务商。</p>
+      <p id="enhancedNote">允许读取用户目录中的普通文件，并将相关内容发送给下方服务商。</p>
       <p id="enhancedTarget" role="status"></p>
-      <p class="muted">工作区外写入仍需批准。切换配置后需重新确认，刷新页面后自动关闭。</p>
+      <p class="muted">工作区外写入仍需批准。</p>
       <div class="row">
         <button id="cancelEnhanced" class="outline">取消</button>
         <button id="retryEnhanced" class="primary" hidden>重新核对</button>
@@ -129,239 +153,305 @@
   <dialog id="projectDialog" aria-labelledby="projectHeading">
     <div class="dialog-title"><h2 id="projectHeading"><i data-icon="folder"></i><span id="projectHeadingText">工作目录</span></h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></div>
     <form class="dialog-body" id="projectForm">
-      <p class="muted">Codex 从主目录启动，能在同一对话中处理所有已添加的目录。</p>
       <label id="projectNameRow" hidden>项目名称<input id="projectName" maxlength="100" autocomplete="off" placeholder="留空使用主目录名称"></label>
-      <div class="path-heading"><label for="projectPath">项目主目录</label><span id="rootName"></span></div>
+      <div class="path-heading"><label for="projectPath">主目录</label><span id="rootName"></span></div>
       <div class="path-row">
         <input id="projectPath" autocomplete="off" spellcheck="false" placeholder="例如 ~/Documents/my-project" maxlength="4096" required>
-        <button type="button" class="outline" id="browseProject">浏览…</button>
+        <button type="button" class="outline" id="browseProject" title="浏览目录" aria-label="浏览目录"><i data-icon="folder"></i>浏览</button>
       </div>
       <div id="additionalDirs"></div>
-      <button id="addDir" type="button" class="link-btn"><i data-icon="plus"></i>添加工作目录</button>
+      <button id="addDir" type="button" class="link-btn"><i data-icon="plus"></i>添加目录</button>
       <div id="recentProjects"></div>
-      <label id="rememberRow" class="check"><input type="checkbox" id="rememberProject" checked>保存为侧栏项目，重启后自动恢复目录</label>
-      <p id="projectSharing" class="muted">项目保存在本机，所有 CLI 配置共用。对话记录按配置分开。</p>
-      <p id="projectError" class="error" role="alert" hidden></p>
-      <div class="scope-note">
-        <i data-icon="shield"></i>
-        <div><strong>只选择可信项目</strong><p>Codex 可读取代码、编辑文件并运行命令。路径、文件内容和命令输出可能发往所选服务商。请先移走敏感文件，仔细核对每次额外权限请求。</p></div>
-      </div>
+      <label id="rememberRow" class="check"><input type="checkbox" id="rememberProject" checked>保存到侧栏</label>
       <p id="projectNote" class="muted"></p>
-      <div class="row">
-        <button id="removeProject" class="text-btn danger" type="button" hidden>移除项目</button>
-        <button id="noProject" class="text-btn" type="button">移除工作目录</button>
-        <button type="submit" id="useProject" class="primary" disabled>确认工作目录<i data-icon="arrow"></i></button>
-      </div>
+      <p id="projectError" class="error" role="alert" hidden></p>
     </form>
+    <footer class="project-actions">
+      <button id="removeProject" class="text-btn danger" type="button" hidden>移除项目</button>
+      <button id="noProject" class="text-btn" type="button">移除目录</button>
+      <button type="button" class="text-btn close">取消</button>
+      <button type="submit" id="useProject" form="projectForm" class="primary" disabled>确认</button>
+    </footer>
   </dialog>
-  <dialog id="settings" aria-labelledby="settingsTitle">
-    <div class="dialog-title"><h2 id="settingsTitle"><i data-icon="sliders"></i><span>配置管理</span></h2>
-      <button type="button" id="openDisplay" class="link-btn" title="设置执行记录和交接摘要的展开方式">显示偏好</button>
-      <button type="button" id="openSummary" class="link-btn" title="所有配置共用的交接摘要设置">交接摘要</button>
+  <dialog id="settings" aria-label="设置">
+    <div class="settings-rail">
+      <div class="settings-brand"><img src="/icon.svg" alt="" width="24" height="24">设置</div>
+      <div class="settings-tabs" role="tablist" aria-label="设置分类">
+        <button type="button" role="tab" id="openAccount" aria-controls="accountPanel" aria-selected="true"><i data-icon="cube"></i>配置管理</button>
+        <button type="button" role="tab" id="openPolicy" aria-controls="policyPanel" aria-selected="false"><i data-icon="shield"></i>运行策略</button>
+        <button type="button" role="tab" id="openSummary" aria-controls="summaryPanel" aria-selected="false"><i data-icon="compare"></i>交接摘要</button>
+        <button type="button" role="tab" id="openTemplates" aria-controls="templatesPanel" aria-selected="false"><i data-icon="list"></i>快捷模板</button>
+        <button type="button" role="tab" id="openDisplay" aria-controls="displayPanel" aria-selected="false"><i data-icon="sliders"></i>偏好设置</button>
+      </div>
+    </div>
+    <div class="dialog-title settings-heading">
+      <h2 id="settingsTitle">配置管理</h2>
+      <span id="settingsScope"></span>
       <button id="reloadConfig" class="icon-btn" title="重新读取 CLI 配置" aria-label="重新读取 CLI 配置" data-icon="refresh"></button>
       <button class="icon-btn close" aria-label="关闭" data-icon="x"></button>
     </div>
-    <div class="dialog-body">
-      <div id="profileRow">
-        <div class="field-row">
-          <label>CLI 配置<select id="configProfile"></select></label>
-          <button id="openPolicy" class="outline" type="button">运行策略</button>
-          <button id="newProfile" class="outline"><i data-icon="plus"></i>新建配置</button>
-        </div>
-        <button type="button" class="storage-line" id="openConfig" title="在 VS Code 中打开">
-          <i data-icon="fileCode"></i><span id="configLocation"><span id="configDirectory"></span>/config.toml</span>
-          <span class="editor-name">VS Code<i data-icon="external"></i></span>
-        </button>
-      </div>
-      <form id="createBox" hidden>
-        <label>配置名称<input id="profileName" placeholder="例如 work" maxlength="100" autocomplete="off" spellcheck="false" required></label>
-        <fieldset id="authType">
-          <legend>认证方式</legend>
-          <div>
-            <label><input type="radio" id="authApi" name="authType" value="api" checked><i data-icon="key"></i>API Key</label>
-            <label><input type="radio" id="authCli" name="authType" value="cli"><i data-icon="terminal"></i>CLI 登录</label>
-          </div>
-        </fieldset>
-        <p id="loginHint" class="muted" hidden>创建后在终端登录</p>
-      </form>
-      <div id="loadStatus" role="status"></div>
-      <div id="settingsBody" hidden>
-        <fieldset id="configFields">
-          <div class="connection-fields">
-            <div id="connectionSummary" class="field-head">
-              <span class="auth-info"><i data-icon="shield"></i><span id="authValue"></span></span>
-              <button class="link-btn" id="advancedToggle" aria-expanded="false" aria-controls="advancedSettings">高级设置<i data-icon="chevron"></i></button>
-            </div>
-            <div id="advancedSettings" hidden>
-              <div class="field-head" id="providerHeader"><label for="configProvider">默认服务商</label><button class="link-btn" id="addProvider"><i data-icon="plus"></i>添加到此配置</button></div>
-              <select id="configProvider"></select>
-              <div id="providerNameRow" hidden class="field-head">
-                <label for="providerName">服务商名称</label>
-                <button class="link-btn" id="cancelProvider">取消新增</button>
-              </div>
-              <input id="providerName" hidden maxlength="60" autocomplete="off" placeholder="例如 工作中转">
-            </div>
-            <div id="hostRow" class="field-head">
-              <span id="hostValue"></span>
-              <button id="editAddress" class="link-btn" aria-expanded="false" aria-controls="addressRow"><i data-icon="edit"></i><span>修改地址</span></button>
-            </div>
-            <div id="addressRow" hidden>
-              <div class="field-head"><label for="baseUrl">API 地址</label><button id="useOpenAI" class="link-btn">填入 OpenAI 地址</button></div>
-              <input id="baseUrl" type="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false" maxlength="512">
-            </div>
-            <div id="keyRow">
-              <div class="field-head"><label for="apiKey">API Key</label><button class="link-btn danger" id="clearKey" hidden>清除 Key</button></div>
-              <input id="apiKey" type="password" aria-describedby="keyHint" placeholder="输入此服务商的 API Key" autocomplete="new-password" spellcheck="false" maxlength="4098">
-            </div>
-            <p id="keyHint" class="muted"></p>
-            <label id="trustRow" class="check" hidden><input id="confirmHost" type="checkbox"><span id="trustText"></span></label>
-          </div>
-          <div class="model-field">
-            <div class="field-head"><label for="configModelList">默认模型</label><button type="button" id="configModelToggle" class="link-btn">手动输入</button></div>
-            <div class="field-row">
-              <select id="configModelList" aria-describedby="configModelStatus"></select>
-              <input id="configModel" hidden spellcheck="false" maxlength="120" aria-label="默认模型名称" placeholder="输入模型 ID" autocomplete="off">
-              <button type="button" id="configModelRefresh" class="outline" aria-label="获取模型列表" title="获取模型列表"><i data-icon="refresh"></i>获取模型</button>
-            </div>
-            <p class="muted" role="status" id="configModelStatus"></p>
-          </div>
-          <div class="cols">
-            <label>推理强度<select id="configEffort"></select></label>
-            <label>回答详略<select id="configVerbosity"></select></label>
-          </div>
-        </fieldset>
-        <label id="scopeRow">在输入框调整模型与推理强度时
-          <select id="configScope">
-            <option value="profile">当前及后续对话（写入 CLI）</option>
-            <option value="chat">仅当前对话</option>
-          </select>
-        </label>
-      </div>
-      <div id="settingsError" role="alert" hidden></div>
-    </div>
-    <footer id="settingsFooter" hidden>
-      <p class="muted" id="saveHint"></p>
-      <button type="button" class="text-btn" id="cancelProfile" hidden>取消</button>
-      <button type="submit" form="createBox" class="primary" id="createProfile" hidden>创建并使用</button>
-      <button id="saveConfig" class="primary" disabled>保存配置</button>
-    </footer>
-  </dialog>
-  <dialog id="displayDialog" aria-labelledby="displayTitle">
-    <div class="dialog-title"><h2 id="displayTitle"><i data-icon="list"></i>显示偏好</h2><button class="icon-btn close" aria-label="关闭" data-icon="x"></button></div>
-    <form id="displayForm" class="dialog-body">
-      <p class="muted">在此浏览器的所有对话中生效，不改变模型的回答详略或工具权限。</p>
-      <div class="cols">
-        <button type="button" id="expandDetails" class="outline">全部展开</button>
-        <button type="button" id="foldDetails" class="outline">全部折叠</button>
-      </div>
-      <label>执行记录<select id="viewLog">
-        <option value="auto">自动</option><option value="open">默认展开</option><option value="closed">默认折叠</option>
-      </select></label>
-      <label>命令、输出与文件变更<select id="viewTool">
-        <option value="closed">默认折叠</option><option value="open">默认展开</option>
-      </select></label>
-      <label>交接摘要<select id="viewHandoff">
-        <option value="closed">默认折叠</option><option value="open">默认展开</option>
-      </select></label>
-      <p class="muted">点击步骤可单独查看详情。网页会隐藏部分常见密钥，长输出会截取。共享屏幕前请注意检查内容。</p>
-      <div class="row"><button type="button" class="text-btn close">取消</button><button type="submit" id="saveDisplay" class="primary">保存显示偏好</button></div>
-    </form>
-  </dialog>
-  <dialog id="summaryDialog" aria-labelledby="summaryTitle">
-    <div class="dialog-title">
-      <h2 id="summaryTitle"><i data-icon="list"></i>交接摘要</h2>
-      <button class="icon-btn close" aria-label="关闭" data-icon="x"></button>
-    </div>
-    <form id="summaryForm" class="dialog-body">
-      <p class="muted">所有聊天配置共用。仅在交接到新线程时整理，不改变当前聊天的模型和账号。</p>
-      <label>摘要配置<select id="summaryProfile"></select></label>
-      <div id="summaryTarget" hidden>
-        <div class="model-field">
-          <div class="field-head">
-            <label for="summaryModelList">摘要模型</label>
-            <button type="button" id="summaryModelToggle" class="link-btn">手动输入</button>
-          </div>
+    <section id="accountPanel" class="settings-panel" role="tabpanel" aria-labelledby="openAccount">
+      <div class="dialog-body settings-scroll" id="configScroll">
+        <div id="profileRow">
           <div class="field-row">
-            <select id="summaryModelList" aria-describedby="summaryModelStatus"></select>
-            <input id="summaryModel" hidden maxlength="120" autocomplete="off" spellcheck="false" aria-label="摘要模型名称" placeholder="输入模型 ID">
-            <button type="button" id="summaryModelRefresh" class="outline" aria-label="获取摘要模型列表"><i data-icon="refresh"></i>获取模型</button>
+            <label>CLI 配置<select id="configProfile"></select></label>
+            <button id="newProfile" class="outline"><i data-icon="plus"></i>新建配置</button>
           </div>
-          <p id="summaryModelStatus" class="muted" role="status"></p>
+          <button type="button" class="storage-line" id="openConfig" title="在 VS Code 中打开">
+            <i data-icon="fileCode"></i><span id="configLocation"><span id="configDirectory"></span>/config.toml</span>
+            <span class="editor-name">VS Code<i data-icon="external"></i></span>
+          </button>
         </div>
-        <p class="muted">单独使用无工具的临时线程，可能计费或计为一次短会话。请选适合处理历史记录的配置。</p>
-        <label class="check" id="summaryConsentRow" hidden>
-          <input id="summaryConsent" type="checkbox"><span id="summaryConsentText"></span>
-        </label>
+        <form id="createBox" hidden>
+          <label>配置名称<input id="profileName" placeholder="例如 work" maxlength="100" autocomplete="off" spellcheck="false" required></label>
+          <fieldset id="authType">
+            <legend>认证方式</legend>
+            <div>
+              <label><input type="radio" id="authApi" name="authType" value="api" checked><i data-icon="key"></i>API Key</label>
+              <label><input type="radio" id="authCli" name="authType" value="cli"><i data-icon="terminal"></i>CLI 登录</label>
+            </div>
+          </fieldset>
+          <p id="loginHint" class="muted" hidden>创建后在终端登录</p>
+        </form>
+        <div id="loadStatus" role="status"></div>
+        <div id="settingsBody" hidden>
+          <fieldset id="configFields">
+            <div class="connection-fields">
+              <div id="connectionSummary" class="field-head">
+                <span class="auth-info"><i data-icon="shield"></i><span id="authValue"></span></span>
+                <button class="link-btn" id="advancedToggle" aria-expanded="false" aria-controls="advancedSettings">服务商设置<i data-icon="chevron"></i></button>
+              </div>
+              <div id="advancedSettings" hidden>
+                <div class="field-head" id="providerHeader"><label for="configProvider">默认服务商</label><button class="link-btn" id="addProvider"><i data-icon="plus"></i>添加到此配置</button></div>
+                <select id="configProvider"></select>
+                <div id="providerNameRow" hidden class="field-head">
+                  <label for="providerName">服务商名称</label>
+                  <button class="link-btn" id="cancelProvider">取消新增</button>
+                </div>
+                <input id="providerName" hidden maxlength="60" autocomplete="off" placeholder="例如 工作中转">
+              </div>
+              <div id="hostRow" class="field-head">
+                <span id="hostValue"></span>
+                <button id="editAddress" class="link-btn" aria-expanded="false" aria-controls="addressRow"><i data-icon="edit"></i><span>修改地址</span></button>
+              </div>
+              <div id="addressRow" hidden>
+                <div class="field-head"><label for="baseUrl">API 地址</label><button id="useOpenAI" class="link-btn">填入 OpenAI 地址</button></div>
+                <input id="baseUrl" type="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false" maxlength="512">
+              </div>
+              <div id="keyRow">
+                <div class="field-head"><label for="apiKey">API Key</label><button class="link-btn danger" id="clearKey" hidden>清除 Key</button></div>
+                <input id="apiKey" type="password" aria-describedby="keyHint" placeholder="输入此服务商的 API Key" autocomplete="new-password" spellcheck="false" maxlength="4098">
+              </div>
+              <p id="keyHint" class="muted"></p>
+              <label id="trustRow" class="check" hidden><input id="confirmHost" type="checkbox"><span id="trustText"></span></label>
+            </div>
+            <div class="model-field">
+              <div class="field-head"><label for="configModelList">默认模型</label><button type="button" id="configModelToggle" class="link-btn">手动输入</button></div>
+              <div class="field-row">
+                <select id="configModelList" aria-describedby="configModelStatus"></select>
+                <input id="configModel" hidden spellcheck="false" maxlength="120" aria-label="默认模型名称" placeholder="输入模型 ID" autocomplete="off">
+                <button type="button" id="configModelRefresh" class="outline" aria-label="获取模型列表" title="获取模型列表"><i data-icon="refresh"></i>获取模型</button>
+              </div>
+              <p class="muted" role="status" id="configModelStatus"></p>
+            </div>
+            <div class="cols">
+              <label>推理强度<select id="configEffort"></select></label>
+              <label>回答详略<select id="configVerbosity"></select></label>
+            </div>
+          </fieldset>
+        </div>
+        <div id="settingsError" role="alert" hidden></div>
       </div>
-      <section class="summary-local">
-        <label for="summaryCount">本地保留的近期消息数</label>
-        <input type="number" id="summaryCount" min="10" max="80" step="1" required value="40">
-        <p class="muted">用户和助手各算一条，超长内容会截取。未启用模型或调用失败时，保留上次有效摘要、最初需求和近期消息。失败会提示，不自动换模型。</p>
-      </section>
-    </form>
-    <footer>
-      <p class="error" role="alert" id="summaryError"></p>
-      <div class="row"><button type="button" class="text-btn close">取消</button><button type="submit" form="summaryForm" id="saveSummary" class="primary" disabled>保存摘要设置</button></div>
-    </footer>
-  </dialog>
-  <dialog id="policyDialog" aria-labelledby="policyTitle">
-    <div class="dialog-title"><h2 id="policyTitle">运行策略</h2><button class="icon-btn close" aria-label="关闭" data-icon="x"></button></div>
-    <form id="policyForm" class="dialog-body">
-      <div id="policyIntro" class="muted"></div>
-      <fieldset>
-        <legend>线程交接</legend>
-        <div class="field-head"><span class="muted">摘要配置和模型由所有对话共用</span><button class="link-btn" type="button" id="policySummary">交接摘要</button></div>
-        <label class="check"><input name="auto" type="checkbox">按估算调用次数自动交接</label>
-        <div class="thresholds">
-          <label>准备交接<input type="number" name="prepare" min="1" max="9998" required></label>
-          <label>切换线程<input type="number" name="rotate" min="2" max="9999" required></label>
-          <label>参考上限<input type="number" name="limit" min="3" max="10000" required></label>
+      <footer id="settingsFooter" hidden>
+        <p class="muted" id="saveHint"></p>
+        <button type="button" class="text-btn" id="cancelProfile" hidden>取消</button>
+        <button type="submit" form="createBox" class="primary" id="createProfile" hidden>创建并使用</button>
+        <button id="saveConfig" class="primary" disabled>保存配置</button>
+      </footer>
+    </section>
+    <section id="policyPanel" class="settings-panel" role="tabpanel" aria-labelledby="openPolicy" hidden>
+      <div class="dialog-body settings-scroll" id="policyScroll">
+        <p id="policyLoading" class="muted" role="status"></p>
+        <form id="policyForm" hidden>
+          <fieldset class="row-group">
+            <label class="switch-row">自动交接<input type="checkbox" role="switch" name="auto"></label>
+            <div class="thresholds" id="thresholds" hidden>
+              <label title="执行工具时提醒模型整理进度">准备次数<input type="number" name="prepare" min="1" max="9998" required></label>
+              <label title="下一条消息将带着摘要创建新线程">切换次数<input type="number" name="rotate" min="2" max="9999" required></label>
+              <label title="服务商单次会话的参考调用上限">参考上限<input type="number" name="limit" min="3" max="10000" required></label>
+            </div>
+
+            <label class="switch-row">关闭网页后继续执行<input type="checkbox" role="switch" name="background"></label>
+            <label class="switch-row">仅从 CLI 获取模型列表<input type="checkbox" role="switch" name="cliModels"></label>
+          </fieldset>
+          <fieldset class="row-group">
+            <legend>工具权限</legend>
+            <label class="switch-row">仅限工作区和聊天<input type="checkbox" role="switch" name="workspaceOnly"></label>
+            <label class="switch-row">允许子代理<input type="checkbox" role="switch" name="allowAgents"></label>
+            <label class="switch-row">允许 CLI 应用和插件<input type="checkbox" role="switch" name="disableApps" data-invert></label>
+            <label class="switch-row">允许 CLI 配置的 MCP 服务<input type="checkbox" role="switch" name="disableMcp" data-invert></label>
+          </fieldset>
+          <label>初始约定<textarea name="initial" rows="3" maxlength="8000" placeholder="新线程的工作要求（可选）"></textarea></label>
+          <details class="policy-more">
+            <summary>高级选项<i data-icon="chevron"></i></summary>
+            <div class="cols">
+              <label title="0 表示回答结束后立即释放">进程保留时间（秒）<input name="keepAlive" type="number" min="0" max="600" required></label>
+              <label>单条字符上限<input name="promptLimit" type="number" min="1000" max="256000" required></label>
+            </div>
+          </details>
+        </form>
+      </div>
+      <footer id="policyFooter">
+        <span class="muted" role="status" id="policyStatus"></span>
+        <span class="error" role="alert" id="policyError"></span>
+        <button type="submit" form="policyForm" class="primary" id="savePolicy" disabled>保存策略</button>
+      </footer>
+    </section>
+    <section id="summaryPanel" class="settings-panel" role="tabpanel" aria-labelledby="openSummary" hidden>
+      <div class="dialog-body settings-scroll" id="summaryScroll">
+        <p id="summaryLoading" class="muted" role="status"></p>
+        <form id="summaryForm" hidden>
+          <div class="summary-method segments" role="radiogroup" aria-label="摘要方式">
+            <label><input type="radio" name="methodChoice" id="summaryLocal" value="local" checked><span><i data-icon="fileCode"></i>本地整理</span></label>
+            <label><input type="radio" name="methodChoice" id="summaryAI" value="model"><span><i data-icon="cube"></i>模型摘要</span></label>
+          </div>
+          <div id="summaryTarget" hidden>
+            <label>摘要配置<select id="summaryProfile"></select></label>
+            <div class="model-field">
+              <div class="field-head">
+                <label for="summaryModelList">摘要模型</label>
+                <button type="button" id="summaryModelToggle" class="link-btn">手动输入</button>
+              </div>
+              <div class="field-row">
+                <select id="summaryModelList" aria-describedby="summaryModelStatus"></select>
+                <input id="summaryModel" hidden maxlength="120" autocomplete="off" spellcheck="false" aria-label="摘要模型名称" placeholder="输入模型 ID">
+                <button type="button" id="summaryModelRefresh" class="outline" aria-label="获取摘要模型列表"><i data-icon="refresh"></i>获取模型</button>
+              </div>
+              <p id="summaryModelStatus" class="muted" role="status"></p>
+            </div>
+            <label class="check" id="summaryConsentRow" hidden>
+              <input id="summaryConsent" type="checkbox"><span id="summaryConsentText"></span>
+            </label>
+          </div>
+          <div class="row-group">
+            <div class="option-row">
+              <label for="summaryCount" id="summaryCountLabel">保留近期消息</label>
+              <div class="stepper">
+                <button id="lessHistory" type="button" aria-label="减少 5 条">−</button>
+                <input type="number" id="summaryCount" aria-describedby="summaryRange" min="10" max="80" step="1" required value="40">
+                <button id="moreRecent" type="button" aria-label="增加 5 条" data-icon="plus"></button>
+              </div>
+            </div>
+            <p class="muted" id="summaryRange"></p>
+          </div>
+        </form>
+      </div>
+      <footer>
+        <span class="muted" role="status" id="summaryStatus"></span>
+        <span class="error" role="alert" id="summaryError"></span>
+        <button type="submit" form="summaryForm" id="saveSummary" class="primary" disabled>保存摘要设置</button>
+      </footer>
+    </section>
+    <section id="templatesPanel" class="settings-panel" role="tabpanel" aria-labelledby="openTemplates" hidden>
+      <div id="templateScroll" class="dialog-body settings-scroll">
+        <div id="templateBrowse">
+          <form class="segments" id="templateGroups" aria-label="模板分组">
+            <label><input type="radio" name="templateGroup" value="chat" checked><span>仅聊天</span></label>
+            <label><input type="radio" name="templateGroup" value="project"><span>项目开发</span></label>
+            <label><input type="radio" name="templateGroup" value="files"><span>文件操作</span></label>
+          </form>
+          <ol id="templateList"></ol>
+          <p id="emptyTemplates" class="muted" hidden>此分组还没有模板</p>
         </div>
-        <p class="muted">达到准备次数后，执行工具时会提醒 Codex 在安全停顿处总结进度。若明确标记仍有工作，可提前自动续接一次。达到切换次数后，下一条消息带摘要开新线程。上限仅供参考，次数按本机估算。</p>
-      </fieldset>
-      <fieldset>
-        <legend>任务与权限</legend>
-        <label class="check"><input name="background" type="checkbox">关闭网页后继续执行</label>
-        <label class="check"><input name="workspaceOnly" type="checkbox">限制为工作区模式和仅聊天</label>
-        <label class="check"><input name="allowAgents" type="checkbox">允许使用子代理</label>
-        <p class="muted">勾选后由 CLI 决定是否可用。仅聊天始终不使用工具或子代理。</p>
-        <label class="check"><input name="disableApps" type="checkbox">禁用 CLI 应用和插件</label>
-        <label class="check"><input name="disableMcp" type="checkbox">禁用 CLI 单独配置的 MCP 服务</label>
-        <p class="muted">两项留空时沿用 CLI 设置。MCP 可以连接外部工具，权限由相应服务管理。</p>
-        <label class="check"><input name="cliModels" type="checkbox">只通过 CLI 获取模型列表</label>
-        <p class="muted">取消后，网页服务可用托管的 Key 或免认证连接直接请求 /models，失败时再询问 CLI。聊天仍由 CLI 处理。</p>
-        <div class="cols">
-          <label>工具进程保留（秒）<input name="keepAlive" type="number" min="0" max="600" required></label>
-          <label>单条字符上限<input name="promptLimit" type="number" min="1000" max="256000" required></label>
+        <form id="templateEditor" hidden>
+          <h3 id="editorHeading">编辑模板</h3>
+          <label>名称<input type="text" id="templateName" placeholder="例如，检查改动" maxlength="24" autocomplete="off" required></label>
+          <fieldset><legend>图标</legend><div id="templateIcons"></div></fieldset>
+          <div>
+            <div class="field-head"><label for="templateText">提示词</label><span class="muted" id="templateLength"></span></div>
+            <textarea id="templateText" rows="7" placeholder="输入模板内容…" maxlength="8000" required></textarea>
+          </div>
+        </form>
+      </div>
+      <footer class="template-footer">
+        <span class="error" role="alert" id="templateError"></span>
+        <span class="muted" role="status" id="templateStatus"></span>
+        <button id="undoTemplate" class="link-btn" type="button" hidden>撤销</button>
+        <div id="templateTools">
+          <button id="restoreTemplates" type="button" class="text-btn">恢复默认</button>
+          <button id="addTemplate" type="button" class="primary"><i data-icon="plus"></i>新增模板</button>
         </div>
-        <p class="muted">保留期间，终端不能同时写入该会话。设为 0 可立即释放。</p>
-      </fieldset>
-      <details class="protection">
-        <summary>敏感文件如何保护？</summary>
-        <p class="muted">默认沙箱保护 .env*、.ssh、.codex*、auth.json、*.pem、*.key 等路径。macOS 工作区按启动时已有的敏感路径和根目录规则限制，新建的嵌套文件可能未覆盖。</p>
-        <p class="muted">选择“允许沙箱外执行一次”会解除该命令及其子进程的沙箱限制。按路径保护不覆盖普通文件内的密钥、粘贴的文字或独立 MCP 服务能访问的数据。</p>
-      </details>
-      <label>新线程初始约定<textarea name="initial" rows="4" maxlength="8000" placeholder="例如，完成当前阶段后说明验证结果和下一步。"></textarea></label>
-      <p class="muted">在新线程首问前加入上下文，服务商可以看到。请勿输入密钥或私人信息。</p>
-    </form>
-    <footer id="policyFooter">
-      <p class="error" role="alert" id="policyError"></p>
-      <div class="row"><button type="button" class="text-btn close">取消</button><button type="submit" form="policyForm" class="primary" id="savePolicy">保存策略</button></div>
-    </footer>
+        <div id="templateSaveRow" hidden>
+          <button id="cancelTemplate" type="button" class="text-btn">取消</button>
+          <button id="saveTemplate" type="submit" form="templateEditor" class="primary">保存模板</button>
+        </div>
+      </footer>
+    </section>
+    <section id="displayPanel" class="settings-panel" role="tabpanel" aria-labelledby="openDisplay" hidden>
+      <form id="displayForm" class="dialog-body settings-scroll">
+        <div class="row-group">
+          <div class="option-row"><span id="themeLabel"><i data-icon="sun"></i>外观</span>
+            <div class="segments" role="radiogroup" aria-labelledby="themeLabel">
+              <label><input type="radio" name="themeChoice" value="system"><span>系统</span></label>
+              <label><input type="radio" name="themeChoice" value="light"><span>浅色</span></label>
+              <label><input type="radio" name="themeChoice" value="dark"><span>深色</span></label>
+            </div>
+          </div>
+        </div>
+        <div class="row-group">
+          <div class="option-row"><span id="scopeLabel"><i data-icon="cube"></i>输入框模型设置</span>
+            <div class="segments" role="radiogroup" aria-labelledby="scopeLabel">
+              <label><input type="radio" name="modelScope" value="chat"><span>仅当前</span></label>
+              <label><input type="radio" name="modelScope" value="profile"><span>设为默认</span></label>
+            </div>
+          </div>
+        </div>
+        <div class="row-group">
+          <div class="field-head"><h3>默认展开方式</h3>
+            <div class="display-actions"><button type="button" id="expandDetails" class="link-btn">全部展开</button><button type="button" id="foldDetails" class="link-btn">全部折叠</button></div>
+          </div>
+          <div class="option-row"><span id="viewLogLabel"><i data-icon="list"></i>执行记录</span>
+            <div class="segments" role="radiogroup" aria-labelledby="viewLogLabel">
+              <label><input type="radio" name="viewLog" value="auto"><span>自动</span></label>
+              <label><input type="radio" name="viewLog" value="open"><span>展开</span></label>
+              <label><input type="radio" name="viewLog" value="closed"><span>折叠</span></label>
+            </div>
+          </div>
+          <div class="option-row"><span id="viewToolLabel"><i data-icon="terminal"></i>命令与输出</span>
+            <div class="segments" role="radiogroup" aria-labelledby="viewToolLabel">
+              <label><input type="radio" name="viewTool" value="open"><span>展开</span></label>
+              <label><input type="radio" name="viewTool" value="closed"><span>折叠</span></label>
+            </div>
+          </div>
+          <div class="option-row"><span id="viewHandoffLabel"><i data-icon="compare"></i>交接摘要</span>
+            <div class="segments" role="radiogroup" aria-labelledby="viewHandoffLabel">
+              <label><input type="radio" name="viewHandoff" value="open"><span>展开</span></label>
+              <label><input type="radio" name="viewHandoff" value="closed"><span>折叠</span></label>
+            </div>
+          </div>
+        </div>
+      </form>
+      <footer>
+        <span class="muted" role="status" id="displayStatus"></span>
+        <button type="submit" form="displayForm" id="saveDisplay" class="primary">保存偏好</button>
+      </footer>
+    </section>
   </dialog>
   <dialog id="info" aria-labelledby="infoTitle">
-    <div class="dialog-title"><h2 id="infoTitle">隐私与使用说明</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></div>
+    <div class="dialog-title"><h2 id="infoTitle">使用说明</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></div>
     <div class="dialog-body prose">
-      <h3>对话发往哪里？</h3>
-      <p>网页服务仅监听本机。问题和上下文通过所选 codex-profile 配置发给对应的服务商。请勿在对话中输入密钥或登录信息。仅在配置管理中填写 API Key，保存后密钥以明文存放在所选配置的 .env 文件中。获取模型时，网页服务可能向确认的 API 地址发送对应的 Key。可以在运行策略里限制为只通过 CLI 获取列表。</p>
-      <h3>如何选择权限模式？</h3>
-      <p>仅聊天会关闭本机工具。工作区模式允许在所选目录读写和执行命令。按需审批允许申请访问其他普通路径，增强访问还可直接搜索用户目录中的普通文件。两者都可在未选项目时使用，工作区外写入仍需审批。挂载项目后可逐次确认沙箱外命令。批准后，该命令及其子进程能访问本机其他文件和网络。请核对命令和来源。</p>
-      <h3>如何切换配置？</h3>
-      <p>点输入框下方的配置名称，可切换或刷新配置。首条消息发送前，切换配置保留草稿。已有消息时会新建对话。模型和推理强度默认同步到当前 CLI 配置，可在配置管理中改为仅当前对话生效，也可以单次取消勾选。</p>
-      <h3>长任务如何继续？</h3>
-      <p>默认关闭网页后任务仍在本机运行。重新打开网页可以查看进度。停止生成会取消队列，已经执行的修改不会撤销。启用全局摘要模型后，交接时会把历史问答、执行摘要等发给选定的摘要服务商。新线程仍使用原聊天配置。用量和调用次数为本地估算。</p>
-      <h3>历史存在哪里？</h3>
-      <p>原生会话保存在当前 CLI 配置中，可能包含路径和工具输出。归档会同步到 CLI。仅聊天记录单独保存在该配置目录。浏览器只保存界面偏好。</p>
+      <details><summary>常用快捷键</summary>
+        <p>Enter 发送，Shift + Enter 换行。任务进行时按 Enter 补充、Tab 排队。⌘ / Ctrl + K 搜索，⌘ / Ctrl + 逗号打开设置。</p>
+      </details>
+      <details><summary>数据与凭证</summary>
+        <p>聊天发给当前服务商。启用模型摘要后，交接资料也会发给选定的摘要服务商。网页保存的 API Key 明文存放在该配置的 .env 文件中。</p>
+      </details>
+      <details><summary>文件和命令权限</summary>
+        <p>工作区模式允许读写所选目录。按需审批可以申请其他路径，增强访问允许读取用户目录中的普通文件。沙箱外命令可能访问其他文件和网络。</p>
+      </details>
+      <details><summary>任务与历史</summary>
+        <p>任务默认在后台运行，停止不会撤销文件改动。记录保存在各 CLI 配置中，归档与 CLI 同步。仅聊天记录可以单独清除。</p>
+      </details>
       <button class="outline danger" id="clearAll">清空当前配置的仅聊天记录</button>
     </div>
   </dialog>

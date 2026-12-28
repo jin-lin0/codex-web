@@ -174,7 +174,9 @@ export function setupProjects({select,create,refresh,confirmAction,toast}) {
   }
   $('projectForm').onsubmit = e => { e.preventDefault(); resolve() }
   $('projectForm').oninput = () => { error(); update(); showRecent() }
-  $('projectForm').onfocusin = e => { if (fields().includes(e.target)) focused = e.target }
+  $('projectForm').addEventListener('focusin', e => {
+    if (fields().includes(e.target)) focused = e.target
+  })
   browse.onclick = () => resolve(input)
   $('addDir').onclick = () => { add().focus(); update(); showRecent() }
   $('noProject').onclick = () => { dialog.close(); select(null) }

@@ -2,7 +2,7 @@ import { spawn, execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, sep } from 'node:path'
 import { existsSync, mkdtempSync, realpathSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { WebError, check, profileName, modelName, efforts, verbosity } from './validation.js'
@@ -48,9 +48,8 @@ const allowed = new Set(['initialize', 'thread/start', 'thread/resume', 'thread/
 const sensitive = ['.env*','.codex*','.ssh','.aws','.gnupg','.npmrc','auth.json','credentials.json',
   '*.pem','*.key','*.p12','*.pfx','.kube','.docker','id_rsa','id_ed25519','.netrc','.git-credentials']
 
-// On macOS, a recursive deny glob under a writable root can also block
-// renaming/removing any parent directory (including empty build caches).
-// Resolve existing matches by name only. Do not follow links or read contents.
+// Keep explicit entries for existing files in scoped workspaces, including
+// case variants. Do not follow links or read contents.
 async function protectWorkspace(filesystem,paths) {
   if (process.platform !== 'darwin') return false
   const tests = sensitive.flatMap(pattern=>['-o','-iname',pattern]).slice(1)
@@ -60,37 +59,96 @@ async function protectWorkspace(filesystem,paths) {
     const matches = stdout.split('\0').filter(Boolean)
     if (matches.length>1500) return false
     for (const path of matches) filesystem[path] = 'deny'
-    for (const name of sensitive) filesystem[':workspace_roots'][name] = 'deny'
     return true
   } catch { return false }
 }
 
-async function projectMode(project) {
+// Seatbelt protects all candidate parent directories of a scoped recursive
+// deny glob from unlink/rename. Global literal basenames need no such rule.
+// For wildcard basenames match the separator as a character class so the
+// filename mask applies at every depth without locking unrelated parents.
+function macDenies(names) {
+  const rules={}
+  for (const name of names) {
+    if (!name.includes('*')) rules['/**/'+name]='deny'
+    else {
+      rules['/**[/]'+name]='deny'
+      if (name==='.codex*') rules['/**[/].codex*/**']='deny'
+    }
+  }
+  return rules
+}
+
+// This pattern translation is specific to the installed macOS CLI. Check
+// its actual enforcement with harmless files, once per CLI build, before
+// relying on it. Incompatible versions retain the conservative deny globs.
+const macChecks=new Map()
+async function verifyMacDenies({profile,env}) {
+  const cwd=await mkdtemp(join(env.TMPDIR,'policy-'))
+  try {
+    await mkdir(join(cwd,'nested','.codex-check'),{recursive:true})
+    await mkdir(join(cwd,'nested','.ssh'))
+    const files=['.env.local','sample.pem','test.key','.codex-check/data','.ssh/key','auth.json']
+    for (const file of [...files,'ordinary']) await writeFile(join(cwd,'nested',file),'sample')
+    const rules={':minimal':'read',':root':'deny',':tmpdir':'write',...macDenies(sensitive)}
+    const entries=Object.entries(rules).map(([k,v])=>JSON.stringify(k)+'='+JSON.stringify(v))
+    const name='check-'+randomUUID()
+    await execute('codex-profile',['cli',profile,'sandbox','--disable','hooks','-P',name,
+      '-c','permissions.'+name+'.filesystem={'+entries.join(',')+'}',
+      '--','/bin/sh','-c',
+      'test -r nested/ordinary && test -w nested/ordinary || exit 1\n'+
+      'for f do if test -r "nested/$f" || test -w "nested/$f"; then exit 1; fi; done\n'+
+      'mkdir blank && rmdir blank','check',...files],
+    {cwd,env:{...env,TMPDIR:cwd},timeout:6000,maxBuffer:65536})
+    return true
+  } finally { await rm(cwd,{recursive:true,force:true,maxRetries:3}) }
+}
+
+function supportsMacDenies(tools) {
+  if (process.platform!=='darwin' || !tools?.agent) return false
+  const key=JSON.stringify([tools.agent,tools.env.PATH,tools.env.CODEX_CLI,tools.env.CODEX_BUNDLED_CLI])
+  if (!macChecks.has(key)) macChecks.set(key,verifyMacDenies(tools).catch(()=>false))
+  return macChecks.get(key)
+}
+
+async function projectMode(project,tools) {
   const permissions = 'desk-' + randomUUID()
   const attached = project.paths.length>0
   const enhanced = project.mode==='enhanced'
   const root = project.home
   const filesystem = { ':minimal':'read', ':slash_tmp':'read' }
   const rules = { filesystem, network:{enabled:enhanced} }
+  if (tools) filesystem[':tmpdir']='write'
+  if (attached || enhanced) filesystem[':root']='deny'
   if (attached) {
     // Let Codex supply the standard .git/.agents/.codex safeguards and
     // writable roots. Limit additional reads and use a private tool TMPDIR.
     rules.extends = ':workspace'
-    filesystem[':root'] = 'deny'
-    filesystem[':tmpdir'] = 'write'
     filesystem[':workspace_roots'] = {'.':'write'}
   }
   if (enhanced) {
     // Keep the OS sandbox and its deny rules, even for unattended runs.
-    filesystem[':root']='deny'
-    filesystem[':tmpdir']='write'
     filesystem[root]='write'
     for (const path of protectedHome) filesystem[join(root,path)]='deny'
-    for (const name of protectedNames) filesystem['/**/'+name]='deny'
   }
-  for (const name of sensitive) filesystem[join(root,name)] = 'deny'
-  if (!attached || project.mode==='enhanced' || !(await protectWorkspace(filesystem,project.paths))) {
-    for (const name of sensitive) {
+  const names=enhanced ? [...sensitive,...protectedNames] : sensitive
+  const [nativeMasks,scoped]=await Promise.all([
+    supportsMacDenies(tools),
+    attached && !enhanced && protectWorkspace(filesystem,project.paths)
+  ])
+  if (nativeMasks) {
+    Object.assign(filesystem,macDenies(names))
+    filesystem[join(root,'.codex*','**')]='deny'
+  }
+  // Literal global rules already cover every workspace and the home directory.
+  // Repeating them per root makes the Seatbelt policy costly to compile.
+  for (const name of names) {
+    if (nativeMasks && !name.includes('*')) continue
+    filesystem[join(root,name)]='deny'
+    if (attached && (nativeMasks || scoped)) filesystem[':workspace_roots'][name]='deny'
+  }
+  if (!nativeMasks && !scoped) {
+    for (const name of names) {
       const pattern = name + (['.codex*','.ssh','.aws','.gnupg','.kube','.docker'].includes(name)?'/**':'')
       filesystem['/**/'+pattern] = 'deny'
       if (attached) filesystem[':workspace_roots']['**/'+pattern] = 'deny'
@@ -111,7 +169,9 @@ async function projectMode(project) {
     permissions,
     config: {
       permissions: { [permissions]: rules },
-      shell_environment_policy: { inherit: 'core' }, allow_login_shell: false
+      // zsh here-documents use TMPPREFIX independently of TMPDIR.
+      shell_environment_policy: { inherit:'core', ...(tools && {set:{TMPPREFIX:join(tools.env.TMPDIR,'zsh')}}) },
+      allow_login_shell: false
     }
   }
 }
@@ -145,6 +205,7 @@ export function workspaceGuidance(project, allowAgents) {
 export class CodexRpc {
   #child
   #project
+  #tools
   #disableMcp
   #mcpNames = []
   #nextId = 1
@@ -178,12 +239,13 @@ export class CodexRpc {
     // Keep profile/credential selection entirely in codex-profile, including project mode.
     // Resolve the profile in a neutral directory before starting or resuming a project.
     let temp
-    if (project?.paths.length || project?.mode==='enhanced') {
+    if (project && (project.paths.length || project.mode==='enhanced' || process.platform==='darwin')) {
       temp = mkdtempSync(join(realpathSync(cwd),'tools-'))
       const bins = [dirname(process.execPath)]
       const appleTools = '/Library/Developer/CommandLineTools/usr/bin'
       if (process.platform==='darwin' && existsSync(appleTools+'/git')) bins.push(appleTools)
       env = {...env,TMPDIR:temp,PATH:[...bins, env.PATH].join(':')}
+      this.#tools={profile,env}
     }
     this.#child = spawn('codex-profile', args, { cwd, env,
       stdio: ['pipe', 'pipe', 'ignore'], detached: process.platform !== 'win32' })
@@ -260,10 +322,11 @@ export class CodexRpc {
   }
 
   async initialize() {
-    await this.call('initialize', {
+    const result=await this.call('initialize', {
       clientInfo: { name: 'codex_web', title: 'Codex Web', version: '1.0.0' },
       capabilities: { experimentalApi: true }
     })
+    if (this.#tools) this.#tools.agent=result.userAgent
     this.#write({ method: 'initialized' })
   }
 
@@ -301,7 +364,7 @@ export class CodexRpc {
   async thread(provider, threadId, requestedModel) {
     const project = this.#project
     check(!threadId || project, '仅聊天模式不能打开工具线程。')
-    const mode = project ? await projectMode(project) : {
+    const mode = project ? await projectMode(project,this.#tools) : {
       isolatedDynamicTools: true, dynamicTools: [], environments: [],
       sandbox: 'read-only', approvalPolicy: 'never',
       baseInstructions: 'You are Codex. Answer the user accurately in their language. Use Markdown when helpful.',
@@ -333,7 +396,7 @@ export class CodexRpc {
       const { sandbox, runtimeWorkspaceRoots: roots, activePermissionProfile: active } = response
       const writable=project.paths.slice(1)
       if (enhanced) writable.push(project.home)
-      const confirmed = project.paths.length || enhanced
+      const confirmed = this.#tools
         ? sandbox.type === 'workspaceWrite' && sandbox.writableRoots?.length === writable.length
           && writable.every(path => sandbox.writableRoots.includes(path))
           && sandbox.excludeTmpdirEnvVar === false && sandbox.excludeSlashTmp === true

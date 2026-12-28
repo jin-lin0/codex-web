@@ -51,6 +51,86 @@ test('原生工作区允许 Git、Node 子进程、临时目录和构建缓存�
     assert.doesNotMatch(outputs[3],/protected-fixture/)
   })
 
+for (const mode of ['workspace','ask','enhanced']) {
+  test('macOS '+mode+' 可使用 zsh 多行输入并反复重建项目、附加目录和临时目录中的构建产物',
+    {skip:process.platform!=='darwin',timeout:45000},async t=>{
+      const commands=[
+        `/bin/zsh -fc '[[ "$TMPPREFIX" == "$TMPDIR"/zsh* && -d "$TMPDIR" ]] || exit 10
+cat <<END
+heredoc-ok
+END'`,
+        'node build.cjs'
+      ]
+      const {post,api,app,folder,body,outputs}=await workspace(t,commands)
+      const extra=join(await realpath(app.home),'other project')
+      await mkdir(extra)
+      body.additionalProjectIds=[(await api('project',{path:extra})).project.id]
+      body.mode=mode
+      if (mode==='enhanced') body.enhancedRoute=(await api('defaults',{profile:body.profile,projectId:body.projectId})).connection.route
+      for (const root of [folder,extra]) {
+        await mkdir(join(root,'nested'))
+        for (const name of ['.env.production','private.key','service.pem']) await writeFile(join(root,'nested',name),'fixture-only')
+        await mkdir(join(root,'dist/.vite'),{recursive:true})
+        await writeFile(join(root,'dist/.vite/manifest.json'),'{}')
+      }
+      await writeFile(join(folder,'build.cjs'),`
+        const fs=require('node:fs'), {join}=require('node:path')
+        const temp=fs.mkdtempSync(join(require('node:os').tmpdir(),'render.'))
+        for (const root of ['.', '../other project',temp]) {
+          const out=join(root,'dist')
+          fs.mkdirSync(out,{recursive:true})
+          for (let i=0;i<2;i++) {
+            for (const entry of fs.readdirSync(out)) fs.rmSync(join(out,entry),{recursive:true,force:true})
+            for (const dir of ['.vite','assets']) fs.mkdirSync(join(out,dir))
+            fs.writeFileSync(join(out,'.vite/manifest.json'),'{}')
+            fs.writeFileSync(join(out,'assets/main.js'),'built')
+          }
+          fs.renameSync(out,join(root,'old'))
+          fs.rmSync(join(root,'old'),{recursive:true})
+          const newDir=join(root,'new-dir','deeper')
+          fs.mkdirSync(newDir,{recursive:true})
+          for (const name of ['.env.staging','new.pem','signing.key','auth.json']) {
+            let denied=false
+            try { fs.writeFileSync(join(newDir,name),'sample') } catch(e) { denied=['EPERM','EACCES'].includes(e.code) }
+            if (!denied) throw Error('sensitive file creation allowed')
+          }
+          fs.writeFileSync(join(newDir,'ordinary.env.js'),'ok')
+          fs.rmSync(join(root,'new-dir'),{recursive:true})
+          if (root===temp) continue
+          for (const file of ['.env.production','private.key','service.pem']) {
+            const path=join(root,'nested',file)
+            for(const access of [()=>fs.readFileSync(path),()=>fs.writeFileSync(path,'replaced')]){
+              let denied=false
+              try { access() } catch(e) { denied=['EPERM','EACCES'].includes(e.code) }
+              if(!denied) throw Error('sensitive path was accessible')
+            }
+          }
+        }
+        console.log('rebuild-ok')
+      `)
+      const events=await Array.fromAsync(readEvents((await post('ask',body)).body))
+      assert.equal(events.at(-1).type,'done',JSON.stringify(events.at(-1)))
+      assert.match(outputs[1],/rebuild-ok/,outputs.join('\n'))
+      assert.match(outputs[0],/heredoc-ok/)
+    })
+}
+
+test('macOS 未挂载目录的按需审批仅给私有目录临时写入权限',
+  {skip:process.platform!=='darwin',timeout:30000},async t=>{
+    const commands=[`/bin/zsh -fc 'cat <<END
+private-temp-ok
+END
+print blocked > ./should-not-create || print cwd-protected
+[[ -w /tmp ]] || print tmp-protected'`]
+    const {post,body,outputs}=await workspace(t,commands)
+    delete body.projectId
+    const events=await Array.fromAsync(readEvents((await post('ask',{...body,mode:'ask'})).body))
+    assert.equal(events.at(-1).type,'done')
+    assert.match(outputs[0],/private-temp-ok/)
+    assert.match(outputs[0],/cwd-protected/)
+    assert.match(outputs[0],/tmp-protected/)
+  })
+
 test('按对话获取命令、输出与错误，历史重新打开后仍可查看，归档撤销详情',async t=>{
   const {post,api,body,key}=await workspace(t,['printf "plain-output\\n"; exit 3'])
   const stream=await (await post('ask',body)).text()

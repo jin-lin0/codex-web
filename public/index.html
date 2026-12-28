@@ -27,7 +27,11 @@
             <button class="icon-btn" id="addProject" aria-label="添加项目" title="添加项目"><i data-icon="plus"></i><span>添加项目</span></button>
           </div>
           <div id="projectGroups"></div>
-          <div class="history-head"><h2 id="historyTitle">最近对话</h2><button class="icon-btn" id="reloadHistory" data-icon="refresh" aria-label="刷新会话" title="刷新会话"></button></div>
+          <div class="history-head">
+            <h2 id="historyTitle">最近对话</h2>
+            <button class="icon-btn" id="manageChats" data-icon="archive" aria-label="对话管理" title="对话管理与归档"></button>
+            <button class="icon-btn" id="reloadHistory" data-icon="refresh" aria-label="刷新会话" title="刷新会话"></button>
+          </div>
           <div id="historyList"></div>
           <button class="text-btn" id="moreHistory" hidden>加载更多</button>
         </div>
@@ -177,11 +181,12 @@
     <div class="settings-rail">
       <div class="settings-brand"><img src="/icon.svg" alt="" width="24" height="24">设置</div>
       <div class="settings-tabs" role="tablist" aria-label="设置分类">
-        <button type="button" role="tab" id="openAccount" aria-controls="accountPanel" aria-selected="true"><i data-icon="cube"></i>配置管理</button>
-        <button type="button" role="tab" id="openPolicy" aria-controls="policyPanel" aria-selected="false"><i data-icon="shield"></i>运行策略</button>
-        <button type="button" role="tab" id="openSummary" aria-controls="summaryPanel" aria-selected="false"><i data-icon="compare"></i>交接摘要</button>
-        <button type="button" role="tab" id="openTemplates" aria-controls="templatesPanel" aria-selected="false"><i data-icon="list"></i>快捷模板</button>
-        <button type="button" role="tab" id="openDisplay" aria-controls="displayPanel" aria-selected="false"><i data-icon="sliders"></i>偏好设置</button>
+        <button type="button" role="tab" id="openAccount" aria-controls="accountPanel" aria-selected="true"><i data-icon="cube"></i><span>配置<span>管理</span></span></button>
+        <button type="button" role="tab" id="openPolicy" aria-controls="policyPanel" aria-selected="false"><i data-icon="shield"></i><span><span>运行</span>策略</span></button>
+        <button type="button" role="tab" id="openSummary" aria-controls="summaryPanel" aria-selected="false"><i data-icon="compare"></i><span><span>交接</span>摘要</span></button>
+        <button type="button" role="tab" id="openChats" aria-controls="chatsPanel" aria-selected="false"><i data-icon="archive"></i><span>对话<span>管理</span></span></button>
+        <button type="button" role="tab" id="openTemplates" aria-controls="templatesPanel" aria-selected="false"><i data-icon="list"></i><span><span>快捷</span>模板</span></button>
+        <button type="button" role="tab" id="openDisplay" aria-controls="displayPanel" aria-selected="false"><i data-icon="sliders"></i><span>偏好<span>设置</span></span></button>
       </div>
     </div>
     <div class="dialog-title settings-heading">
@@ -352,6 +357,32 @@
         <button type="submit" form="summaryForm" id="saveSummary" class="primary" disabled>保存摘要设置</button>
       </footer>
     </section>
+    <section id="chatsPanel" class="settings-panel" role="tabpanel" aria-labelledby="openChats" hidden>
+      <div id="chatFilters">
+        <div class="segments" role="group" aria-label="对话状态">
+          <label><input type="radio" name="chatScope" id="activeChats" checked><span>未归档</span></label>
+          <label><input type="radio" name="chatScope" id="archivedChats"><span>已归档</span></label>
+        </div>
+        <label class="chat-profile">配置<select id="chatProfile"></select></label>
+        <button id="reloadChats" class="icon-btn" data-icon="refresh" aria-label="刷新列表" title="刷新列表"></button>
+        <input type="search" id="findChats" autocomplete="off" maxlength="256" aria-label="搜索对话" placeholder="搜索标题或内容">
+      </div>
+      <div id="previewHead" hidden>
+        <button type="button" id="backToChats" class="icon-btn" data-icon="arrow" aria-label="返回列表" title="返回列表"></button>
+        <h3 id="previewTitle"></h3>
+      </div>
+      <p id="chatNotice" role="status"></p>
+      <div id="chatScroll" class="dialog-body settings-scroll">
+        <div id="chatRows"></div>
+        <button class="link-btn" id="loadChats" hidden>加载更多</button>
+      </div>
+      <div id="chatPreview" class="dialog-body settings-scroll" hidden></div>
+      <footer>
+        <label id="checkChats"><input type="checkbox" id="selectChats"><span id="chatCount">全选</span></label>
+        <button class="outline" id="moveChats" disabled>归档</button>
+        <button class="outline danger" id="deleteChats" disabled>删除</button>
+      </footer>
+    </section>
     <section id="templatesPanel" class="settings-panel" role="tabpanel" aria-labelledby="openTemplates" hidden>
       <div id="templateScroll" class="dialog-body settings-scroll">
         <div id="templateBrowse">
@@ -450,7 +481,7 @@
         <p>工作区模式允许读写所选目录。按需审批可以申请其他路径，增强访问允许读取用户目录中的普通文件。沙箱外命令可能访问其他文件和网络。</p>
       </details>
       <details><summary>任务与历史</summary>
-        <p>任务默认在后台运行，停止不会撤销文件改动。记录保存在各 CLI 配置中，归档与 CLI 同步。仅聊天记录可以单独清除。</p>
+        <p>任务默认在后台运行，停止不会撤销文件改动。在「设置 → 对话管理」中可以恢复归档或永久删除对话。</p>
       </details>
       <button class="outline danger" id="clearAll">清空当前配置的仅聊天记录</button>
     </div>

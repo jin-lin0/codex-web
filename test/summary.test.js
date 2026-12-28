@@ -77,6 +77,8 @@ test('全局摘要在切换聊天配置和重启后保持固定，普通追问�
   assert.match(opened.messages.at(-2).handoffNote.text,/历史摘要/)
   assert.equal(opened.messages.at(-2).handoffNote.text,ready.handoffNote.text)
   await connection.api('archiveChat',{profile:'demo',id:demo.id})
+  assert.ok((await stat(file)).isFile())
+  await connection.api('deleteChat',{profile:'demo',id:demo.id,archived:true})
   await assert.rejects(stat(file),{code:'ENOENT'})
 })
 

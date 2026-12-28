@@ -40,7 +40,7 @@ export async function listProfiles({ cwd, env }) {
 }
 
 const allowed = new Set(['initialize', 'thread/start', 'thread/resume', 'thread/turns/list', 'thread/inject_items', 'turn/start', 'turn/steer', 'turn/interrupt',
-  'thread/list', 'thread/search', 'thread/read', 'thread/name/set', 'thread/archive',
+  'thread/list', 'thread/search', 'thread/read', 'thread/name/set', 'thread/archive', 'thread/unarchive', 'thread/delete',
   'modelProvider/list', 'model/list', 'config/batchWrite', 'config/read'])
 
 const sensitive = ['.env*','.codex*','.ssh','.aws','.gnupg','.npmrc','auth.json','credentials.json',
@@ -211,7 +211,7 @@ export class CodexRpc {
     clearTimeout(request.timer)
     if (message.error) {
       // Error payloads can include provider URLs, headers and TOML fragments.
-      if (request.method === 'thread/resume' && /already has an active writer/i.test(message.error.message)) {
+      if (/active writer/i.test(message.error.message) && request.method.startsWith('thread/')) {
         return request.reject(new WebError('此会话正由其他客户端使用，请先退出该会话再重试。',409))
       }
       request.reject(new WebError(request.failure, 502))

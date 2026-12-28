@@ -514,6 +514,51 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #displayForm .option-row > span { display:flex; align-items:center; gap:10px }
 #displayForm .option-row > span .icon { width:16px; color:var(--muted) }
 #displayForm .segments { min-width:198px }
+
+/* Conversation library */
+#chatFilters {
+  display:grid; align-items:center; gap:12px; padding:18px var(--panel-x) 12px;
+  grid-template-columns:auto minmax(0,1fr) auto
+}
+#chatFilters .chat-profile { display:flex; align-items:center; white-space:nowrap; margin-left:auto; max-width:230px }
+#chatProfileButton { min-width:0; flex:1; min-height:38px }
+#findChats { grid-column:1/-1 }
+#chatNotice { padding:0 var(--panel-x) 8px; color:var(--muted); font-size:13px; overflow-wrap:anywhere }
+#chatNotice:empty { display:none }
+#chatNotice.danger, .chat-entry .chat-delete:hover { color:var(--bad) }
+#chatScroll { padding-block:0 14px; gap:8px }
+#chatRows .blank { justify-content:center; padding:40px 0 }
+.chat-entry { display:flex; align-items:center; gap:4px; padding:5px 0; border-bottom:1px solid var(--line) }
+.chat-entry:last-child { border:0 }
+.chat-entry .icon-btn { flex:none }
+.chat-entry .icon-btn svg { width:16px; height:16px }
+#chatsPanel input[type=checkbox] { width:16px; height:16px; flex:none; cursor:pointer; accent-color:var(--accentText) }
+#chatsPanel input[type=checkbox]:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.chat-description { display:grid; flex:1; justify-content:stretch; grid-template-columns:minmax(0,1fr); text-align:left; gap:4px; padding:7px 10px }
+.chat-description span, .chat-description small, #previewTitle { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+.chat-description small { color:var(--muted); font-size:12px }
+.chat-entry:has(input:checked) .chat-description { background:var(--accentSoft); color:var(--accentText) }
+#checkChats, #previewHead { display:flex; gap:8px; align-items:center }
+#checkChats { cursor:pointer }
+#moveChats { margin-left:auto }
+#previewHead { padding:10px var(--panel-x); border-bottom:1px solid var(--line) }
+#previewTitle { font-size:14px; font-weight:550 }
+#backToChats { margin-left:-8px }
+#backToChats svg { transform:rotate(180deg) }
+#chatPreview { gap:0 }
+#chatPreview .body { font-size:14px }
+@media (max-width:540px) {
+  #settings .settings-tabs button { font-size:13px }
+  .settings-tabs button > span > span { display:none }
+  #chatFilters { grid-template-columns:minmax(0,1fr) auto; gap:8px; padding-top:12px }
+  #chatFilters .segments { grid-column:1/-1 }
+  #chatFilters .chat-profile { width:100%; max-width:none }
+  #chatFilters .chat-profile .choice-button { width:auto }
+  .chat-entry { gap:1px }
+  .chat-description { padding-inline:7px }
+  .chat-entry .icon-btn { width:32px }
+  #chatsPanel footer .outline { padding-inline:11px }
+}
 @media (max-width:710px) {
   #settings {
     --panel-x:18px; width:calc(100vw - 18px); max-height:calc(100dvh - 24px); height:min(740px,94dvh);

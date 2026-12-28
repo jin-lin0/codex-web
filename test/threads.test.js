@@ -201,7 +201,7 @@ test('仅聊天恢复超过 40 轮和 10 万字符的问答，无工具，活跃
   assert.equal(text.native,false)
   assert.equal(text.messages.length,146)
   assert.equal((await stat(file)).mode & 0o777,0o600)
-  await api('archiveChat',{profile:chat.profile,id:chat.id})
+  await api('deleteChat',{profile:chat.profile,id:chat.id})
   await assert.rejects(stat(file),{code:'ENOENT'})
   const stale = beginTurn(chat,'已删除的会话')
   assert.match(await (await post('ask',stale.request)).text(),/historyMissing/)

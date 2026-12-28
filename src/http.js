@@ -12,12 +12,12 @@ const assets = new Map([['/', ['index.html', 'text/html']]])
 for (const [type, files] of [
   ['text/css', ['styles.css', 'detail.css']],
   ['text/javascript', ['app.js', 'api.js', 'chat.js', 'composer.js', 'sidebar.js', 'projects.js',
-    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'choices.js', 'rules.js']],
+    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'history.js', 'choices.js', 'rules.js']],
   ['image/svg+xml', ['icon.svg', 'desk.svg']]
 ]) {
   for (const file of files) assets.set('/' + file, [file, type])
 }
-const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','attachChat'])
+const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
 const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'approval', ...historyRoutes])
 
 function json(res, value, status = 200) {
@@ -82,7 +82,9 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
       check(routes.has(action), '不支持此操作。', 404)
       const body = await readJson(req)
       check(body && typeof body === 'object' && !Array.isArray(body))
-      if (historyRoutes.has(action)) return json(res,await desk.history(action,body,control.signal))
+      if (historyRoutes.has(action)) {
+        return json(res,await desk.history(action,body,control.signal,id=>jobs.active(id)))
+      }
       switch (action) {
         case 'profiles':
           fields(body, [])

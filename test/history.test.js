@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import { client, fixture } from './fixture.js'
 
 async function turn(post,body) {
@@ -44,6 +44,12 @@ test('终端创建、网页续聊、终端继续和重新打开都使用同一�
   const key = {profile,id}
   assert.equal((await post('openChat',{profile,id:threadId})).status,404)
   assert.equal((await post('openChat',{...key,profile:'ocean'})).status,404)
+  await api('archiveChat',key)
+  const archive=await api('listChats',{profile,archived:true})
+  assert.deepEqual(archive.items.map(c=>c.id),[id])
+  assert.doesNotMatch(JSON.stringify(archive),/archived_sessions|threadId|rollout-/)
+  await api('restoreChat',key)
+  assert.deepEqual((await api('listChats',{profile})).items.map(c=>c.id),[id])
   const chat = await api('openChat',key)
   assert.equal(chat.messages[0].text,'from-terminal')
   assert.ok(chat.confirmProvider.includes('Loopback'))
@@ -69,6 +75,40 @@ test('终端创建、网页续聊、终端继续和重新打开都使用同一�
   await assert.rejects(stat(join(app.home,'.codex-demo','web-messages')),{code:'ENOENT'})
   await api('archiveChat',key)
   assert.deepEqual((await api('listChats',{profile})).items,[])
+  const archived = {...key,archived:true}
+  const results = await api('listChats',{profile,archived:true,query:'second-terminal-turn'})
+  assert.deepEqual(results.items.map(c=>c.id),[id])
+  assert.equal((await post('deleteChat',key)).status,409)
+  assert.equal((await post('deleteChat',{...archived,profile:'ocean'})).status,404)
+  assert.equal((await post('deleteChat',{...archived,id:threadId})).status,404)
+  assert.equal((await post('deleteChat',{...archived,threadId})).status,400)
+  assert.equal((await post('listChats',{profile,archived:'true'})).status,400)
+  await api('deleteChat',archived)
+  assert.deepEqual((await api('listChats',{profile,archived:true})).items,[])
+  const root=join(app.home,'.codex-demo')
+  assert.equal((await readdir(join(root,'archived_sessions'))).some(f=>f.includes(threadId)),false)
+  await assert.rejects(stat(join(root,'web-threads',id+'.json')),{code:'ENOENT'})
+})
+
+test('仅聊天支持归档、搜索、只读预览和恢复，归档期间不可续聊', async t=>{
+  const app=await fixture()
+  t.after(()=>app.close())
+  const {post,api}=await client(app)
+  const key={profile:'demo',id:randomUUID()}
+  const body={...key,mode:'chat',prompt:'我的测试',route:'',revision:0,model:'',effort:''}
+  await turn(post,body)
+  await api('archiveChat',key)
+  assert.deepEqual((await api('listChats',{profile:'demo'})).items,[])
+  assert.equal((await post('openChat',key)).status,404)
+  assert.match(await (await post('ask',body)).text(),/historyMissing/)
+  const matches=await api('listChats',{profile:'demo',query:'测试',archived:true})
+  assert.deepEqual(matches.items.map(c=>c.id),[key.id])
+  assert.equal((await api('previewChat',{...key,archived:true})).messages[0].text,body.prompt)
+  await api('restoreChat',key)
+  assert.equal((await api('openChat',key)).messages.length,2)
+  assert.equal((await post('deleteChat',{...key,archived:true})).status,404)
+  await api('deleteChat',{...key,native:false})
+  assert.equal((await post('openChat',key)).status,404)
 })
 
 test('仅聊天与原生轮次交错后按顺序展示，只单独保存没有原生轮次的问答',async t=>{
@@ -95,4 +135,45 @@ test('仅聊天与原生轮次交错后按顺序展示，只单独保存没有�
   assert.deepEqual(text.match(/question-\d/g),['question-0','question-2','question-3'])
   assert.doesNotMatch(await readFile(join(root,'web-threads',key.id+'.json'),'utf8'),/question-|收到/)
   assert.equal((await api('listChats',{profile:'demo'})).items.length,1)
+  body.mode='chat'
+  body.prompt='web-only-final-question'
+  await turn(post,body)
+  await api('archiveChat',key)
+  const filter={profile:key.profile,query:body.prompt}
+  assert.deepEqual((await api('listChats',filter)).items,[])
+  assert.deepEqual((await api('listChats',{...filter,archived:true})).items.map(c=>c.id),[key.id])
+  await api('restoreChat',key)
+  assert.equal((await post('deleteChat',{...key,native:false})).status,409)
+  await api('deleteChat',{...key,native:true})
+  await assert.rejects(stat(join(root,'web-messages',key.id+'.json')),{code:'ENOENT'})
+  assert.deepEqual((await api('listChats',{profile:'demo'})).items,[])
+})
+
+test('批量操作只处理选中的同配置对话，逐项报告过期记录，先校验整个请求',async t=>{
+  const app=await fixture()
+  t.after(()=>app.close())
+  const {api,post}=await client(app)
+  const profile='demo'
+  const items=[{id:randomUUID(),native:true},{id:randomUUID(),native:false}]
+  for (const {id,native} of items) {
+    await turn(post,{profile,id,mode:native?'ask':'chat',prompt:'bulk test',route:'',revision:0,model:'',effort:''})
+  }
+  const list=async archived=>(await api('listChats',{profile,archived})).items.map(c=>c.id).sort()
+  const both=items.map(i=>i.id).sort()
+  const request={profile,action:'archiveChat',items,archived:false}
+  assert.equal((await post('batchChats',{...request,items:[...items,items[0]]})).status,400)
+  assert.equal((await post('batchChats',{...request,items:[...items,{...items[1],profile:'ocean'}]})).status,400)
+  assert.equal((await post('batchChats',{...request,action:'restoreChat'})).status,400)
+  assert.deepEqual(await list(false),both)
+  const unknown={id:randomUUID(),native:true}
+  const {results}=await api('batchChats',{...request,items:[items[0],unknown,items[1]]})
+  assert.deepEqual(results.filter(r=>!r.error).map(r=>r.id).sort(),both)
+  assert.match(results[1].error,/不存在/)
+  assert.deepEqual(await list(true),both)
+  assert.deepEqual(await list(false),[])
+  await api('batchChats',{...request,archived:true,action:'restoreChat'})
+  assert.deepEqual(await list(false),both)
+  await api('batchChats',{...request,action:'deleteChat'})
+  assert.deepEqual(await list(false),[])
+  assert.deepEqual(await list(true),[])
 })

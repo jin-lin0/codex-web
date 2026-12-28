@@ -73,8 +73,9 @@ kbd { font-family: inherit; font-size: 11px; white-space: nowrap; letter-spacing
 .history { flex: 1 1 200px; min-height: 60px; display: flex; flex-direction: column; padding: 28px 0 14px }
 .history-head { display:flex; align-items:center; justify-content:space-between; gap:6px }
 .history-head h2 { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-#reloadHistory { width:26px; height:26px }
-#reloadHistory svg { width:14px; height:14px }
+#manageChats { margin-left:auto }
+#manageChats, #reloadHistory { width:26px; height:26px }
+#manageChats svg, #reloadHistory svg { width:14px; height:14px }
 #reloadHistory:disabled svg { animation: turn 1.2s linear infinite }
 #moreHistory { flex:none; font-size:12px; color:var(--muted) }
 aside h2 { font-size: 12px; color: var(--muted); font-weight: 550; padding: 0 10px; line-height: 22px; letter-spacing: .4px }

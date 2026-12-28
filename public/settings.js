@@ -6,6 +6,7 @@ import { $, copyButton, el } from './render.js'
 import { pref, saveView, viewPreferences } from './storage.js'
 import { setTheme } from './sidebar.js'
 import { setupSummaryPanel } from './summary.js'
+import { setupHistoryPanel } from './history.js'
 
 function showValue(select, value, labels) {
   const options = Object.entries(labels).map(([id, label]) => new Option(label, id))
@@ -165,7 +166,7 @@ function setupPolicyPanel(lock, applied) {
   return {reset,open}
 }
 
-export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, templates) {
+export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, templates, historyActions) {
   const dialog = $('settings')
   const select = $('configProfile')
   const provider = $('configProvider')
@@ -344,6 +345,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
   orientation()
   const display=setupDisplayPanel()
   const summary=setupSummaryPanel(lock)
+  const history=setupHistoryPanel(lock,historyActions)
   const strategy=setupPolicyPanel(lock,profile=>{ if (profile===active) reloadDefaults() })
   let page,locked=false
   function lock(value) {
@@ -370,6 +372,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
       if (policy) strategy.open(select.value)
       else if (!creating && !loading && !current) load()
     } else if (tab===$('openSummary')) summary.open()
+    else if (tab===$('openChats')) history.open(Array.from(select.options,o=>o.value),select.value)
   }
   for (const tab of tabs) tab.onclick=()=>navigate(tab)
   navigation.onkeydown=event=>{
@@ -569,11 +572,14 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
       changed()
     }
   }
-  dialog.oncancel = e => { if (saving || locked || templates.cancelEdit()) e.preventDefault() }
+  dialog.oncancel = e => {
+    if (saving || locked || (page===$('openChats') && history.back()) || templates.cancelEdit()) e.preventDefault()
+  }
   dialog.onclose = () => {
     if (!dialog.open) {
       editingProfile=null
       summary.reset()
+      history.reset()
       strategy.reset()
       reset()
     }

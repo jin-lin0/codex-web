@@ -13,7 +13,7 @@ import { conversationRoute, History, readNative, textHistory, priorMessages } fr
 import { Details } from './details.js'
 import { Projects } from './projects.js'
 import { defaultMode, providerNote } from '../public/rules.js'
-import { check, fields, chatId, profileName, settingsChanges, validateChat, WebError } from './validation.js'
+import { check, fields, chatId, profileName, settingsChanges, validateChat, WebError, publicError } from './validation.js'
 
 const maxLive = 6
 const idleMs = 20 * 60 * 1000
@@ -273,6 +273,7 @@ export class Desk {
   async ask(body, signal, emit, onPolicy = ()=>{}) {
     validateChat(body,256000)
     const { profile, id, model, effort, revision, route, projectId, additionalProjectIds: additional = [] } = body
+    check(!this.#historyBusy.has(id),'该对话正在使用，请稍后重试。',409)
     await this.#verify(profile)
     const home = profileHome(profile, this.#options.env)
     const mode = body.mode ?? defaultMode(projectId)
@@ -286,6 +287,7 @@ export class Desk {
     await checkThreadHome(home)
     const stamp = await profileStamp(home)
     const saved = await readThread(home,id)
+    check(!saved?.archived,'会话已归档，请先恢复。',409,'historyMissing')
     const {policy,version:policyVersion} = await readPolicy(home,profile)
     validateChat(body,policy.promptLimit)
     onPolicy(policy)
@@ -469,32 +471,63 @@ export class Desk {
     }
   }
 
-  async history(action,body,signal) {
-    const {profile,id} = body
-    if (action !== 'listChats') chatId(id)
-    else fields(body,['profile','cursor','query'])
+  async history(action,body,signal,active) {
+    const {profile} = body
+    const batch = action === 'batchChats'
+    if (batch) {
+      fields(body,['profile','action','archived','items'])
+      check(typeof body.archived === 'boolean' && [body.archived ? 'restoreChat' : 'archiveChat','deleteChat'].includes(body.action))
+      check(Array.isArray(body.items) && body.items.length > 0 && body.items.length <= 60)
+      const ids = new Set()
+      for (const item of body.items) {
+        fields(item,['id','native'])
+        chatId(item.id)
+        check(!ids.has(item.id) && typeof item.native === 'boolean')
+        ids.add(item.id)
+      }
+    } else if (action !== 'listChats') chatId(body.id)
+    else fields(body,['profile','cursor','query','archived'])
     await this.#verify(profile)
     const home = profileHome(profile,this.#options.env)
     await checkThreadHome(home)
     check(!signal.aborted && !this.#writing.has(profile) && this.#settings.size < 8,'服务忙，请稍后重试。',409)
-    const session = this.#sessions.get(id)
-    check(!session || session.profile === profile, '对话与配置不匹配。', 409)
-    check(!session?.busy && !this.#historyBusy.has(id),'对话正在使用，请稍后重试。',409)
-    if (session) this.forget(id)
     const rpc = new CodexRpc(profile,this.#options,null,true)
     this.#settings.add(rpc)
-    if (id) this.#historyBusy.add(id)
+    const perform = async (method,params) => {
+      const {id} = params
+      const session = this.#sessions.get(id)
+      check(!session || session.profile === profile, '对话与配置不匹配。', 409)
+      check(!active(id) && !session?.busy && !this.#historyBusy.has(id),'对话正在使用，请稍后重试。',409)
+      if (session && method !== 'previewChat') this.forget(id)
+      if (id) this.#historyBusy.add(id)
+      try {
+        const result = await this.#history.action(method,rpc,home,params,this.#projects,this.details.capture(profile,id))
+        if (method==='archiveChat' || method==='deleteChat') this.details.forget(profile,id)
+        if (method==='listChats') for (const item of result.items) if (active(item.id)) item.busy=true
+        return result
+      } finally { this.#historyBusy.delete(id) }
+    }
     const abort = () => rpc.close()
-    signal.addEventListener('abort',abort,{once:true})
+    // Once a mutation starts, finish its entire handoff chain even if the tab closes.
+    if (!batch && !['archiveChat','restoreChat','deleteChat'].includes(action)) signal.addEventListener('abort',abort,{once:true})
     try {
       await rpc.initialize()
-      const result = await this.#history.action(action,rpc,home,body,this.#projects,this.details.capture(profile,id))
-      if (action==='archiveChat') this.details.forget(profile,id)
-      return result
+      check(!signal.aborted,'请求已取消。',409)
+      if (!batch) return await perform(action,body)
+      const results=[]
+      for (const item of body.items) {
+        if (signal.aborted) break
+        const params={profile,...item}
+        if (body.action==='deleteChat') params.archived=body.archived
+        try {
+          await perform(body.action,params)
+          results.push({id:item.id})
+        } catch (error) { results.push({id:item.id,error:publicError(error)}) }
+      }
+      return {results}
     } finally {
       signal.removeEventListener('abort',abort)
       this.#settings.delete(rpc)
-      this.#historyBusy.delete(id)
       rpc.close()
     }
   }

@@ -77,7 +77,7 @@ function messagesFor(turn, cwd, capture) {
   return [{role:'user',text:users.join('\n')},answer]
 }
 
-async function transcript(rpc, thread, blocks, previous = [], omitTurn, notes = {}, capture) {
+async function transcript(rpc, thread, blocks, previous = [], omitTurn, notes = {}, capture, includeNotes = !!capture) {
   const messages = []
   const extra = new Map(blocks.map(b => [b.after,b.messages]))
   function append(after) {
@@ -102,7 +102,7 @@ async function transcript(rpc, thread, blocks, previous = [], omitTurn, notes = 
         if (boundary && items.length) {
           items[0].handoff = true
           const note = notes[segment.id]
-          if (note) items[0].handoffNote = {...note, text:capture ? await nativeHandoff(segment).catch(()=>null) : undefined}
+          if (note) items[0].handoffNote = {...note, text:includeNotes ? await nativeHandoff(segment).catch(()=>null) : undefined}
           boundary = false
         }
         messages.push(...items)
@@ -116,18 +116,52 @@ async function transcript(rpc, thread, blocks, previous = [], omitTurn, notes = 
   return {messages,last}
 }
 
-export async function readNative(rpc,home,threadId,provider) {
+export async function readNative(rpc,home,threadId,provider,archived = false) {
   const {thread} = await rpc.call('thread/read',{threadId,includeTurns:false},'找不到原生会话，请刷新列表。')
-  check(thread.id === threadId && !thread.ephemeral && !thread.parentThreadId,'会话不匹配。',409)
-  await checkThreadPath(home,thread)
+  check(thread.id === threadId && !thread.ephemeral && !thread.parentThreadId && !thread.attachedToThreadId,'会话不匹配。',409)
+  await checkThreadPath(home,thread,archived)
   if (provider) check(provider === thread.modelProvider,'原生会话的服务商已改变，请检查配置。',409,'routeChanged')
   return thread
 }
 
-async function segments(rpc,home,record,provider) {
+async function segments(rpc,home,record,provider,archived = false) {
   const earlier = []
-  for (const id of record?.previous || []) earlier.push(await readNative(rpc,home,id,provider))
+  for (const id of record?.previous || []) earlier.push(await readNative(rpc,home,id,provider,archived))
   return earlier
+}
+
+// Validate the entire handoff chain before changing it. Keep the latest
+// segment visible until the older ones have all been processed.
+async function changeHistory(action,rpc,home,record,thread,archived) {
+  const deleting = action === 'deleteChat'
+  if (!thread) {
+    if (deleting) return removeThread(home,record.id)
+    return writeIndex(home,{...record,archived:!archived})
+  }
+  const earlier = await segments(rpc,home,record,thread.modelProvider,archived)
+  const move = archived ? 'thread/unarchive' : 'thread/archive'
+  const moved = []
+  try {
+    for (const {id:threadId} of [...earlier,thread]) {
+      if (deleting) {
+        await rpc.call('thread/delete',{threadId},'删除失败，请检查 CLI 版本或会话是否被占用。')
+      } else {
+        await rpc.call(move,{threadId},archived ? '恢复对话失败。' : '归档对话失败。')
+      }
+      moved.push(threadId)
+    }
+  } catch (error) {
+    if (deleting && moved.length) {
+      // Permanent deletes cannot be rolled back. Retry only the remaining IDs.
+      await writeIndex(home,{...record,previous:record.previous.slice(moved.length)})
+      check(false,'部分交接记录已删除，请重试以删除剩余记录。',409)
+    }
+    for (const threadId of moved.reverse()) {
+      await rpc.call(archived ? 'thread/archive' : 'thread/unarchive',{threadId},'部分记录未能还原，请检查 CLI 会话。')
+    }
+    throw error
+  }
+  if (deleting && record) await removeThread(home,record.id)
 }
 
 export async function priorMessages(rpc,home,record,omitTurn,capture) {
@@ -166,11 +200,12 @@ export class History {
   constructor(sessions) { this.#sessions = sessions }
 
   async list(rpc,home,body) {
-    fields(body,['profile','cursor','query'])
-    const {profile,cursor,query} = body
+    fields(body,['profile','cursor','query','archived'])
+    const {profile,cursor,query,archived=false} = body
+    check(typeof archived === 'boolean')
     check(cursor === undefined || typeof cursor === 'string' && cursor.length < 4096)
     check(query === undefined || typeof query === 'string' && query.length <= 256)
-    const params = {limit:60,sortKey:'updated_at',archived:false,sourceKinds,cursor}
+    const params = {limit:60,sortKey:'updated_at',archived,sourceKinds,cursor}
     const page = query
       ? await rpc.call('thread/search',{...params,searchTerm:query},'无法搜索原生会话。')
       : await rpc.call('thread/list',{...params,modelProviders:[]},'无法读取原生会话列表。')
@@ -192,7 +227,7 @@ export class History {
       if (!record && (active.has(thread.id) || !thread.preview && !thread.name)) continue
       try {
         chatId(thread.id)
-        await checkThreadPath(home,thread)
+        await checkThreadPath(home,thread,archived)
       } catch { continue }
       const item = summarize(record,thread,profile)
       if (!record) this.#listed.set(profile+':'+item.id,thread.id)
@@ -200,13 +235,15 @@ export class History {
     }
     if (!cursor) {
       for (const record of records) {
-        if (record.threadId || record.archived) continue
+        // A mixed chat can contain text-only turns absent from the CLI index.
+        if (record.threadId ? (!query || !record.hasText || seen.has(record.id)) : !!record.archived !== archived) continue
         if (query) {
           const blocks = await supplements(home,record)
           if (!blocks.some(b=>b.messages.some(m=>m.text.toLowerCase().includes(query.toLowerCase())))
             && !record.name?.toLowerCase().includes(query.toLowerCase())) continue
         }
-        items.push(summarize(record,null,profile))
+        const thread = record.threadId ? await readNative(rpc,home,record.threadId,undefined,archived).catch(()=>null) : null
+        if (!record.threadId || thread) items.push(summarize(record,thread,profile))
       }
     }
     return {items,nextCursor:page.nextCursor}
@@ -216,12 +253,17 @@ export class History {
     if (action === 'listChats') return this.list(rpc,home,body)
     const {id,profile} = body
     chatId(id)
-    fields(body,['profile','id',...(action==='renameChat' ? ['name'] : action==='attachChat' ? ['route'] : [])])
+    const options = {renameChat:['name'],attachChat:['route'],previewChat:['archived'],deleteChat:['archived','native'],
+      archiveChat:['native'],restoreChat:['native']}
+    fields(body,['profile','id',...(options[action] || [])])
+    check(body.archived === undefined || typeof body.archived === 'boolean')
+    const archived = action === 'restoreChat' || body.archived === true
     const record = await readThread(home,id)
     const key = profile+':'+id
     const threadId = record ? record.threadId : this.#listed.get(key)
-    check((record || threadId) && !record?.archived,'会话不存在，请刷新列表。',404)
-    const thread = threadId ? await readNative(rpc,home,threadId) : null
+    check(threadId || (record && !!record.archived === archived),'会话不存在，请刷新列表。',404)
+    check(body.native === undefined || body.native === !!threadId,'会话类型已变更，请刷新后重试。',409)
+    const thread = threadId ? await readNative(rpc,home,threadId,undefined,archived) : null
     if (action === 'renameChat') {
       const {name} = body
       check(typeof name === 'string' && name.trim() && name.length <= 80 && !/[\x00-\x1f]/.test(name))
@@ -229,19 +271,19 @@ export class History {
       else await writeIndex(home,{...record,name})
       return {ok:true}
     }
-    if (action === 'archiveChat') {
-      if (thread) {
-        for (const earlier of await segments(rpc,home,record,thread.modelProvider)) {
-          await rpc.call('thread/archive',{threadId:earlier.id},'无法归档前一段会话。')
-        }
-        await rpc.call('thread/archive',{threadId},'原生会话归档失败。')
-        this.#listed.delete(key)
-      } else await removeThread(home,id)
+    if (['archiveChat','restoreChat','deleteChat'].includes(action)) {
+      await changeHistory(action,rpc,home,record,thread,archived)
+      this.#listed.delete(key)
       return {ok:true}
     }
 
     const blocks = await supplements(home,record)
-    const {messages,last} = thread ? await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider),undefined,record?.handoffNotes,capture) : {messages:blocks.flatMap(b=>b.messages)}
+    const preview = action === 'previewChat'
+    const {messages,last} = thread
+      ? await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider,archived),
+          undefined,record?.handoffNotes,preview ? undefined : capture,true)
+      : {messages:blocks.flatMap(b=>b.messages)}
+    if (preview) return {messages:messages.map(({role,text,handoff,handoffNote,stopped})=>({role,text,handoff,handoffNote,stopped}))}
     const chat = {...summarize(record,thread,profile),messages,model:'',effort:'',
       revision:record?.revision ?? messages.length/2,route:record?.route,stats:record?.stats}
     if (record?.stats && messages.at(-1)?.role === 'assistant' && (!last || last.id === record.turnId)) {

@@ -92,11 +92,13 @@ function showActions(chat,trigger,actions) {
   menu=el('div','chat-actions')
   menu.setAttribute('role','menu')
   menu.setAttribute('aria-label','对话操作')
-  const label=chat.native?'归档对话':'删除对话'
   const rename=button('edit','重命名',()=>{dismissMenu(); actions.rename(chat)},'重命名')
-  const remove=button(chat.native?'archive':'trash',label,()=>{dismissMenu(); actions.remove(chat)},label)
+  const archive=button('archive','归档对话',()=>{dismissMenu(); actions.remove(chat,'archiveChat')},'归档对话')
+  const remove=button('trash','删除对话',()=>{dismissMenu(); actions.remove(chat,'deleteChat')},'删除对话')
   remove.className='danger'
-  menu.append(rename,remove)
+  menu.append(rename)
+  if (chat.stored) menu.append(archive)
+  menu.append(remove)
   for (const item of menu.children) item.setAttribute('role','menuitem')
   $('sidebar').append(menu)
   const rect=trigger.getBoundingClientRect()
@@ -112,7 +114,9 @@ function showActions(chat,trigger,actions) {
     }
     if (e.key==='ArrowDown'||e.key==='ArrowUp') {
       e.preventDefault()
-      ;(document.activeElement===rename?remove:rename).focus()
+      const items=Array.from(menu.children)
+      const index=items.indexOf(document.activeElement)
+      items[(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
     }
   }
   rename.focus({preventScroll:true})

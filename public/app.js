@@ -120,14 +120,43 @@ function confirmAction(title, description, fn, name, label) {
   if (name !== undefined) $('newName').select()
 }
 
-async function remove(chat) {
-  if (chat.stored) await api('archiveChat',handle(chat))
-  if (chat.messages.length && !chat.stored) await api('forget',handle(chat)).catch(()=>{})
-  drafts.delete(chat.id)
-  chats = chats.filter(c=>c!==chat)
-  saveOptions(chat,true)
-  if (chat === current) create({discard:true})
+function confirmChats(action,items,run) {
+  if (action==='restoreChat') return run()
+  const target = items.length===1 ? '「'+nameOf(items[0])+'」' : '选中的 '+items.length+' 个对话'
+  const scope = items[0].profile+' · '
+  if (action==='archiveChat') {
+    return confirmAction('归档对话',scope+'归档'+target+'？可在对话管理中恢复。',run,undefined,'归档')
+  }
+  const detail = items.some(c=>c.native) ? '关联的 CLI 线程、交接记录和摘要也会删除。' : ''
+  confirmAction('永久删除对话',scope+'永久删除'+target+'？'+detail+'此操作无法撤销。',run)
+}
+
+function historyChanged(action,items) {
+  const profile=items[0].profile
+  if (action==='restoreChat') {
+    if (profile===current.profile) loadHistory()
+    return
+  }
+  if (profile===current.profile) listing?.abort()
+  const ids=new Set(items.map(c=>c.id))
+  const affected=chat=>chat?.profile===profile && ids.has(chat.id)
+  if (action==='deleteChat') {
+    for (const chat of items) {
+      drafts.delete(chat.id)
+      saveOptions(chat,true)
+    }
+  } else if (affected(current) && composer.text) drafts.set(current.id,composer.text)
+  if (affected(selected)) selected=null
+  chats=chats.filter(c=>!affected(c))
+  if (affected(current)) create({discard:true})
   else renderHistory()
+}
+
+async function remove(chat,action='deleteChat') {
+  if (jobs.has(chat.id)) throw new Error('对话正在运行，请先停止。')
+  if (chat.stored) await api(action,{...handle(chat),native:!!chat.native})
+  else if (chat.messages.length) await api('forget',handle(chat))
+  historyChanged(action,[chat])
 }
 
 function renderTitle() {
@@ -443,7 +472,7 @@ document.querySelectorAll('[data-icon]').forEach(n => n.append(icon(n.dataset.ic
 setupChoices()
 document.querySelectorAll('dialog .close').forEach(n => n.onclick = () => n.closest('dialog').close())
 const templates = setupTemplates(renderControls)
-const openSettings = setupSettings(toast, refresh, chooseProfile, () => composer.reloadDefaults(),templates)
+const openSettings = setupSettings(toast, refresh, chooseProfile, () => composer.reloadDefaults(),templates,{confirmChats,historyChanged})
 const projects = setupProjects({
   select:chooseProject, toast, confirmAction,
   create(project) {
@@ -519,10 +548,12 @@ const sidebar = setupSidebar({
   editProject:item=>projects.open(null,item),
   projectChat:item=>projects.start(item),
   rename: renameChat,
-  remove: chat => chat.native
-    ? confirmAction('归档对话','将「'+nameOf(chat)+'」移至 CLI 归档。',()=>remove(chat),undefined,'归档')
-    : confirmAction('删除对话','将删除「'+nameOf(chat)+'」及其仅聊天记录。',()=>remove(chat))
+  remove: (chat,action) => confirmChats(action,[chat],()=>remove(chat,action))
 })
+$('manageChats').onclick = () => {
+  composer.closeMenus()
+  openSettings(profiles,current.profile,'openChats',current)
+}
 $('reloadHistory').onclick = async () => {
   $('reloadHistory').disabled = true
   await projects.load().catch(e=>toast(e.message))

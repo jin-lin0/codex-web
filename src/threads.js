@@ -33,8 +33,8 @@ export async function checkThreadHome(home) {
   }
 }
 
-export async function checkThreadPath(home, thread) {
-  const root = join(await realpath(home), 'sessions')
+export async function checkThreadPath(home, thread, archived = false) {
+  const root = join(await realpath(home), archived ? 'archived_sessions' : 'sessions')
   const path = thread.path
   check(typeof path === 'string' && resolve(path) === path && path.startsWith(root + sep),
     '原生会话不在当前配置目录中。', 409)
@@ -186,7 +186,7 @@ export function saveCheckpoint(home,id,checkpoint) {
 }
 
 export async function removeThread(home, id) {
-  for (const folder of ['web-threads','web-messages','web-summaries']) {
+  for (const folder of ['web-messages','web-summaries','web-threads']) {
     const path = await fileFor(home, id, false, folder)
     if (path) await rm(path, {force:true})
   }

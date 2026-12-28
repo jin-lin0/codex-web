@@ -71,9 +71,15 @@ export class Desk {
     const session = this.#sessions.get(body.id)
     const approvals = session?.approvals
     check(approvals, '此审批已失效。', 409)
-    if (body.decision === 'accept' || body.decision === 'acceptOutside') {
+    if (['accept','acceptOutside','acceptSensitive'].includes(body.decision)) {
       await this.#workspace(session.projectId, session.additional)
-      check(this.#sessions.get(body.id)?.approvals === approvals, '此审批已失效。', 409)
+      if (body.decision==='acceptSensitive') {
+        const home=profileHome(session.profile,this.#options.env)
+        const {policy}=await readPolicy(home,session.profile)
+        check(policy.sensitiveFiles==='ask' && !policy.workspaceOnly,'敏感文件审批已关闭。',409)
+        check(session.stamp && await profileStamp(home)===session.stamp,'无法确认服务商配置未变化，请拒绝并重新发送。',409)
+      }
+      check(this.#sessions.get(body.id)?.approvals === approvals && !session.interrupting, '此审批已失效。', 409)
     }
     approvals.decide(body.requestId, body.decision)
     return { ok: true }
@@ -270,7 +276,7 @@ export class Desk {
     }
   }
 
-  async ask(body, signal, emit, onPolicy = ()=>{}) {
+  async ask(body, signal, emit, onPolicy = ()=>{}, goal = null) {
     validateChat(body,256000)
     const { profile, id, model, effort, revision, route, projectId, additionalProjectIds: additional = [] } = body
     check(!this.#historyBusy.has(id),'该对话正在使用，请稍后重试。',409)
@@ -291,13 +297,20 @@ export class Desk {
     const {policy,version:policyVersion} = await readPolicy(home,profile)
     validateChat(body,policy.promptLimit)
     onPolicy(policy)
-    if (project) project.nativeApproval = !!project.paths.length && !policy.workspaceOnly
+    if (project) {
+      project.nativeApproval = mode!=='enhanced' && !!project.paths.length && !policy.workspaceOnly
+      project.sensitiveFiles = mode==='enhanced' ? policy.sensitiveFiles : 'deny'
+    }
     check(!policy.workspaceOnly || ['workspace','chat'].includes(mode),'此配置只允许工作区模式或仅聊天。',409)
     if (saved?.project !== undefined) check(saved.project?.id === projectId,routeNotice,409,'routeChanged')
     check(!signal.aborted, '已停止。')
     check(!this.#writing.has(profile), '正在更新配置，请稍后重试。', 409)
     const callsKey = project ? 'nativeCalls' : 'textCalls'
     const rotate = !!saved && (body.handoff || shouldRotate(policy, saved.stats?.[callsKey] ?? 0))
+    if (project) {
+      project.sensitiveTool = saved?.threadId && !rotate ? !!saved.sensitiveTool :
+        project.paths.length>0 && project.sensitiveFiles==='ask'
+    }
     let session = this.#sessions.get(id)
     check(!session?.busy && !this.#historyBusy.has(id), '该对话正在使用，请稍后重试。', 409)
     check(!session || session.projectId === projectId, '请新建对话以切换项目。', 409)
@@ -329,6 +342,9 @@ export class Desk {
     session.handoffNote = null
     session.shortContext = rotate || saved?.shortText
     const stats = session.stats = newStats(saved?.stats,policy,rotate)
+    session.goalAnswer=null
+    session.goalStep=goal?.step
+    if (goal) stats.goal=goal.status()
     stats.nativeCalls = saved?.stats?.nativeCalls ?? 0
     stats.textCalls = saved?.stats?.textCalls ?? 0
     stats.calls = rotate ? 0 : stats[callsKey]
@@ -368,7 +384,10 @@ export class Desk {
             '原生会话已有更新，请从侧栏重新打开后继续。',409,'historyChanged')
         } else if (saved) {
           if (rotate || saved.shortText || saved.previous?.length) {
-            if (saved.threadId) previousName = (await readNative(rpc,home,saved.threadId,defaultProvider)).name
+            if (saved.threadId) {
+              const prior = await readNative(rpc,home,saved.threadId,defaultProvider)
+              previousName = prior.name || (goal ? prior.preview?.trim().slice(0,80) : undefined)
+            }
             const messages = await priorMessages(rpc,home,saved)
             const result = await summarize({options:this.#options,home,record:saved,messages,rotate,signal,emit,
               available:name=>!this.#stopped && !this.#writing.has(name) && this.#sessions.get(id)===session})
@@ -386,14 +405,19 @@ export class Desk {
         session.providerRoute = provider.route
         session.info.mode = mode
         session.info.providerName = provider.name + ' (' + providerNote(provider) + ')'
+        if (project) project.providerName=session.info.providerName
         check(provider.id === session.info.provider, '当前服务商与所选配置不一致，请检查配置。', 502)
         // Keep the CLI's own developer instructions. Apply web constraints as
         // visible, profile-scoped guidance before the user's first request.
         const changedScope = !resume || saved.mode !== mode || saved.additional?.join() !== additional.join()
+          || saved.sensitiveFiles !== project?.sensitiveFiles
           || saved.agents !== policy.allowAgents || saved.nativeApproval !== project?.nativeApproval
         const instructions = []
         if (!resume && policy.initial.trim()) instructions.push(policy.initial.trim())
         if (project && changedScope) instructions.push(workspaceGuidance(project,policy.allowAgents))
+        if (project?.sensitiveFiles==='ask' && !project.sensitiveTool && project.paths.length) {
+          emit({type:'warning',message:'当前线程未注册敏感文件审批工具。交接到新线程后可用，当前仍直接拒绝。'})
+        }
         if (instructions.length) await rpc.injectHistory(session.threadId,[{role:'user',text:instructions.join('\n')}])
         if (resume) {
           if (saved.pending) {
@@ -423,13 +447,18 @@ export class Desk {
       if (!fresh && route !== session.route) throw new WebError(routeNotice, 409, 'routeChanged')
       if (workspace) await this.#workspace(projectId, additional)
       check(!signal.aborted && this.#sessions.get(id) === session, '已停止。')
+      if (goal) {
+        await rpc.injectHistory(session.threadId,[{role:'user',text:goal.instructions(rotate)}])
+        check(!signal.aborted,'已停止。')
+      }
       const options = { model: model || session.info.model, effort: effort || session.info.effort }
-      emit({ type: 'ready', ...session.info, ...options,native:!!session.record?.threadId,
+      emit({ type: 'ready', ...session.info, ...options,native:!!session.record?.threadId,sensitiveTool:!!session.record?.sensitiveTool,
         route: session.route, resumed: !!restored, restored, rotated:!!rotate, handoffNote:session.handoffNote, stats:{...stats},project:session.projectRef })
       const usage = await runTurn(session, body.prompt, options, emit, () => {
         if (project) checkpoint = bindThread(home,id,session).catch(()=>false)
       })
       await checkpoint
+      if (goal) stats.goal=goal.finish(session.goalAnswer,session.interrupted || signal.aborted)
       session.lastOptions = options
       stats[callsKey] = stats.calls
       if (project) stats.nativeTotal = session.cliTotal
@@ -442,6 +471,7 @@ export class Desk {
           stored = true
         } else stored = !!saved
       } catch {
+        if (goal) stats.goal=goal.status('error')
         emit({type:'warning',message:'对话记录未完整保存，请在刷新前复制重要内容。'})
       }
       if (this.#sessions.get(id) !== session) return
@@ -457,6 +487,7 @@ export class Desk {
     } catch (error) {
       await checkpoint
       if (project && checkpoint && session.record?.threadId === session.threadId) {
+        if (goal) stats.goal=goal.status(signal.aborted?'stopped':'error')
         stats.nativeCalls = stats.calls
         stats.nativeTotal = session.cliTotal
         await writeIndex(home,{...session.record,stats}).catch(()=>{

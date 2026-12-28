@@ -184,6 +184,7 @@ function renderSession() {
   $('title').setAttribute('aria-label',($('title').disabled?'':'重命名对话 · ')+$('title').textContent)
   $('projectCrumb').disabled=!!job
   const parts = []
+  if (job?.goal) parts.push('目标执行中 · 续做 '+job.goal.used+'/'+job.goal.limit)
   if (stats) {
     if (stats.segment > 1) parts.push('第 ' + stats.segment + ' 段')
     if (stats.context != null) parts.push('上下文 ' + stats.context + '%')
@@ -331,6 +332,7 @@ function chooseProfile(profile, connectionChanged = false) {
     selected = null
     $('search').value = ''
     current.profile = profile
+    delete current.goalLimit
     current.enhancedRoute = undefined
     current.model = current.effort = ''
     if (drafts.has(current.id)) drafts.set(current.id, composer.text)
@@ -408,6 +410,7 @@ async function send(retry = false) {
     return composer.confirmEnhanced(() => send(retry))
   }
   if (chat.loading) return
+  if (chat.goalLimit && !$('goalLimit').reportValidity()) return
   const turn = beginTurn(chat, prompt, retry)
   jobs.set(chat.id, turn)
   if (!retry) {

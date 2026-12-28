@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { Goal } from './goal.js'
 import { validateChat, check, chatId, fields, profileName, publicError, WebError } from './validation.js'
 
 // A job owns the CLI run. HTTP streams subscribe to a bounded projection of the
@@ -11,6 +12,7 @@ class Job {
     this.listeners = new Set()
     this.queue = []
     this.automatic = false
+    this.goal = body.goalLimit ? new Goal(body.prompt,body.goalLimit) : null
     this.reset()
   }
   reset() {
@@ -35,14 +37,15 @@ class Job {
       case 'usage': this.usage = event; break
       case 'approval': this.pending.set(event.requestId,event); break
       case 'resolved': this.pending.delete(event.requestId); break
-      case 'steered': this.steers.push(event.text); break
+      case 'steered': this.steers.push(event.text); this.goal?.update(event.text); break
     }
     for (const send of this.listeners) send(event)
   }
   summary() {
     const {profile,id,prompt,model,effort,mode,revision,route} = this.body
     return {id,profile,model,effort,revision,route,mode,runId:this.runId,
-      name:prompt.trim().slice(0,55),project:this.ready?.project,updated:this.since}
+      name:(this.goal?.objective ?? prompt).trim().slice(0,55),project:this.ready?.project,updated:this.since,
+      goal:this.goal?.status(),goalStep:this.goal?.step}
   }
   replay(send, prior) {
     send({type:'snapshot',...this.summary(),prompt:this.body.prompt,prior,steers:this.steers,queue:this.queue})
@@ -141,22 +144,28 @@ export class Jobs {
         },policy=>{
           job.policy = policy
           if (!policy.background && !job.listeners.size) job.controller.abort()
-        })
+        },job.goal)
         check(end,'任务连接已关闭。',409)
-        // Explicit queued messages take precedence. A model cannot trigger
-        // an unbounded chain of new jobs with handoff markers.
-        const automatic = end.continueTask && !job.automatic && !job.queue.length
+        // A goal may span many CLI threads. Ordinary requests retain the single
+        // follow-up guard. Only an explicit Web request can create a goal.
+        const continuing = job.goal && ['continue','review'].includes(end.stats.goal.state)
+        const automatic = !job.queue.length && (continuing || (end.continueTask && !job.automatic))
         if ((!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
           job.publish({...end,unsent:job.queue.map(item=>item.text)})
           break
         }
-        const text = automatic
+        if (!continuing) job.goal=null
+        if (job.goal) job.goal.step=automatic ? (job.goal.review?'review':'continue') : undefined
+        const text = job.goal?.step ? job.goal.next() : automatic
           ? '【网页自动交接】请核对工作区和交接摘要，继续本次尚未完成的工作，避免重复执行已完成的操作。'
           : job.queue.shift().text
+        if (!automatic) job.goal?.update(text)
+        const goalHandoff = continuing && job.policy.auto && end.stats.calls >= job.policy.prepare
         job.automatic = automatic
-        job.body = {...job.body,prompt:text,revision:end.revision,route:job.ready.route,handoff:!!end.continueTask}
+        job.body = {...job.body,prompt:text,revision:end.revision,route:job.ready.route,
+          goalLimit:job.goal?.limit,handoff:!!(goalHandoff || end.continueTask)}
         job.reset()
-        job.publish({type:'next',end,prompt:text,queue:job.queue})
+        job.publish({type:'next',end,prompt:text,queue:job.queue,goal:job.goal?.status(),goalStep:job.goal?.step})
       }
     } catch (error) {
       if (!job.status && job.body===body && !job.controller.signal.aborted) throw error

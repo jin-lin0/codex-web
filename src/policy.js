@@ -13,6 +13,7 @@ function defaults(profile) {
     limit: 100,
     cliModels: pirten,
     workspaceOnly: false,
+    sensitiveFiles: "deny",
     disableApps: false,
     disableMcp: false,
     allowAgents: false,
@@ -35,6 +36,7 @@ function validate(profile, input) {
       check(Number.isSafeInteger(policy[key]), "请输入整数。");
   }
   const { prepare, rotate, limit, initial, keepAlive, promptLimit } = policy;
+  check(["deny","ask"].includes(policy.sensitiveFiles), "请选择有效的敏感文件策略。");
   check(
     prepare >= 1 && prepare < rotate && rotate < limit && limit <= 10000,
     "请按从小到大的顺序填写准备、交接和参考上限（1 至 10000）。",

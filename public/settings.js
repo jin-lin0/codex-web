@@ -94,6 +94,9 @@ function setupPolicyPanel(lock, applied) {
   function update() {
     if (!saved) return
     const next=values()
+    $('sensitivePolicy').hidden=!next.sensitiveFiles || next.workspaceOnly
+    $('sensitiveHint').hidden=next.workspaceOnly || next.sensitiveFiles==='deny'
+    $('sensitiveHint').textContent=next.sensitiveFiles ? '适用于已挂载的项目。旧线程未注册审批工具时，请先交接到新线程。' : '重启本机服务后可设置敏感文件策略。'
     $('thresholds').hidden=!next.auto
     for (const input of $('thresholds').querySelectorAll('input')) input.disabled=!next.auto
     const dirty=Object.entries(next).some(([k,v])=>v!==saved.policy[k])
@@ -112,7 +115,7 @@ function setupPolicyPanel(lock, applied) {
     if (save.disabled || !saved) return
     const policy=values()
     if (policy.prepare>=policy.rotate || policy.rotate>=policy.limit) {
-      error.textContent='准备次数、切换次数和上限需依次递增。'
+      error.textContent='交接提醒、切换次数和上限需依次递增。'
       form.elements.prepare.focus()
       return
     }

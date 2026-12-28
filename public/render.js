@@ -4,6 +4,7 @@ import { effortText } from './rules.js'
 export const $ = id => document.getElementById(id)
 
 const paths = {
+  target:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 11v2m-1-1h2',
   archive:'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
   restore:'M4 10h10a6 6 0 0 1 0 12h-3M10 4l-6 6 6 6',
   key:'M14 13a6 6 0 1 0-3-3l-8 8v3h4v-3h3v-3h2ZM17 7h.01',
@@ -200,6 +201,11 @@ export function messageMeta(node, profile, item) {
   if (node.title!==detail) node.title=detail
 }
 
+const goalStates = {
+  complete:'目标已完成', blocked:'目标暂停 · 需要处理', limit:'目标暂停 · 已到续做上限',
+  unclear:'目标暂停 · 无法确认进度', stalled:'目标暂停 · 进度重复', error:'目标中断'
+}
+
 export function messageNode(item, profile, retry) {
   const assistant = item.role === 'assistant'
   const node = el('article','message ' + item.role)
@@ -231,10 +237,24 @@ export function messageNode(item, profile, retry) {
     node.append(tag)
   }
   if (item.compacted) node.append(el('p','compact-note','Codex 已执行原生上下文压缩，CLI 未返回摘要正文。'))
+  if (item.goalStep) {
+    const step=el('details','goal-step')
+    const title=el('summary')
+    title.append(icon('target'),item.goalStep==='review'?'自动核对目标':'自动续做',icon('chevron'))
+    step.append(title,el('div','plain',item.text.split('\n')[0]))
+    node.append(step)
+    body.textContent=item.text.split('\n').slice(1).join('\n')
+    body.hidden=!body.textContent
+  }
   node.append(body)
+  if (Object.hasOwn(goalStates,item.goalState)) {
+    const status=el('div','goal-result '+item.goalState)
+    status.append(icon(item.goalState==='complete'?'check':'alert'),goalStates[item.goalState])
+    node.append(status)
+  }
   if (item.error) node.append(el('p','error',item.error))
   const buttons = el('div', 'actions')
-  if (item.text) buttons.append(copyButton(item.text))
+  if (item.text && !item.goalStep) buttons.append(copyButton(item.text))
   if (item.stopped) buttons.append(el('small','','已停止'))
   if (retry && (item.stopped || item.error)) {
     const label = item.needsNewChat ? '新建对话' : '重试'

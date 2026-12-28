@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Approvals } from '../src/approvals.js'
 import { readEvents } from '../public/api.js'
@@ -25,8 +25,12 @@ async function conversation(t) {
   }})
   async function ask(mode, decision) {
     const events = []
-    const enhancedRoute = mode === 'enhanced'
-      ? (await api('defaults',{profile:body.profile,projectId:body.projectId})).connection.route : undefined
+    let enhancedRoute
+    if (mode==='enhanced') {
+      const {profile,projectId}=body
+      const defaults=await api(projectId?'defaults':'settings',{profile,projectId})
+      enhancedRoute=(defaults.connection || defaults.providers.find(p=>p.id===defaults.provider)).route
+    }
     const stream = await post('ask',{...body,mode,enhancedRoute})
     assert.equal(stream.status,200)
     for await (const e of readEvents(stream.body)) {
@@ -42,9 +46,9 @@ async function conversation(t) {
     if (body.route) assert.equal(ready.route,body.route)
     body.route = ready.route
     body.revision = events.at(-1).revision
-    return { ready, approvals:events.filter(e => e.type === 'approval'), request:app.requests.at(-1) }
+    return { ready, approvals:events.filter(e => e.type === 'approval'), warnings:events.filter(e=>e.type==='warning'), request:app.requests.at(-1) }
   }
-  return { home, ask, grant, command, outputs, body, post, api }
+  return { home, ask, grant, command, outputs, body, post, api, actions, address:app.address }
 }
 
 test('无项目按需审批只授权指定目录，拒绝和下一轮都无法在该处写入', {timeout:45000}, async t => {
@@ -78,29 +82,37 @@ test('无项目按需审批只授权指定目录，拒绝和下一轮都无法�
   }
 })
 
-test('增强访问可读取普通文件，保护其他配置和敏感文件，切换模式后重建工具集并保留对话', {timeout:45000}, async t => {
-  const {home,ask,command,outputs,body,api,post} = await conversation(t)
+test('增强访问允许普通隐藏目录和工作区外写入，保护凭证，切换模式后收回权限', {timeout:45000}, async t => {
+  const {home,ask,command,outputs,body,api,post,address} = await conversation(t)
   const project = join(home,'project')
   await mkdir(project)
   await mkdir(join(home,'Library'))
   await mkdir(join(home,'.hidden'))
   const sample = join(home,'sample.txt')
   await writeFile(sample,'sample-visible\n')
-  const sensitive = ['.codex-demo/.env','.codex-demo/auth.json','Library/tokens.txt','.hidden/info','.env.local','sample.pem']
+  await writeFile(join(home,'.hidden/info'),'normal-hidden\n')
+  await mkdir(join(home,'.ssh'))
+  await mkdir(join(project,'nested'))
+  const sensitive = ['.codex-demo/.env','.codex-demo/auth.json','.codex-demo/test-record','Library/tokens.txt','.ssh/custom','.env.local','sample.pem','project/nested/.env.test']
   for (const name of sensitive) await writeFile(join(home,name),'private-sample\n')
   body.projectId = (await api('project',{path:project})).project.id
   assert.equal((await post('ask',{...body,mode:'enhanced'})).status,400)
   const stale = await post('ask',{...body,mode:'enhanced',enhancedRoute:'0'.repeat(64)})
   assert.match(await stale.text(),/routeChanged/)
-  command('cat "' + sample + '" ' + sensitive.map(name => '"' + join(home,name) + '"').join(' ') +
-    '; echo changed > "' + sample + '"; echo end')
+  command('cat "' + sample + '" "' + join(home,'.hidden/info') + '" ' + sensitive.map(name => '"' + join(home,name) + '"').join(' ') +
+    '; echo changed > "' + sample + '"; echo changed > nested/.env.test; curl -fsS '+address+'/demo/v1/models; echo end')
   const enhanced = await ask('enhanced')
   assert.ok(enhanced.request.tools.includes('exec_command'))
   assert.match(outputs.at(-1),/sample-visible/)
+  assert.match(outputs.at(-1),/normal-hidden/)
+  assert.match(outputs.at(-1),/demo-model/)
   assert.doesNotMatch(outputs.at(-1),/private-sample/)
-  assert.equal(await readFile(sample,'utf8'),'sample-visible\n')
+  assert.equal(await readFile(sample,'utf8'),'changed\n')
+  assert.equal(await readFile(join(project,'nested/.env.test'),'utf8'),'private-sample\n')
   for (const mode of ['chat','workspace','ask','chat']) {
+    if (mode==='workspace') command('echo not-allowed > "'+sample+'"; echo finished')
     const {ready,request} = await ask(mode)
+    assert.equal(await readFile(sample,'utf8'),'changed\n')
     assert.equal(ready.resumed,true)
     assert.ok(request.replies.includes('收到，这里是 ocean。'))
     assert.equal(request.profile,'ocean')
@@ -108,6 +120,69 @@ test('增强访问可读取普通文件，保护其他配置和敏感文件，�
     else assert.ok(request.tools.includes('exec_command'))
     assert.equal(request.tools.includes('permissions'),mode === 'ask')
   }
+})
+
+test('增强访问默认拒绝，敏感文件每次审批只放行指定的项目文件和操作', {timeout:45000}, async t=>{
+  const {home,ask,command,outputs,body,api,post,actions}=await conversation(t)
+  const dir=join(home,'files')
+  await mkdir(dir)
+  const file=join(dir,'.env')
+  await writeFile(file,'name=test-data\n')
+  await writeFile(join(dir,'.env.other'),'other-value\n')
+  body.projectId=(await api('project',{path:dir})).project.id
+  const {profile}=body
+  const initial=await api('policy',{profile})
+  assert.equal(initial.policy.sensitiveFiles,'deny')
+  const save=(value,source)=>api('policy',{profile,version:source.version,policy:{...source.policy,sensitiveFiles:value}})
+  assert.equal((await post('policy',{profile,version:initial.version,policy:{sensitiveFiles:'allow'}})).status,400)
+  command('cat .env; echo done')
+  const first=await ask('enhanced')
+  assert.equal(first.request.tools.includes('request_project_file'),false)
+  assert.doesNotMatch(outputs.at(-1),/test-data/)
+  const saved=await save('ask',initial)
+  assert.equal((await api('policy',{profile:'demo'})).policy.sensitiveFiles,'deny')
+  command('cat .env; echo done')
+  const existing=await ask('enhanced')
+  assert.equal(existing.ready.rotated,false)
+  assert.equal(existing.ready.sensitiveTool,false)
+  assert.ok(existing.warnings.some(e=>e.message.includes('交接到新线程')))
+  assert.doesNotMatch(outputs.at(-1),/test-data/)
+  body.handoff=true
+  const request=(params={})=>actions.push({name:'request_project_file',args:{path:file,reason:'核对测试文件',operation:'read',...params}})
+  request()
+  const result=await ask('enhanced','acceptSensitive')
+  delete body.handoff
+  assert.equal(result.ready.sensitiveTool,true)
+  assert.equal(result.approvals[0]?.kind,'sensitive')
+  assert.equal(result.approvals[0].detail,file)
+  assert.doesNotMatch(JSON.stringify(result.approvals),/test-data/)
+  assert.match(outputs.at(-1),/test-data/)
+  assert.equal((await post('approval',{id:body.id,requestId:result.approvals[0].requestId,decision:'acceptSensitive'})).status,409)
+  request()
+  await ask('enhanced','decline')
+  assert.doesNotMatch(outputs.at(-1),/test-data/)
+  request({operation:'replace',before:'test-data',after:'updated-data'})
+  await ask('enhanced','acceptSensitive')
+  assert.equal(await readFile(file,'utf8'),'name=updated-data\n')
+  command('cat .env .env.other; echo done')
+  await ask('enhanced')
+  assert.doesNotMatch(outputs.at(-1),/updated-data|other-value/)
+  await save('deny',saved)
+  request()
+  await ask('enhanced')
+  assert.doesNotMatch(outputs.at(-1),/updated-data/)
+})
+
+test('未挂载项目的增强访问允许主目录普通文件，不会确认沙箱外重试',async t=>{
+  const {home,ask,command,actions,outputs}=await conversation(t)
+  const file=join(home,'extra.txt')
+  command('echo allowed > "'+file+'"; cat "'+file+'"')
+  await ask('enhanced')
+  assert.equal(await readFile(file,'utf8'),'allowed\n')
+  actions.push({name:'exec_command',args:{cmd:'echo should-not-run > "'+file+'"',sandbox_permissions:'require_escalated',justification:'fixture'}})
+  await ask('enhanced')
+  assert.equal(await readFile(file,'utf8'),'allowed\n')
+  assert.ok(outputs.length>=2)
 })
 
 test('拒绝笼统提权、联网、隐藏路径、符号链接、互相冲突的范围以及审批期间更换的目录', async t => {
@@ -145,4 +220,46 @@ test('拒绝笼统提权、联网、隐藏路径、符号链接、互相冲突�
   manager.decide(preview.requestId,'accept')
   assert.deepEqual(answers.pop(),{scope:'turn',permissions:{}})
   assert.throws(() => manager.decide(preview.requestId,'accept'))
+})
+
+test('敏感文件审批拒绝越界、链接、目录、通用确认及审批期间更换的文件',async t=>{
+  const {home}=await conversation(t)
+  const path=join(home,'project')
+  await mkdir(path)
+  const project={home,path,paths:[path],mode:'enhanced',sensitiveFiles:'ask',sensitiveTool:true,nativeApproval:true}
+  const events=[],replies=[]
+  const manager=new Approvals(e=>events.push(e),[path],project)
+  const send=target=>manager.request({id:1,method:'item/tool/call',params:{tool:'request_project_file',
+    callId:'test',arguments:{path:target,operation:'read',reason:'read one test config'}}},r=>replies.push(r))
+  const file=join(path,'.env')
+  await writeFile(file,'first-data')
+  await writeFile(join(home,'.env'),'outside-data')
+  await writeFile(join(path,'normal'),'ordinary')
+  await symlink(file,join(path,'link.key'))
+  await link(file,join(path,'hard.key'))
+  await mkdir(join(path,'folder.key'))
+  for (const target of [file,join(path,'link.key'),join(home,'.env'),join(path,'normal'),join(path,'folder.key')]) {
+    send(target)
+    assert.equal(replies.pop().success,false)
+  }
+  assert.equal(events.length,0)
+  await rename(file,join(path,'old'))
+  await writeFile(file,'second-data')
+  send(file)
+  const pending=events.at(-1)
+  assert.equal(pending.kind,'sensitive')
+  assert.throws(()=>manager.decide(pending.requestId,'accept'))
+  assert.throws(()=>manager.decide(pending.requestId,'acceptOutside'))
+  await rename(file,join(path,'other'))
+  await writeFile(file,'changed-data')
+  manager.decide(pending.requestId,'acceptSensitive')
+  assert.equal(replies.at(-1).success,false)
+  assert.doesNotMatch(JSON.stringify([events,replies]),/first-data|second-data|changed-data/)
+  for(const policy of ['deny','ask']) {
+    project.sensitiveFiles=policy
+    manager.request({id:2,method:'item/commandExecution/requestApproval',params:{
+      itemId:'any',kind:'command',environmentId:'local',command:'pnpm build',cwd:path,availableDecisions:['accept','decline']
+    }},r=>replies.push(r))
+    assert.deepEqual(replies.pop(),{decision:'decline'})
+  }
 })

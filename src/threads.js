@@ -135,6 +135,7 @@ export async function bindThread(home, id, session) {
   const record = {...session.record, id, revision, route, mode, additional, project:projectRef,
     threadId, starting:true, updated:Date.now(), stats:session.stats}
   if (session.record?.threadId !== threadId) {
+    record.sensitiveTool=!!session.project?.sensitiveTool
     if (session.record?.threadId) record.previous = [...(record.previous || []), session.record.threadId]
     record.turnId = null
   }
@@ -154,6 +155,10 @@ export async function saveThread(home, id, session, prompt) {
   record.stats = session.stats
   if (session.project) {
     Object.assign(record,{threadId,turnId,agents:session.policy.allowAgents,nativeApproval:session.project.nativeApproval})
+    record.sensitiveFiles=session.project.sensitiveFiles
+    if (record.stats.goal) {
+      record.goalTurns={...record.goalTurns,[turnId]:{state:record.stats.goal.state,step:session.goalStep}}
+    }
     delete record.starting
     delete record.preview
     delete record.pending

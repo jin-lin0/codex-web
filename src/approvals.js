@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path'
 import { projectPath, grantablePath } from './projects.js'
 import { check } from './validation.js'
 import { redact } from './policy.js'
+import { fileTool, fileRequest } from './sensitive.js'
 
 // Never send raw RPC, command output,
 // credential prompts or editable approval parameters to the browser.
@@ -146,6 +147,26 @@ export class Approvals {
   }
 
   request({ id: rpcId, method, params }, reply) {
+    if (method==='item/tool/call' && params?.tool===fileTool.name && !params.namespace) {
+      const request=fileRequest(params.arguments,this.#project)
+      const respond=decision=>{
+        let result
+        if (decision==='accept') {
+          try { result=request.apply() } catch { /* Do not expose filesystem errors or values. */ }
+        }
+        reply({success:result!==undefined,contentItems:[{type:'inputText',text:result ??
+          (decision==='accept'?'文件已变化或操作不安全，未授权。':'已拒绝。请跳过此步，不得尝试绕过限制。')}]})
+      }
+      if (!request || this.#pending.size>=8) {
+        respond('decline')
+        return true
+      }
+      const requestId=randomUUID()
+      const {path,reason,operation,change}=request
+      this.#pending.set(requestId,{rpcId,itemId:params.callId,sensitive:true,respond})
+      this.#emit({type:'approval',kind:'sensitive',requestId,detail:path,reason,operation,change,provider:this.#project.providerName})
+      return true
+    }
     if (method === 'item/tool/requestUserInput') {
       const questions = params?.questions
       if (!Array.isArray(questions) || !questions.length || questions.length > 5 || this.#pending.size >= 8 ||
@@ -165,6 +186,12 @@ export class Approvals {
       return true
     }
     if (!['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', permissionsMethod].includes(method)) return false
+    if (this.#project.mode==='enhanced') {
+      // An unscoped retry would bypass the file denies. Only the separate,
+      // single-file tool can ask for a sensitive-file decision.
+      reply(method===permissionsMethod ? {permissions:{},scope:'turn'} : {decision:'decline'})
+      return true
+    }
     const data = params && preview(method, params, this.#changes.get(params.itemId), this.#root, this.#project)
     const respond = decision => {
       if (method !== permissionsMethod) return reply({decision})
@@ -192,8 +219,9 @@ export class Approvals {
   decide(requestId, decision) {
     const pending = this.#pending.get(requestId)
     check(pending && !pending.questions, '此审批已处理或失效。', 409)
-    check(decision === 'decline' || decision === (pending.outside ? 'acceptOutside' : 'accept'), '审批选项无效。')
-    if (decision==='acceptOutside') decision='accept'
+    const allow=pending.sensitive?'acceptSensitive':pending.outside?'acceptOutside':'accept'
+    check(decision === 'decline' || decision === allow, '审批选项无效。')
+    if (decision===allow) decision='accept'
     this.#remove(requestId)
     if (decision === 'accept' && pending.valid && !pending.valid()) {
       pending.respond('decline')

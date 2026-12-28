@@ -104,6 +104,16 @@ export function projectAction({ send, response, n }, action) {
   return toolAction({send,response,n}, 'exec_command', { ...commands[action], login: false })
 }
 
+export function replyText({send,response,n},text) {
+  const item={type:'message',role:'assistant',id:'msg_'+n,status:'completed',
+    content:[{type:'output_text',text,annotations:[]}]}
+  send('response.output_item.added',{output_index:0,item:{...item,status:'in_progress',content:[]}})
+  send('response.output_item.done',{output_index:0,item})
+  send('response.completed',{response:{...response,status:'completed',output:[item],
+    usage:{input_tokens:20,output_tokens:6,total_tokens:26}}})
+  return true
+}
+
 export function toolAction({ send, response, n }, name, args) {
   const item = {
     type: 'function_call', call_id: 'call_' + n, id: 'fc_' + n, name, status: 'completed',

@@ -1,6 +1,7 @@
 import { WebError, turnFailure } from './validation.js'
 import { Approvals } from './approvals.js'
 import { projectActivity } from './activity.js'
+import { goalAnswer, goalReminder } from './goal.js'
 
 const textInput = text => [{type:'text',text,text_elements:[]}]
 
@@ -74,7 +75,7 @@ export function runTurn(session, prompt, options, emit, started) {
       emit({type:'usage',stats:{...stats}})
       if (policy.auto && !notified && stats.calls >= policy.prepare) {
         notified = true
-        emit({type:'activity',status:'接近交接点，正在准备阶段总结…'})
+        if (!finished) emit({type:'activity',status:'已到交接提醒次数，等待当前步骤完成…'})
       }
       if (!finished && activeTools.size) prepareHandoff()
     }
@@ -84,7 +85,7 @@ export function runTurn(session, prompt, options, emit, started) {
       session.preparing = true
       // Only steer a working turn. Do not send a stand-alone model request to
       // summarize a finished answer or treat every completion as more work.
-      steerTurn(session,'本线程接近交接点。请在当前子任务安全结束后简述进度、文件变更、验证结果和剩余工作，不要创建交接文件。若本次任务确实还有待执行的工作且无需用户决定，请在末尾单独写一行【交接后继续】。已完成或需等待用户时不要加此标记。')
+      steerTurn(session,stats.goal ? goalReminder : '本线程接近交接点。请在当前子任务安全结束后简述进度、文件变更、验证结果和剩余工作，不要创建交接文件。若本次任务确实还有待执行的工作且无需用户决定，请在末尾单独写一行【交接后继续】。已完成或需等待用户时不要加此标记。')
         .then(()=>{ if (!finished) session.prepared = true })
         .catch(()=>{ if (!finished) session.preparing = false })
     }
@@ -200,7 +201,14 @@ export function runTurn(session, prompt, options, emit, started) {
           }
         }
         if (!outputSize) return fail(new WebError('服务没有返回文本，请检查模型或重试。', 502))
-        session.continueTask = session.prepared && /(?:^|\n)【交接后继续】\s*$/.test(messages.get(lastMessage))
+        if (stats.goal) {
+          const final=messages.get(lastMessage)
+          session.goalAnswer=goalAnswer(final)
+          if (session.goalAnswer.state) {
+            messages.set(lastMessage,session.goalAnswer.text)
+            emit({type:'replace',text:[...messages.values()].join('\n\n').trimEnd()})
+          }
+        } else session.continueTask = session.prepared && /(?:^|\n)【交接后继续】\s*$/.test(messages.get(lastMessage))
         if (!session.project) session.answer = {role:'assistant',text:[...messages.values()].join('\n\n'),
           provider:session.info.providerName,model:options.model,effort:options.effort,usage:stats.turnTokens}
         clear()

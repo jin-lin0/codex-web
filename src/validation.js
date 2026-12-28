@@ -70,7 +70,11 @@ export function chatId(id) {
 
 export function validateChat(input, max = limits.prompt) {
   fields(input, ['id', 'profile', 'prompt', 'effort', 'model', 'route', 'revision', 'projectId',
-    'additionalProjectIds', 'mode', 'enhancedRoute','handoff','runId'])
+    'additionalProjectIds', 'mode', 'enhancedRoute','handoff','runId','goalLimit'])
+  if (input.goalLimit !== undefined) {
+    check(Number.isSafeInteger(input.goalLimit) && input.goalLimit>=1 && input.goalLimit<=100,'目标续做上限应为 1 到 100 次。')
+    check(input.mode ? input.mode!=='chat' : !!input.projectId,'目标模式需要启用工具。')
+  }
   if (input.runId !== undefined) chatId(input.runId)
   check(input.handoff === undefined || typeof input.handoff === 'boolean')
   if (input.mode !== undefined) {

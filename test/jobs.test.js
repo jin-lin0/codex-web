@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fixture, client, toolAction } from './fixture.js'
+import { fixture, client, toolAction, replyText } from './fixture.js'
 import { readEvents } from '../public/api.js'
 import { handoff } from '../src/policy.js'
 import { Approvals } from '../src/approvals.js'
@@ -262,13 +262,7 @@ test('手动交接仅聊天不会转发全部历史，服务重启后仍使用�
 test('确有剩余工作的长任务在工具完成后仅自动续接一次', async t=>{
   const {api,app,send,index} = await setup(t,{respond(e){
     if (e.n===1 || e.n===3) return toolAction(e,'exec_command',{cmd:'pwd',login:false})
-    const item={type:'message',role:'assistant',id:'msg_'+e.n,status:'completed',
-      content:[{type:'output_text',text:'已检查，下一步验证。\n【交接后继续】',annotations:[]}]}
-    e.send('response.output_item.added',{output_index:0,item:{...item,status:'in_progress',content:[]}})
-    e.send('response.output_item.done',{output_index:0,item})
-    e.send('response.completed',{response:{...e.response,status:'completed',output:[item],
-      usage:{input_tokens:20,output_tokens:6,total_tokens:26}}})
-    return true
+    return replyText(e,'已检查，下一步验证。\n【交接后继续】')
   }})
   const {policy,version}=await api('policy',{profile:'demo'})
   await api('policy',{profile:'demo',version,policy:{...policy,auto:true,prepare:1,rotate:2,limit:4}})
@@ -277,6 +271,81 @@ test('确有剩余工作的长任务在工具完成后仅自动续接一次', as
   assert.equal(app.requests.length,4)
   assert.match(app.requests[2].text,/网页自动交接/)
   assert.equal((await index()).previous.length,1)
+})
+
+test('手动目标在两个安全点连续交接，完成即停，不影响下一条普通消息',async t=>{
+  const {api,app,send,index,key}=await setup(t,{respond(e){
+    if ([1,3].includes(e.n)) return toolAction(e,'exec_command',{cmd:'pwd',login:false})
+    if (e.n===2) return replyText(e,'已完成第一步。\n【目标继续】')
+    if (e.n===4) return replyText(e,'已完成第二步。\n【交接后继续】')
+    if (e.n===5) return replyText(e,'确认三步均通过。\n【目标完成】')
+    return replyText(e,'普通回答。\n【目标继续】')
+  }})
+  const {policy,version}=await api('policy',{profile:key.profile})
+  await api('policy',{profile:key.profile,version,policy:{...policy,auto:true,prepare:1,rotate:5,limit:8}})
+  const {events,done}=await send('执行三步验证',{goalLimit:4})
+  assert.deepEqual(done.stats.goal,{state:'complete',used:2,limit:4})
+  assert.equal(events.filter(e=>e.type==='next').length,2)
+  assert.equal(events.filter(e=>e.type==='ready' && e.rotated).length,2)
+  assert.equal((await index()).previous.length,2)
+  assert.equal(app.requests.length,5)
+  assert.match(app.requests[0].text,/网页目标模式/)
+  assert.match(app.requests[4].text,/执行三步验证/)
+  const opened=await api('openChat',key)
+  assert.equal(opened.messages[0].text,'执行三步验证')
+  assert.equal(opened.messages.at(-1).text,'确认三步均通过。')
+  assert.equal(opened.messages.filter(m=>m.goalStep).length,2)
+  assert.equal(opened.stats.goal.state,'complete')
+  const ordinary=await send('正常问题')
+  assert.equal(ordinary.done.stats.goal,undefined)
+  assert.equal(app.requests.length,6)
+})
+
+test('目标未到交接点时原线程续做，缺状态只核对一次，受阻或达到上限即停',async t=>{
+  const replies=['阶段一\n【目标继续】','请指定目录\n【目标受阻】','待核对','仍不明确','阶段二\n【目标继续】','阶段三\n【目标继续】']
+  const {app,send,index,post,body}=await setup(t,{respond:e=>replyText(e,replies[e.n-1] || '多余请求')})
+  for (const goalLimit of [0,1.5,101,'8']) assert.equal((await post('ask',{...body,goalLimit})).status,400)
+  assert.equal((await post('ask',{...body,mode:'chat',goalLimit:2})).status,400)
+  assert.equal((await send('先执行',{goalLimit:3})).done.stats.goal.state,'blocked')
+  assert.equal((await send('核实进度',{goalLimit:3})).done.stats.goal.state,'unclear')
+  assert.match(app.requests[3].text,/网页目标核对/)
+  assert.equal((await send('继续任务',{goalLimit:1})).done.stats.goal.state,'limit')
+  assert.equal((await index()).previous,undefined)
+  assert.equal(app.requests.length,6)
+})
+
+test('目标续做中断开网页可重新订阅，主动停止后不会发起新一轮',async t=>{
+  const {app,post,api,job,body,key}=await setup(t,{respond:e=>{
+    if (e.n===1) return replyText(e,'第一阶段结束。\n【目标继续】')
+  }})
+  const initial=await post('ask',{...body,goalLimit:5})
+  for await (const event of readEvents(initial.body)) if (event.type==='next') break
+  const [running]=await api('running',{profile:key.profile})
+  assert.deepEqual(running.goal,{state:'running',used:1,limit:5})
+  const stream=await post('watch',job)
+  const events=[]
+  let stopping=false
+  for await (const event of readEvents(stream.body)) {
+    events.push(event)
+    if (!stopping && ['delta','replace'].includes(event.type) && event.text) {
+      stopping=true
+      await api('control',{...job,action:'stop'})
+    }
+  }
+  assert.equal(events[0].goalStep,'continue')
+  assert.equal(events.at(-1).stats.goal.state,'stopped')
+  assert.equal(events.at(-1).interrupted,true)
+  assert.equal(app.requests.length,2)
+  assert.deepEqual(await api('running',{profile:key.profile}),[])
+})
+
+test('连续三次进展重复时暂停目标，普通提问不会自动接着做',async t=>{
+  const {app,send}=await setup(t,{respond:e=>replyText(e,'重复阶段。\n【目标继续】')})
+  const {done}=await send('检查任务',{goalLimit:10})
+  assert.equal(done.stats.goal.state,'stalled')
+  assert.equal(app.requests.length,3)
+  assert.equal((await send('普通提问')).done.stats.goal,undefined)
+  assert.equal(app.requests.length,4)
 })
 
 test('Pirten 可使用按需审批和增强访问，子代理与获取模型方式按策略生效',async t=>{

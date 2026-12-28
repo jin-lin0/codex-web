@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { appendFile, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
-import { projectAction, fixture } from './fixture.js'
+import { projectAction, fixture, replyText, toolAction } from './fixture.js'
 
 // Smoke test via a private debugging pipe and a disposable, empty Chrome profile.
 const output = process.env.DESK_SCREENSHOTS || '.local'
@@ -13,7 +13,11 @@ const opened = []
 const app = await fixture({
   choose: async () => chosen,
   openEditor: path => opened.push(path),
-  respond: event => projectAction(event, actions.shift())
+  respond: event => {
+    const action=actions.shift()
+    if (action?.file) return toolAction(event,'request_project_file',{path:action.file,reason:'核对项目配置',operation:'read'})
+    return action?.reply ? replyText(event,action.reply) : projectAction(event,action)
+  }
 })
 const chrome = spawn(process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',[
   '--headless=new','--no-first-run','--disable-sync','--no-default-browser-check','--disable-extensions',
@@ -128,6 +132,7 @@ try {
     await press('#modeList [data-mode=' + key + ']')
   }
   assert.equal(await mode(),'chat')
+  assert.equal(await evaluate('document.querySelector("#goal").hidden'),true)
   await evaluate('document.querySelector("#railResize").focus()')
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight'})
   assert.equal(await evaluate('document.querySelector("#sidebar").offsetWidth'),280)
@@ -672,7 +677,7 @@ try {
   await press('#send')
   await until('!document.querySelector("#send.stop") && document.querySelectorAll(".assistant").length===5')
   assert.equal(await evaluate('document.querySelector(".assistant:last-child .error")'),null)
-  assert.ok(app.requests.at(-1).tools.includes('permissions'))
+  assert.ok(!app.requests.at(-1).tools.includes('permissions'))
   // Changing the profile retains the selected mode, never the old approval.
   const beforeSwitch = app.requests.length
   await press('#picker')
@@ -689,7 +694,7 @@ try {
   assert.equal(app.requests.length,beforeSwitch + 1)
   assert.equal(app.requests.at(-1).profile,'skyline')
   assert.doesNotMatch(app.requests.at(-1).text,/确认增强访问/)
-  assert.ok(app.requests.at(-1).tools.includes('permissions'))
+  assert.ok(!app.requests.at(-1).tools.includes('permissions'))
   await set('#prompt','同一配置继续发送')
   await press('#send')
   await until('!document.querySelector("#send.stop") && document.querySelectorAll(".assistant").length===2')
@@ -717,7 +722,7 @@ try {
   await until('document.querySelector("#project span").textContent.includes("LongName")')
   for (const [width,height] of [[1024,768],[781,600],[780,670],[590,600],[320,568],[390,506],[740,360],[390,844]]) {
     await size(width,height)
-    await fits('#mode','#project','#picker','#tune','#send','#prompt')
+    await fits('#mode','#project','#picker','#tune','#send','#prompt','#goal')
     await press('#mode')
     await fits('#modePanel')
     if (width === 320) await capture('modes-small')
@@ -969,6 +974,8 @@ try {
   }
   await press('#policyForm [name=allowAgents]')
   await press('#policyForm [name=cliModels]')
+  assert.equal(await evaluate('document.querySelector("#sensitivePolicy input:checked").value'),'deny')
+  await press('#sensitivePolicy input[value=ask]')
   await press('#savePolicy')
   await until('document.getElementById("policyStatus").textContent==="已保存"')
   await press('#openAccount')
@@ -976,6 +983,7 @@ try {
   await until('!document.getElementById("policyPanel").hidden && !document.getElementById("policyForm").hidden')
   assert.equal(await evaluate('document.querySelector("#policyForm [name=allowAgents]").checked'),true)
   assert.equal(await evaluate('document.querySelector("#policyForm [name=cliModels]").checked'),false)
+  assert.equal(await evaluate('document.querySelector("#sensitivePolicy input:checked").value'),'ask')
   await press('#policyForm summary')
   await capture('policy-detail')
   await press('#openSummary')
@@ -1144,6 +1152,46 @@ try {
   await press('#confirmAction')
   await until('document.querySelector("#chatNotice").textContent.includes("已删除 1")')
   await press('#settings .close')
+  await press('#newChat')
+  await press('#goal')
+  await set('#goalLimit','3')
+  await set('#prompt','核对三项工作')
+  await size(320,568)
+  await fits('#goal','#goalLimit','#send','#prompt')
+  await capture('goal-mobile')
+  await size(1440,900)
+  await capture('goal-ready')
+  const startRequests=app.requests.length
+  actions.push({reply:'第一项通过。\n【目标继续】'},{reply:'第二项通过。\n【目标继续】'},{reply:'三项均通过。\n【目标完成】'})
+  await press('#send')
+  await until('document.querySelector("#messages .goal-result.complete") && !document.querySelector("#send.stop")')
+  assert.equal(app.requests.length,startRequests+3)
+  assert.equal(await evaluate('document.querySelectorAll("#messages .goal-step").length'),2)
+  assert.doesNotMatch(await evaluate('document.querySelector("#messages").innerText'),/【目标|【网页目标/)
+  assert.equal(await evaluate('document.querySelector("#goal").getAttribute("aria-pressed")'),'false')
+  await capture('goal-complete')
+  await set('#prompt','普通问答')
+  await press('#send')
+  await until('!document.querySelector("#send.stop") && document.querySelectorAll("#messages .assistant").length===4')
+  assert.equal(app.requests.length,startRequests+4)
+  await press('#newChat')
+  await chooseMode('enhanced')
+  await until('!document.querySelector("#allowEnhanced").disabled')
+  assert.match(await evaluate('document.querySelector("#enhancedProtection").textContent'),/逐次审批/)
+  await press('#allowEnhanced')
+  const file=await realpath(projectOne)+'/.env.test'
+  await writeFile(file,'FAKE_CONFIG=fixture-only\n')
+  actions.push({file})
+  await set('#prompt','核对测试配置')
+  await press('#send')
+  await until('document.querySelector(".approval.sensitive .primary")')
+  assert.equal(await evaluate('document.querySelector(".approval.sensitive pre").textContent'),file)
+  assert.doesNotMatch(await evaluate('document.querySelector(".approval.sensitive").textContent'),/fixture-only/)
+  await capture('sensitive-approval')
+  await size(390,844)
+  await capture('sensitive-approval-mobile')
+  await press('.approval.sensitive .outline')
+  await until('!document.querySelector("#send.stop") && !document.querySelector(".approval")')
   assert.deepEqual(errors,[])
   console.log('项目选择、审批、跨对话切换、草稿和多尺寸布局均通过')
   console.log('Chrome 桌面、移动、深色模式、配置保存、中文输入、流式问答、停止、历史恢复与删除均通过')

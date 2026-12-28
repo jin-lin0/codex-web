@@ -120,6 +120,15 @@ fieldset:disabled { opacity: .7 }
 .approval { margin-top: 14px; background: var(--surface); border: 1px solid var(--accentLine); border-radius: 15px; padding: 18px; box-shadow: var(--shadow) }
 .approval h3 { display: flex; align-items: center; gap: 8px; font-size: 15px }
 .approval h3 svg { color: var(--accentText) }
+.approval.sensitive { border-color:var(--bad); overflow-wrap:anywhere }
+.approval.sensitive :is(h3,h3 svg,.risk) { color:var(--bad) }
+.approval.sensitive .primary.destructive { background:var(--bad); color:var(--surface) }
+.approval.sensitive .row { flex-wrap:wrap }
+#sensitivePolicy { flex-wrap:wrap; gap:8px }
+#sensitivePolicy .segments { margin-left:auto }
+@media(max-width:460px) {
+  #sensitivePolicy .segments { width:100% }
+}
 .approval p { margin-top: 9px; font-size: 13px; line-height: 1.6 }
 .approval .approval-path { color: var(--muted); font: 12px/1.6 var(--code) }
 .approval pre { unicode-bidi: plaintext; white-space: pre-wrap; background: var(--side); border-radius: 10px; max-height: min(36dvh, 360px); margin-top: 10px }
@@ -667,6 +676,30 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #usageLabel { font-variant-numeric:tabular-nums; font-size:12px; line-height:1.65 }
 #sessionBar { gap:8px; margin:0 3px 6px }
 #sessionBar #handoff { font-size:12px; font-weight:500 }
+#goal { padding:0 8px; flex:none; gap:5px; color:var(--muted) }
+#goal .icon { width:17px; height:17px; color:inherit }
+#goal[aria-pressed=true], #goalOptions { color:var(--accentText); background:var(--accentSoft) }
+#goalOptions, #goalOptions label, .goal-step summary, .goal-result { display:flex; align-items:center; gap:6px; font-size:12px }
+#goalOptions { border-radius:10px; margin:0 0 10px; padding:5px 10px; justify-content:space-between; flex-wrap:wrap }
+#goalOptions b { font-weight:600 }
+#goalLimit { font-variant-numeric:tabular-nums; background:var(--surface); border-radius:6px; width:52px; padding:4px; color:var(--ink); text-align:center }
+#goalLimit:focus-visible { outline:2px solid var(--accent) }
+.goal-step { align-self:stretch; color:var(--muted); font-size:13px }
+.goal-step summary { cursor:pointer; justify-content:center; list-style:none }
+.goal-step summary::-webkit-details-marker { display:none }
+.goal-step .plain { padding:10px 14px; line-height:1.6; background:var(--side); border-radius:10px; margin:8px 0 }
+.goal-step[open] summary .icon:last-child { transform:rotate(180deg) }
+.goal-result { margin-top:12px; color:var(--accentText); font-weight:550 }
+.goal-result.complete { color:var(--ok) }
+.goal-result .icon, .goal-step .icon { width:15px; height:15px }
+@media (max-width:1010px) {
+  #goal { padding:0 6px }
+  #goal span { display:none }
+}
+@media (max-width:590px) {
+  .toolbar:has(#goal:not([hidden])) #tune { max-width:calc(100% - 118px) }
+  #goalLimit { font-size:16px }
+}
 #send.stop { background:var(--strong); color:var(--on-strong) }
 @media (min-width:591px) and (max-width:1010px) {
   #suggestions { grid-template-columns:repeat(2,minmax(0,1fr)) }

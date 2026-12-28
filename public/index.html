@@ -84,6 +84,10 @@
           </div>
           <div id="pendingMessages" hidden></div>
           <form class="composer" id="composer">
+            <div id="goalOptions" hidden>
+              <b>本次目标</b>
+              <label>最多自动续做 <input type="number" id="goalLimit" min="1" max="100" required disabled value="12"> 次</label>
+            </div>
             <textarea rows="2" id="prompt" title="Enter 发送，Shift + Enter 换行" maxlength="64000" aria-label="输入问题" placeholder="输入问题，或粘贴代码…"></textarea>
             <div id="followup" hidden>
               <div class="live-status">
@@ -96,6 +100,7 @@
             <div class="toolbar">
               <button type="button" id="project" class="control" aria-haspopup="dialog" aria-controls="projectDialog"><i data-icon="folder"></i><span>工作目录</span><i data-icon="chevron"></i></button>
               <button type="button" id="mode" class="control" aria-haspopup="menu" aria-expanded="false" aria-controls="modePanel"></button>
+              <button type="button" id="goal" class="control" aria-label="目标模式" aria-pressed="false" aria-controls="goalOptions" title="目标模式 · 自动续做至完成或受阻，仅本次任务" hidden><i data-icon="target"></i><span>目标</span></button>
               <span class="divider" aria-hidden="true"></span>
               <button type="button" id="useTemplate" class="control" title="插入模板" aria-label="插入模板" aria-expanded="false" aria-controls="templateMenu" hidden><i data-icon="list"></i></button>
               <button type="button" id="tune" class="control" aria-expanded="false" aria-controls="preferences" title="模型和推理强度"><i data-icon="cube"></i><span>模型设置</span><i data-icon="chevron"></i></button>
@@ -144,9 +149,9 @@
   <dialog id="confirmEnhanced" aria-labelledby="enhancedTitle" aria-describedby="enhancedNote">
     <div class="dialog-title"><h2 id="enhancedTitle"><i data-icon="shield"></i>启用增强访问？</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></div>
     <div class="dialog-body">
-      <p id="enhancedNote">允许读取用户目录中的普通文件，并将相关内容发送给下方服务商。</p>
+      <p id="enhancedNote">可联网，自动执行命令、读写和删除工作区及用户主目录中的普通文件。内容可能发送给下方服务商。</p>
       <p id="enhancedTarget" role="status"></p>
-      <p class="muted">工作区外写入仍需批准。</p>
+      <p class="muted" id="enhancedProtection"></p>
       <div class="row">
         <button id="cancelEnhanced" class="outline">取消</button>
         <button id="retryEnhanced" class="primary" hidden>重新核对</button>
@@ -281,7 +286,7 @@
           <fieldset class="row-group">
             <label class="switch-row">自动交接<input type="checkbox" role="switch" name="auto"></label>
             <div class="thresholds" id="thresholds" hidden>
-              <label title="执行工具时提醒模型整理进度">准备次数<input type="number" name="prepare" min="1" max="9998" required></label>
+              <label title="工具运行时提醒模型收尾。目标未完成时在本轮结束后交接">交接提醒<input type="number" name="prepare" min="1" max="9998" required></label>
               <label title="下一条消息将带着摘要创建新线程">切换次数<input type="number" name="rotate" min="2" max="9999" required></label>
               <label title="服务商单次会话的参考调用上限">参考上限<input type="number" name="limit" min="3" max="10000" required></label>
             </div>
@@ -292,6 +297,14 @@
           <fieldset class="row-group">
             <legend>工具权限</legend>
             <label class="switch-row">仅限工作区和聊天<input type="checkbox" role="switch" name="workspaceOnly"></label>
+            <div class="option-row" id="sensitivePolicy" hidden>
+              <span>增强访问 · 敏感文件</span>
+              <div class="segments" role="group" aria-label="敏感文件">
+                <label><input type="radio" name="sensitiveFiles" value="deny" checked><span>直接拒绝</span></label>
+                <label><input type="radio" name="sensitiveFiles" value="ask"><span>每次审批</span></label>
+              </div>
+            </div>
+            <p class="muted" id="sensitiveHint" hidden></p>
             <label class="switch-row">允许子代理<input type="checkbox" role="switch" name="allowAgents"></label>
             <label class="switch-row">允许 CLI 应用和插件<input type="checkbox" role="switch" name="disableApps" data-invert></label>
             <label class="switch-row">允许 CLI 配置的 MCP 服务<input type="checkbox" role="switch" name="disableMcp" data-invert></label>
@@ -478,7 +491,7 @@
         <p>聊天发给当前服务商。启用模型摘要后，交接资料也会发给选定的摘要服务商。网页保存的 API Key 明文存放在该配置的 .env 文件中。</p>
       </details>
       <details><summary>文件和命令权限</summary>
-        <p>工作区模式允许读写所选目录。按需审批可以申请其他路径，增强访问允许读取用户目录中的普通文件。沙箱外命令可能访问其他文件和网络。</p>
+        <p>工作区模式允许读写所选目录，按需审批可以申请其他路径。增强访问可以联网和读写主目录中的普通文件，敏感文件策略见运行策略。</p>
       </details>
       <details><summary>任务与历史</summary>
         <p>任务默认在后台运行，停止不会撤销文件改动。在「设置 → 对话管理」中可以恢复归档或永久删除对话。</p>

@@ -64,18 +64,32 @@ function approvalCard(chat, request) {
   const heading = el('h3')
   const turn = request.kind === 'permissions'
   const outside = request.kind === 'outside'
-  heading.append(icon('shield'), outside ? '允许此命令在沙箱外执行一次？' : turn ? '允许本轮访问以下路径？' : request.kind === 'command' ? '允许执行这条命令？' : '允许这些文件更改？')
+  const sensitive = request.kind === 'sensitive'
+  const edit = request.operation==='replace'
+  if (sensitive) {
+    card.classList.add('sensitive')
+    heading.append(icon('alert'),edit?'高风险 · 修改敏感文件':'高风险 · 读取敏感文件')
+  } else heading.append(icon('shield'), outside ? '允许此命令在沙箱外执行一次？' : turn ? '允许本轮访问以下路径？' : request.kind === 'command' ? '允许执行这条命令？' : '允许这些文件更改？')
   card.append(heading)
   if (request.reason) card.append(el('p', '', request.reason))
   if (request.cwd) card.append(el('p', 'approval-path', request.cwd))
   card.append(el('pre', '', request.detail))
+  if (sensitive) {
+    if (edit) {
+      card.append(el('pre','', '- '+request.change.before+'\n+ '+request.change.after))
+      card.append(el('p','risk','只替换上面这一处文本，可能影响凭证或服务连接。'))
+    } else {
+      card.append(el('p','risk','文件全文可能包含密钥，将发送给 '+chat.profile+' · '+request.provider+'，并保留在 CLI 会话中。'))
+    }
+  }
   if (outside) card.append(el('p','error','此命令及子进程可能访问工作区外的文件、凭证和网络。'))
   const error = el('p', 'error')
   error.hidden = true
   const row = el('div', 'row')
-  const accept = outside ? ['acceptOutside','允许沙箱外执行一次'] : ['accept',turn?'允许本轮':'仅允许这一次']
+  const accept = sensitive ? ['acceptSensitive',edit?'仅修改这一次':'仅发送这一次'] :
+    outside ? ['acceptOutside','允许沙箱外执行一次'] : ['accept',turn?'允许本轮':'仅允许这一次']
   for (const [decision, label] of [['decline','拒绝'],accept]) {
-    const button = el('button', decision==='decline' ? 'outline' : outside ? 'primary destructive' : 'primary', label)
+    const button = el('button', decision==='decline' ? 'outline' : outside || sensitive ? 'primary destructive' : 'primary', label)
     button.disabled = !!request.sending
     button.onclick = async () => {
       if (request.sending) return
@@ -190,7 +204,7 @@ export function setupMessages(retry, saveAsTemplate) {
       } else {
         const last = message === chat.messages.at(-1)
         const node=savedMessage(message, chat, last ? retry : null)
-        if (message.role==='user' && message.text) {
+        if (message.role==='user' && message.text && !message.goalStep) {
           node.querySelector('.actions').append(button('list','存为模板',()=>saveAsTemplate(message.text)))
         }
         list.append(node)

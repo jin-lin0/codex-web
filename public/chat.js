@@ -29,11 +29,14 @@ export function beginTurn(chat, prompt, retry = false) {
   const answer = { role: 'assistant', text: '', stopped: true }
   chat.messages.push({ role: 'user', text: prompt }, answer)
   chat.updated = Date.now()
+  const goalLimit=chat.goalLimit
+  delete chat.goalLimit
   const { id, profile, model, effort, route, revision } = chat
   return {
+    goal:goalLimit ? {state:'running',used:0,limit:goalLimit} : undefined,
     answer, since:chat.updated, queue:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
     status: '正在连接 ' + profile + '…',
-    request: { id, profile, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode:chat.mode || defaultMode(chat.project),
+    request: { id, profile, goalLimit, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode:chat.mode || defaultMode(chat.project),
       enhancedRoute: chat.enhancedRoute, projectId: chat.project?.id,
       additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt }
   }
@@ -46,6 +49,7 @@ function finish(chat,job,data) {
   chat.stats = data.stats
   job.answer.usage = data.usage
   job.answer.stopped = !!data.interrupted
+  if (data.stats?.goal) job.answer.goalState=data.stats.goal.state
   job.unsent = data.unsent
 }
 
@@ -58,7 +62,8 @@ function receive(chat, job, data) {
       job.since = data.updated || job.since
       job.request.prompt = prompt
       job.answer = {role:'assistant',text:'',stopped:true}
-      chat.messages = [...prior,{role:'user',text:[prompt,...steers].join('\n')},job.answer]
+      job.goal=data.goal
+      chat.messages = [...prior,{role:'user',text:[prompt,...steers].join('\n'),goalStep:data.goalStep},job.answer]
       job.approvals.clear()
       job.queue = queue
       job.started = false
@@ -68,11 +73,12 @@ function receive(chat, job, data) {
       finish(chat,job,data.end)
       job.request.prompt = data.prompt
       job.answer = {role:'assistant',text:'',stopped:true}
-      chat.messages.push({role:'user',text:data.prompt},job.answer)
+      job.goal=data.goal
+      chat.messages.push({role:'user',text:data.prompt,goalStep:data.goalStep},job.answer)
       job.approvals.clear()
       job.queue = data.queue
       job.started = false
-      job.status = '正在发送下一条消息…'
+      job.status = data.goalStep==='review' ? '正在核对目标…' : data.goalStep ? '正在继续目标…' : '正在发送下一条消息…'
       break
     case 'status': job.request.runId = data.runId; break
     case 'started': job.started = answer.started = true; break
@@ -82,6 +88,7 @@ function receive(chat, job, data) {
     case 'ready':
       chat.route = data.route
       if (data.native) chat.native = chat.stored = true
+      chat.sensitiveTool=!!data.sensitiveTool
       chat.project = data.project ?? chat.project
       chat.stats = data.stats
       chat.handoff = false
@@ -139,6 +146,10 @@ export async function runTurn(chat, job, changed, request = api) {
       }
     }
   } catch (error) {
+    if (job.goal) {
+      job.answer.goalState=error.code==='interrupted'?'stopped':'error'
+      chat.stats={...chat.stats,goal:{...job.goal,state:job.answer.goalState}}
+    }
     if (error.code === 'interrupted') return
     if (error.code === 'ended' || error.code === 'running') job.reload = true
     if (error.code === 'projectExpired') job.projectExpired = true

@@ -8,7 +8,7 @@ const modeOptions = {
   chat: ['chat','不使用文件和终端工具'],
   workspace: ['folder','读写项目、执行命令'],
   ask: ['shield','额外目录需授权'],
-  enhanced: ['search','可读取用户目录，额外写入需授权']
+  enhanced: ['search','自动读写主目录、执行命令和联网']
 }
 
 export function setupComposer({ submit, follow, chooseProfile, refresh, changeOptions, changeMode, chooseProject, toast, templates }) {
@@ -17,6 +17,23 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   let chat, busy, available, menu, activeJob
   let target, loading, applying = false, defaults = {}
   const persistOptions = $('persistOptions')
+  const goal=$('goal')
+  const goalLimit=$('goalLimit')
+  function showGoal(mode) {
+    const enabled=!!chat.goalLimit && !busy && mode!=='chat'
+    goal.hidden=mode==='chat' || busy
+    goal.setAttribute('aria-pressed',String(enabled))
+    goalLimit.disabled=$('goalOptions').hidden=!enabled
+    if (enabled) goalLimit.value=chat.goalLimit
+  }
+  goal.onclick=()=>{
+    if (busy) return
+    chat.goalLimit=chat.goalLimit ? undefined : 12
+    showGoal(chat.mode || defaultMode(chat.project))
+    box.focus()
+  }
+  goalLimit.oninput=()=>{ if (goalLimit.validity.valid) chat.goalLimit=goalLimit.valueAsNumber }
+  goalLimit.onkeydown=e=>{ if (e.key==='Enter') { e.preventDefault(); if (goalLimit.reportValidity()) box.focus() } }
   const models = modelPicker('model', {
     request: () => ({ profile: chat.profile, provider: defaults.connection?.id,
       route: defaults.connection?.route, version: defaults.version }), change: () => {}, resize: placeMenu
@@ -198,6 +215,15 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   function updateConfirmation() {
     const provider = defaults.connection
     const ready = !!provider?.route && available && !busy && !loading
+    let protection='命中敏感文件规则时自动拒绝。'
+    if (!defaults.policy?.sensitiveFiles) protection='当前服务尚未加载敏感文件策略。'
+    else if (defaults.policy.sensitiveFiles==='ask' && chat.project) {
+      const switching=chat.handoff || (chat.stats?.rotate && chat.stats.calls>=chat.stats.rotate)
+      protection=chat.native && !chat.sensitiveTool && !switching
+        ? '当前线程仍会直接拒绝敏感文件。交接到新线程后启用逐次审批。'
+        : '项目敏感文件逐次审批，账号凭证保持隔离。'
+    }
+    $('enhancedProtection').textContent=loading?'':protection
     $('enhancedTarget').textContent = loading ? '正在核对服务商…'
       : ready ? [chat.profile, provider.name, providerNote(provider)].join(' · ')
         : defaults.error || '无法核对服务商，请检查当前配置。'
@@ -372,6 +398,8 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       const valid = profiles.includes(chat.profile)
       const linked = projects.has(chat.project)
       const mode = chat.mode || defaultMode(chat.project)
+      if (mode==='chat') delete chat.goalLimit
+      showGoal(mode)
       renderMode(mode)
       templates.render(chat,insertTemplate)
       $('useTemplate').hidden = !chat.messages.length

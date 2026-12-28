@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { WebError, check, profileName, modelName, efforts, verbosity } from './validation.js'
 import { profileHome } from './credentials.js'
+import { fileTool, protectedNames, protectedHome } from './sensitive.js'
 
 const execute = promisify(execFile)
 const cliUnavailable = '无法启动 Codex，请检查 codex-profile、Codex CLI 版本及所选配置。'
@@ -66,9 +67,10 @@ async function protectWorkspace(filesystem,paths) {
 async function projectMode(project) {
   const permissions = 'desk-' + randomUUID()
   const attached = project.paths.length>0
+  const enhanced = project.mode==='enhanced'
   const root = project.home
   const filesystem = { ':minimal':'read', ':slash_tmp':'read' }
-  const rules = { filesystem, network:{enabled:false} }
+  const rules = { filesystem, network:{enabled:enhanced} }
   if (attached) {
     // Let Codex supply the standard .git/.agents/.codex safeguards and
     // writable roots. Limit additional reads and use a private tool TMPDIR.
@@ -77,11 +79,13 @@ async function projectMode(project) {
     filesystem[':tmpdir'] = 'write'
     filesystem[':workspace_roots'] = {'.':'write'}
   }
-  if (project.mode === 'enhanced') {
-    filesystem[root] = 'read'
-    filesystem[root + '/.*'] = 'deny'
-    filesystem[root + '/.*/**'] = 'deny'
-    filesystem[root + '/Library'] = 'deny'
+  if (enhanced) {
+    // Keep the OS sandbox and its deny rules, even for unattended runs.
+    filesystem[':root']='deny'
+    filesystem[':tmpdir']='write'
+    filesystem[root]='write'
+    for (const path of protectedHome) filesystem[join(root,path)]='deny'
+    for (const name of protectedNames) filesystem['/**/'+name]='deny'
   }
   for (const name of sensitive) filesystem[join(root,name)] = 'deny'
   if (!attached || project.mode==='enhanced' || !(await protectWorkspace(filesystem,project.paths))) {
@@ -98,11 +102,11 @@ async function projectMode(project) {
       if (existsSync(path)) filesystem[path] = 'read'
     }
   }
-  if (process.execPath.includes(sep + '.nvm/versions/node/')) {
+  if (process.execPath.includes(sep + '.nvm/versions/node/') && !(enhanced && process.execPath.startsWith(root+sep))) {
     filesystem[dirname(dirname(process.execPath))] = 'read'
   }
   return {
-    cwd: project.path, runtimeWorkspaceRoots: project.paths, approvalPolicy: 'on-request',
+    cwd: project.path, runtimeWorkspaceRoots: project.paths, approvalPolicy: enhanced ? 'never' : 'on-request',
     permissions,
     config: {
       permissions: { [permissions]: rules },
@@ -113,11 +117,16 @@ async function projectMode(project) {
 
 export function workspaceGuidance(project, allowAgents) {
   const root = project.home
+  if (project.mode==='enhanced') {
+    const scope=project.sensitiveTool && project.sensitiveFiles==='ask'
+      ? 'For a necessary operation on one protected project configuration file, use request_project_file and await explicit authorization. Never ask the user to paste credentials.'
+      : 'Protected files are unavailable. Skip the blocked step, continue independent work and report any remaining blocker. Do not ask for exceptions or credentials.'
+    return 'The current Web permissions replace prior Web scope guidance. Network and ordinary files in the selected workspaces and user home are available for the task. Work within the requested scope. Never request sandbox escalation, work around file protections, or print secret values. '
+      + scope + (allowAgents ? '' : ' Never delegate to other agents.') + ' Answer in the user’s language. Workspace roots (data): '+JSON.stringify(project.paths)
+  }
   const scope = project.mode === 'workspace'
     ? 'Work only in the selected workspace directories.'
-    : (project.mode === 'enhanced'
-        ? 'You may read ordinary files in the home directory for this task. Ask for writes outside the workspace.'
-        : 'Ask before accessing paths outside the workspace.')
+    : 'Ask before accessing paths outside the workspace.'
       + ' Use permissions.request_permissions for a turn or with_additional_permissions for one command. Request specific non-hidden paths under the user home directory or /Volumes. User home (data): ' + JSON.stringify(root) + '.'
   const approval = project.nativeApproval
     ? ' The current Web permissions replace prior Web scope guidance. Use the sandbox first. If a necessary development command is blocked, request one-time approval for that exact command using require_escalated and explain the need. Do not try multiple ways around a denial.'
@@ -158,12 +167,12 @@ export class CodexRpc {
     if (!project) args.push('--disable', 'shell_tool')
     else {
       args.push('--enable', 'exec_permission_approvals')
-      args.push(project.mode === 'workspace' ? '--disable' : '--enable', 'request_permissions_tool')
+      args.push(project.mode === 'ask' ? '--enable' : '--disable', 'request_permissions_tool')
     }
     // Keep profile/credential selection entirely in codex-profile, including project mode.
     // Resolve the profile in a neutral directory before starting or resuming a project.
     let temp
-    if (project?.paths.length) {
+    if (project?.paths.length || project?.mode==='enhanced') {
       temp = mkdtempSync(join(realpathSync(cwd),'tools-'))
       const bins = [dirname(process.execPath)]
       const appleTools = '/Library/Developer/CommandLineTools/usr/bin'
@@ -301,18 +310,22 @@ export class CodexRpc {
     }
     const response = await this.call(threadId ? 'thread/resume' : 'thread/start', {
       ...(threadId ? {threadId, excludeTurns:true} : {ephemeral:!project}),
+      ...(!threadId && project?.sensitiveTool ? {dynamicTools:[fileTool]} : {}),
       approvalsReviewer: 'user', ...mode,
       ...(requestedModel ? {model:requestedModel,allowProviderModelFallback:false} : {}),
       ...(project ? { modelProvider: provider } : {})
     }, threadId ? '无法恢复原生对话，请检查配置或 CLI 版本。' : '无法创建对话，请检查 codex-profile、CLI 版本和模型配置。')
+    const enhanced=project?.mode==='enhanced'
     check(response.thread?.ephemeral === !project && (!threadId || response.thread.id === threadId)
       && response.approvalPolicy === mode.approvalPolicy
-      && response.sandbox?.networkAccess === false, '当前 CLI 未确认会话权限，已停止发送问题。', 503)
+      && response.sandbox?.networkAccess === enhanced, '当前 CLI 未确认会话权限，已停止发送问题。', 503)
     if (project) {
       const { sandbox, runtimeWorkspaceRoots: roots, activePermissionProfile: active } = response
-      const confirmed = project.paths.length
-        ? sandbox.type === 'workspaceWrite' && sandbox.writableRoots?.length === project.paths.length - 1
-          && project.paths.slice(1).every(path => sandbox.writableRoots.includes(path))
+      const writable=project.paths.slice(1)
+      if (enhanced) writable.push(project.home)
+      const confirmed = project.paths.length || enhanced
+        ? sandbox.type === 'workspaceWrite' && sandbox.writableRoots?.length === writable.length
+          && writable.every(path => sandbox.writableRoots.includes(path))
           && sandbox.excludeTmpdirEnvVar === false && sandbox.excludeSlashTmp === true
         : sandbox.type === 'readOnly'
       check(confirmed && response.cwd === project.path && response.thread.cwd === project.path

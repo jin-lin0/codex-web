@@ -51,6 +51,7 @@
           <span id="crumbDivider" hidden>/</span>
           <button class="title" id="title" type="button" disabled>新对话</button>
         </div>
+        <button id="showFiles" title="会话文件变更" aria-label="会话文件变更" aria-haspopup="dialog" aria-controls="changesDialog" hidden><i data-icon="fileCode"></i><span>文件变更</span><b></b></button>
         <div class="account-control">
           <button type="button" id="picker" aria-expanded="false" aria-controls="choices" aria-haspopup="true" class="control" title="切换 CLI 配置"></button>
           <div class="connection" id="connection" role="status"><span></span><b>连接中</b></div>
@@ -94,7 +95,8 @@
               <div class="field-head"><h3>引用项目文件</h3><small id="fileHint" role="status"></small></div>
               <div id="fileMatches" role="listbox" aria-label="项目文件"></div>
             </div>
-            <textarea rows="2" id="prompt" title="Enter 发送，Shift + Enter 换行" maxlength="64000" aria-label="输入问题" aria-autocomplete="list" aria-controls="fileMatches" placeholder="输入问题，或粘贴代码…"></textarea>
+            <button id="mobileTools" type="button" class="icon-btn" title="展开工具" aria-label="展开工具" aria-expanded="false" aria-controls="promptTools" data-icon="plus"></button>
+            <textarea rows="1" id="prompt" title="Enter 发送，Shift + Enter 换行" maxlength="64000" aria-label="输入问题" aria-autocomplete="list" aria-controls="fileMatches" placeholder="输入问题，或粘贴代码…"></textarea>
             <div id="followup" hidden>
               <div class="live-status">
                 <span id="taskStatus" role="status">正在连接…</span>
@@ -103,7 +105,7 @@
               <button id="enqueue" class="text-btn" type="button" title="下一轮发送 (Tab)">排队<kbd>Tab</kbd></button>
               <button id="steer" class="outline" type="button" title="加入当前任务 (Enter)">立即补充<kbd>↵</kbd></button>
             </div>
-            <div class="toolbar">
+            <div class="toolbar" id="promptTools">
               <button type="button" id="addImage" class="icon-btn" title="添加图片 · 支持粘贴或拖入 PNG、JPEG、WebP" aria-label="添加图片" data-icon="image"></button>
               <button type="button" id="mentionFile" class="icon-btn" title="引用项目文件 (@)" aria-label="引用项目文件" aria-controls="fileMatches" aria-expanded="false" hidden>@</button>
               <button type="button" id="project" class="control" aria-haspopup="dialog" aria-controls="projectDialog"><i data-icon="folder"></i><span>工作目录</span><i data-icon="chevron"></i></button>
@@ -153,6 +155,16 @@
       </section>
     </main>
   </div>
+
+  <dialog id="changesDialog" aria-labelledby="changesTitle">
+    <div class="dialog-title"><h2 id="changesTitle"><i data-icon="fileCode"></i>会话文件变更</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></div>
+    <div class="change-controls">
+      <input id="changeSearch" type="search" autocomplete="off" placeholder="搜索文件名或路径" aria-label="搜索变更路径">
+      <div id="changeKinds" role="group" aria-label="按操作筛选"></div>
+    </div>
+    <div id="changeList" tabindex="0" aria-label="本会话的变更记录"></div>
+    <div class="change-footer"><p id="changeCoverage"></p><p id="changeStatus" role="status"></p></div>
+  </dialog>
 
   <dialog id="confirmEnhanced" aria-labelledby="enhancedTitle" aria-describedby="enhancedNote">
     <div class="dialog-title"><h2 id="enhancedTitle"><i data-icon="shield"></i>启用增强访问？</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></div>

@@ -10,9 +10,11 @@ const output = process.env.DESK_SCREENSHOTS || '.local'
 let chosen = ''
 const actions = []
 const opened = []
+const located = []
 const app = await fixture({
   choose: async () => chosen,
   openEditor: path => opened.push(path),
+  openFinder: path => located.push(path),
   failure: () => actions[0]?.failure && actions.shift().failure,
   respond: event => {
     const action=actions.shift()
@@ -527,7 +529,8 @@ try {
   assert.match(await evaluate('document.getElementById("prompt").value'), /目录结构.*\n先保留草稿$/)
   assert.equal(await evaluate('document.querySelectorAll(".message").length'),0)
   await set('#prompt','确认工作目录')
-  actions.push('directory', 'add', 'edit', 'check', 'failure')
+  actions.push('directory', 'add', 'edit', 'check', 'failure',{reply:
+    'demo 已处理 **[示例](示例.txt#L2)** 和 [脚本](<'+chosen+'/src/示例 文件.js:1:2>)。\n\n[网站](https://example.com) [不安全](javascript:alert(1)) `[代码](src/app.js)`'})
   await press('#send')
   await until('document.querySelector(".approval pre")?.textContent.includes("pwd")')
   assert.equal(app.requests.at(-1).profile,'demo')
@@ -565,6 +568,51 @@ try {
   assert.match(activity, /退出码 7/)
   assert.doesNotMatch(activity, /edited-content|fixture-content|desk-fixture/)
   await capture('work-log')
+  assert.equal(await evaluate('document.querySelectorAll(".assistant .finder-link").length'),2)
+  assert.equal(await evaluate('document.querySelectorAll(".assistant .body a").length'),1)
+  assert.equal(located.length,0)
+  await press('.assistant .finder-link')
+  await until('document.querySelector("#toast").textContent.includes("访达")')
+  assert.equal(located[0],await realpath(chosen+'/示例.txt'))
+  await press('.assistant p > .finder-link')
+  await until('!document.querySelector(".assistant p > .finder-link").disabled')
+  assert.equal(located[1],await realpath(chosen+'/src/示例 文件.js'))
+  await press('#showFiles')
+  await until('document.querySelector("#changesDialog").open')
+  assert.equal(await evaluate('document.querySelectorAll(".change-row").length'),2)
+  await capture('changes')
+  await press('#changeKinds [data-kind=add]')
+  assert.equal(await evaluate('document.querySelectorAll(".change-row").length'),1)
+  await press('.change-row [title*="访达"]')
+  await until('document.querySelector("#changeStatus").textContent.includes("访达")')
+  assert.equal(located[2],await realpath(chosen+'/示例.txt'))
+  await size(320,568)
+  await fits('#changeList','#changeSearch','#changesDialog .close')
+  await capture('changes-mobile')
+  await press('#changesDialog .close')
+  await size(390,844)
+  await press('#prompt')
+  // Safari can pan the visual viewport without resizing the layout viewport.
+  await evaluate(`Object.defineProperties(visualViewport,{
+    height:{value:395,configurable:true}, offsetTop:{value:55,configurable:true}
+  });visualViewport.dispatchEvent(new Event('resize'))`)
+  await until('document.querySelector("#shell").getBoundingClientRect().bottom===450')
+  assert.ok(await evaluate('document.querySelector("#send").getBoundingClientRect().bottom<=450 && document.querySelector("#scroll").clientHeight>265'))
+  await evaluate("delete visualViewport.height;delete visualViewport.offsetTop;visualViewport.dispatchEvent(new Event('resize'))")
+  await size(390,384)
+  await until('document.querySelector("#shell").classList.contains("typing")')
+  await set('#prompt','请继续检查')
+  await fits('#mobileTools','#prompt','#send')
+  assert.ok(await evaluate('document.querySelector("#scroll").clientHeight>250'))
+  await capture('mobile-typing')
+  await set('#prompt','多行草稿\n'.repeat(12))
+  assert.ok(await evaluate('document.querySelector("#prompt").clientHeight<85 && document.querySelector("#scroll").clientHeight>220'))
+  await press('#mobileTools')
+  await fits('#mode','#project','#tune','#send')
+  await press('#mobileTools')
+  await set('#prompt','')
+  await evaluate('document.querySelector("#prompt").blur()')
+  await size(1440,900)
   await press('.work-log li:first-child .step-head')
   await until('document.querySelector(".tool-detail[open] pre")?.textContent.includes("pwd")')
   await capture('command-details')

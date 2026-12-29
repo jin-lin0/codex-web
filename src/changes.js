@@ -1,0 +1,215 @@
+import { lstat, opendir, realpath } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { isCurrentProject, projectPath } from './projects.js'
+import { localPath, visiblePath } from './finder.js'
+
+// Compare metadata, never file contents. A directory comparison can also see
+// another writer; keep it distinguishable from a completed CLI patch.
+const maxEntries=30000, maxChanges=2000
+const skipped=/^(?:\.git|\.svn|\.hg|node_modules|__pycache__|\.cache|\.next|\.venv|\.DS_Store)$/i
+
+async function metadata(file) {
+  try {
+    const stat=await lstat(file,{bigint:true})
+    if (!stat.isFile() || stat.nlink!==1n) return undefined
+    return {key:stat.dev+':'+stat.ino+':'+stat.birthtimeNs, stamp:stat.size+':'+stat.mtimeNs+':'+stat.ctimeNs,
+      born:Number(stat.birthtimeMs),modified:Number(stat.mtimeMs)}
+  } catch (error) { return error.code==='ENOENT' ? null : undefined }
+}
+
+async function snapshot(project) {
+  const files=new Map()
+  let count=0, partial=false
+  for (const [index,root] of project.paths.entries()) {
+    if (!await isCurrentProject(root,project.ids[index])) return {files,partial:true}
+    const dirs=[root]
+    for (const dir of dirs) {
+      try {
+        if (await realpath(dir)!==dir) { partial=true; continue }
+        const pending=[]
+        for await (const entry of await opendir(dir,{bufferSize:128})) {
+          if (++count>maxEntries) { partial=true; break }
+          if (skipped.test(entry.name) || entry.isSymbolicLink()) continue
+          const file=join(dir,entry.name)
+          if (!visiblePath(file,project)) continue
+          if (entry.isDirectory()) dirs.push(file)
+          if (entry.isFile()) pending.push(file)
+        }
+        for (let i=0;i<pending.length;i+=64) {
+          await Promise.all(pending.slice(i,i+64).map(async file=>{
+            const info=await metadata(file)
+            if (info) files.set(file,info)
+          }))
+        }
+        if (count>maxEntries) return {files,partial:true}
+      } catch { partial=true }
+    }
+  }
+  return {files,partial}
+}
+
+// Commands can address files outside every attached root. Only sample explicit
+// paths, including quoted paths and $HOME. Never execute, expand globs, or
+// recursively inspect directories named in a command.
+function candidates(text,cwd,project) {
+  const paths=new Set()
+  const words=/"([^"\n]+)"|'([^'\n]+)'|([^\s<>|;&'"()]+)/g
+  for (const match of text.slice(0,64000).matchAll(words)) {
+    let value=match[1] || match[2] || match[3]
+    if (!value || /[*?\x00-\x1f]|^[-]/.test(value)) continue
+    value=value.replace(/^(?:~|\$HOME|\$\{HOME\})\//,project.home+'/')
+    if (!isAbsolute(value) && !value.includes('/') && !value.includes('.')) continue
+    const file=localPath(resolve(cwd,value))
+    if (projectPath(project.paths,file)?.split(sep).some(part=>skipped.test(part))) continue
+    if (visiblePath(file,project)) paths.add(file)
+    if (paths.size>=64) break
+  }
+  return paths
+}
+
+async function sample(paths) {
+  const files=new Map()
+  await Promise.all([...paths].map(async file=>{
+    const parent=await realpath(dirname(file)).catch(error=>error.code==='ENOENT' ? null : undefined)
+    if (parent===null) { files.set(file,null); return }
+    if (parent!==dirname(file)) return
+    const value=await metadata(file)
+    if (value!==undefined) files.set(file,value)
+  }))
+  return files
+}
+
+function compare(before,after,record) {
+  const removed=new Map()
+  for (const [path,old] of before) {
+    const now=after.get(path)
+    if (old && !now) removed.set(old.key,path)
+    else if (old && now && (old.key!==now.key || old.stamp!==now.stamp)) record('update',path)
+  }
+  for (const [path,now] of after) {
+    if (!now || before.get(path)) continue
+    const previous=removed.get(now.key)
+    if (previous) {
+      record('move',previous,path)
+      removed.delete(now.key)
+    } else record('add',path)
+  }
+  for (const path of removed.values()) record('delete',path)
+}
+
+export class FileChanges {
+  constructor(project,emit) {
+    this.project=project
+    this.full=project.mode==='full'
+    this.emit=emit
+    this.files=new Map()
+    this.commands=new Map()
+    this.pending=Promise.resolve()
+    this.at=Date.now()
+  }
+
+  async start() {
+    if (this.full && this.project.paths.length) this.before=await snapshot(this.project)
+  }
+
+  name(value) {
+    const p=this.project
+    if (typeof value!=='string' || !value) return
+    const file=localPath(resolve(p.path,value))
+    if (!visiblePath(file,p)) return
+    const local=projectPath(p.paths,file)
+    if (local) return local
+    if (this.full) return file.startsWith(p.home+sep) ? '~'+file.slice(p.home.length) : file
+  }
+
+  record(source,kind,file,destination) {
+    const path=this.name(file), to=destination && this.name(destination)
+    if (!path || destination && !to) { this.hidden=true; return }
+    const key=JSON.stringify([kind,path,to])
+    const previous=this.files.get(key)
+    if (previous && source!=='patch') return
+    if (!previous && this.files.size>=maxChanges) { this.partial=true; return }
+    this.files.set(key,{kind,path,to,source})
+    this.dirty=true
+  }
+
+  observe(method,item) {
+    if (!item || !['item/started','item/completed'].includes(method)) return
+    if (method==='item/completed' && item.type==='fileChange' && item.status==='completed') {
+      for (const change of item.changes || []) {
+        const kind=change?.kind?.type
+        if (!['add','update','delete'].includes(kind)) continue
+        const to=change.kind.move_path || change.kind.movePath
+        this.record('patch',to?'move':kind,change.path,to)
+      }
+      this.publish()
+    }
+    if (!this.full || item.type!=='commandExecution') return
+    if (method==='item/started') {
+      const cwd=isAbsolute(item.cwd || '') ? item.cwd : this.project.path
+      const command=String(item.command || '').replace(/^\/\S+\/(?:ba|z)?sh -\w*c '(.*)'$/s,'$1')
+      const paths=candidates(command,cwd,this.project)
+      this.commands.set(item.id,{paths,before:sample(paths),at:Date.now()})
+    } else {
+      const command=this.commands.get(item.id)
+      if (command) {
+        this.commands.delete(item.id)
+        this.queueComparison(command)
+      }
+    }
+  }
+
+  queueComparison({paths,before,at}) {
+    // Start the I/O at command completion, apply the observations in order.
+    const after=sample(paths)
+    this.pending=this.pending.then(async()=>{
+      this.afterCommand(paths,await before,await after,at)
+    }).catch(()=>{this.partial=true})
+  }
+
+  afterCommand(paths,old,now,at) {
+    for (const file of paths) {
+      if (!old.has(file) || !now.has(file)) {
+        old.delete(file)
+        now.delete(file)
+        continue
+      }
+      // A fast command can finish before its start event reaches the Web
+      // process. Prefer the pre-turn state for mounted files.
+      if (this.before && !this.before.partial && projectPath(this.project.paths,file)) {
+        old.set(file,this.before.files.get(file) || null)
+      } else if (now.get(file)?.born>=at-10 && now.get(file).modified>=at-10) old.set(file,null)
+    }
+    compare(old,now,(...args)=>this.record('command',...args))
+    if (this.before) for (const [file,state] of now) {
+      if (!projectPath(this.project.paths,file)) continue
+      if (state) this.before.files.set(file,state)
+      else this.before.files.delete(file)
+    }
+    if (this.dirty) this.publish()
+  }
+
+  publish() {
+    if (!this.files.size && !this.hidden && !this.full) return
+    this.dirty=false
+    this.emit({type:'changes',changes:{at:this.at,files:[...this.files.values()],full:this.full,
+      unmounted:this.full && !this.project.paths.length,partial:!!this.partial,hidden:!!this.hidden}})
+  }
+
+  async finish() {
+    for (const command of this.commands.values()) this.queueComparison(command)
+    await this.pending
+    if (this.before) {
+      const after=await snapshot(this.project)
+      this.partial ||= this.before.partial || after.partial
+      // A truncated scan or a replaced root must not turn missing observations
+      // into a mass deletion or claim every existing file was added.
+      if (this.partial) {
+        for (const key of this.before.files.keys()) if (!after.files.has(key)) this.before.files.delete(key)
+        for (const key of after.files.keys()) if (!this.before.files.has(key)) after.files.delete(key)
+      }
+      compare(this.before.files,after.files,(...args)=>this.record('directory',...args))
+    }
+    this.publish()
+  }
+}

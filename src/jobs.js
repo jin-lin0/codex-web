@@ -20,6 +20,7 @@ class Job {
     this.runStarted = Promise.withResolvers()
     this.pending = new Map()
     this.steps = []
+    this.changes = null
     this.text = ''
     this.steers = []
     this.images = this.body.images || []
@@ -34,6 +35,7 @@ class Job {
       case 'delta': this.text += event.text; this.progress = null; break
       case 'replace': this.text = event.text; this.progress = null; break
       case 'step': this.steps[event.index] = event; break
+      case 'changes': this.changes = event; break
       case 'compacted': this.compacted = true; break
       case 'activity': this.progress = event; break
       case 'usage': this.usage = event; break
@@ -59,7 +61,7 @@ class Job {
   }
   replay(send, prior) {
     send({type:'snapshot',...this.summary(),prompt:this.body.prompt,images:this.images,prior,steers:this.steers,queue:this.queue})
-    for (const e of [this.status,this.ready,this.started && {type:'started'},...this.steps,
+    for (const e of [this.status,this.ready,this.started && {type:'started'},...this.steps,this.changes,
       {type:'replace',text:this.text},this.usage,this.compacted && {type:'compacted'},this.progress,...this.pending.values()]) if (e) send(e)
   }
   attach(send, signal) {

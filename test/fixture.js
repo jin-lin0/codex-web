@@ -6,7 +6,7 @@ import { start } from '../src/http.js'
 
 // The real CLI talks only to a loopback Responses fixture for the test prompts.
 // Do not pass through the user's HOME, CODEX_HOME, login, proxy or app settings.
-export async function fixture({ choose, respond, failure, onRequest, models, env, openEditor = () => {
+export async function fixture({ choose, respond, failure, onRequest, models, env, openFinder=()=>{throw new Error('No Finder configured for test')}, openEditor = () => {
   throw new Error('No editor configured for test')
 } } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'desk-fixture-'))
@@ -77,7 +77,7 @@ export async function fixture({ choose, respond, failure, onRequest, models, env
       'base_url = "' + address + '/' + profile + '/v1"', 'wire_api = "responses"', ''
     ].join('\n'), { mode: 0o600 })
   }
-  const options = { port: 0, choose, openEditor, env: {
+  const options = { port: 0, choose, openEditor, openFinder, env: {
     PATH: process.env.PATH, HOME: home, CODEX_HOME: join(home, '.codex'), LANG:'en_US.UTF-8', ...env
   } }
   let app = await start(options)

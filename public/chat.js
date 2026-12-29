@@ -110,6 +110,7 @@ function receive(chat, job, data) {
     case 'started': job.started = answer.started = true; break
     case 'usage': chat.stats = data.stats; break
     case 'queue': job.queue = data.queue; break
+    case 'changes': answer.changes = data.changes; break
     case 'steered': {
       const user=chat.messages.at(-2)
       user.text += '\n'+data.text

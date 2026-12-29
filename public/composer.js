@@ -14,12 +14,74 @@ const modeOptions = {
   full: ['alert','完全访问文件和网络，命令无需审批']
 }
 
+// iOS moves the visual viewport above the keyboard. Android can resize the
+// layout viewport instead. Keep the scrolling transcript between the header
+// and the composer in both cases, without interfering with pinch zoom.
+function mobileInput(box, resize) {
+  const shell=$('shell'), toggle=$('mobileTools'), viewport=window.visualViewport
+  const narrow=matchMedia('(max-width:780px), (pointer:coarse) and (max-width:1024px)')
+  let frame, timer, direct=false, initialHeight=0, initialWidth=0
+  function tools(show) {
+    shell.classList.toggle('tools-open',show)
+    toggle.setAttribute('aria-expanded',String(show))
+    toggle.title=show?'收起工具':'展开工具'
+    toggle.setAttribute('aria-label',toggle.title)
+  }
+  function update() {
+    const height=viewport?.height || innerHeight
+    // A rotated phone also loses height, even with its keyboard closed.
+    if (initialWidth!==innerWidth) { initialWidth=innerWidth; initialHeight=innerHeight }
+    const compact=narrow.matches && document.activeElement===box &&
+      (direct || Math.max(initialHeight,innerHeight)-height>90)
+    if (!compact) tools(false)
+    const changed=compact!==shell.classList.contains('typing')
+    shell.classList.toggle('typing',compact)
+    if (compact && (!viewport || Math.abs(viewport.scale-1)<.02)) {
+      shell.style.setProperty('--visible-height',height+'px')
+      shell.style.setProperty('--visible-top',(viewport?.offsetTop || 0)+'px')
+    } else {
+      shell.style.removeProperty('--visible-height')
+      shell.style.removeProperty('--visible-top')
+    }
+    if (changed) resize()
+  }
+  function schedule() {
+    cancelAnimationFrame(frame)
+    frame=requestAnimationFrame(update)
+  }
+  box.addEventListener('pointerdown',()=>{direct=narrow.matches; schedule()})
+  box.addEventListener('focus',()=>{
+    clearTimeout(timer)
+    initialHeight=innerHeight
+    initialWidth=innerWidth
+    schedule()
+  })
+  box.addEventListener('blur',()=>{
+    direct=false
+    timer=setTimeout(schedule,120)
+  })
+  for (const id of ['mobileTools','send','steer','enqueue']) {
+    $(id).addEventListener('mousedown',e=>{
+      if (shell.classList.contains('typing')) e.preventDefault()
+    })
+  }
+  toggle.onclick=()=>{
+    tools(!shell.classList.contains('tools-open'))
+    box.focus({preventScroll:true})
+    resize()
+  }
+  window.addEventListener('resize',schedule)
+  viewport?.addEventListener('resize',schedule)
+  viewport?.addEventListener('scroll',schedule)
+}
+
 export function setupComposer({ submit, follow, chooseProfile, refresh, changeOptions, changeMode, chooseProject, toast, templates }) {
   const box = $('prompt')
   box.maxLength = limits.prompt
   let chat, busy, available, menu, activeJob
   let target, loading, applying = false, defaults = {}
   const attachments=setupAttachments({updateSend,resize,toast})
+  mobileInput(box,resize)
   const persistOptions = $('persistOptions')
   const goal=$('goal')
   const goalLimit=$('goalLimit')
@@ -234,6 +296,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
         : '项目敏感文件逐次审批，账号凭证保持隔离。'
     }
     if (confirm.dataset.mode==='full') protection='增强访问的敏感文件保护在此模式下不生效。仅对可信任务启用，切换模式后已执行的操作无法撤销。'
+      +(chat.project?'文件变更会对比工作目录，目录外操作可能漏记。':'未选择工作目录，只能记录补丁和部分命令明确涉及的文件。')
     $('enhancedProtection').textContent=loading?'':protection
     $('enhancedTarget').textContent = loading ? '正在核对服务商…'
       : ready ? [chat.profile, provider.name, providerNote(provider)].join(' · ')

@@ -63,6 +63,7 @@ export function setupHistoryPanel(lock,{confirmChats,historyChanged}) {
       const {messages}=await api('previewChat',{id:item.id,profile:item.profile,archived:archived.checked},controller.signal)
       if (controller.signal.aborted) return
       status(messages.length?'':'暂无消息')
+      preview.project=item.project
       preview.replaceChildren(...messages.map(m=>messageNode(m,item.profile)))
       preview.scrollTop=0
     } catch (e) {

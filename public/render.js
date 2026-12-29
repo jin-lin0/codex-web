@@ -101,19 +101,33 @@ export function copyButton(text, showLabel = false) {
 }
 
 // Render a small Markdown subset only via DOM text nodes. No HTML or external image loads.
-function inline(node, text) {
-  const tokens = /\x60([^\x60\n]+)\x60|\*\*([^*\n]+)\*\*|\[([^\]\n]{1,280})\]\((https?:\/\/[^\s()]{1,2048})\)/gi
+function inline(node, text, bold=true) {
+  const tokens = /\x60([^\x60\n]+)\x60|\*\*([^*\n]+)\*\*|\[([^\]\n]{1,280})\]\((<[^<>\n]{1,4096}>|(?:[^()\n\\]|\\[()]|\([^()\n]*\)){1,4096})\)/gi
   let last = 0
   for (const match of text.matchAll(tokens)) {
     node.append(text.slice(last, match.index))
     if (match[1]) node.append(el('code','',match[1]))
-    else if (match[2]) node.append(el('strong','',match[2]))
-    else {
-      const a = el('a', '', match[3])
-      a.href = match[4]
-      a.target = '_blank'
-      a.rel = 'noreferrer noopener'
-      node.append(a)
+    else if (match[2]) {
+      const strong=el('strong')
+      if (bold) inline(strong,match[2],false)
+      else strong.textContent=match[2]
+      node.append(strong)
+    } else {
+      const label=match[3].replace(/^\x60(.+)\x60$/,'$1')
+      const target=match[4].trim().replace(/^<(.+)>$/,'$1').replace(/\\([()])/g,'$1')
+      if (/^https?:\/\/[^\s]+$/i.test(target)) {
+        const a=el('a','',label)
+        a.href=target
+        a.target='_blank'
+        a.rel='noreferrer noopener'
+        node.append(a)
+      } else if (/^file:\/\/\//i.test(target) || (target && !/^[a-z][\w+.-]*:|^\/\/|^[#?]|[\\\x00-\x1f]/i.test(target.replace(/:\d+(?::\d+)?$/,'')))) {
+        const link=el('button','finder-link',label)
+        link.type='button'
+        link.dataset.path=target
+        link.title='在 Mac 访达中显示 · '+target
+        node.append(link)
+      } else node.append(match[0])
     }
     last = match.index + match[0].length
   }

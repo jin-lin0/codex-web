@@ -4,6 +4,7 @@ import { api } from './api.js'
 import { applyChatDefaults, beginTurn, nameOf, newChat, projectRef, runTurn, ticket } from './chat.js'
 import { setupSidebar, mobile, hideMobile } from './sidebar.js'
 import { setupMessages } from './messages.js'
+import { setupChanges } from './changes.js'
 import { setupProjects } from './projects.js'
 import { setupComposer } from './composer.js'
 import { setupSettings } from './settings.js'
@@ -252,6 +253,7 @@ function renderSession() {
 function renderControls() {
   composer.render(current, profiles, projects, jobs.get(current.id))
   renderSession()
+  renderChanges()
 }
 
 async function control(action,values={}) {
@@ -457,6 +459,7 @@ async function monitor(chat,turn) {
     if (type === 'warning') toast(turn.warning)
     if (type === 'approval' || type === 'resolved') renderHistory()
     if (current !== chat) return
+    if (type==='changes' || type==='ready') renderChanges()
     if (['next','snapshot','steered'].includes(type) || (type==='ready' && data.rotated)) {
       renderControls()
       messages.render(chat,turn)
@@ -504,6 +507,7 @@ async function monitor(chat,turn) {
 
 document.querySelectorAll('[data-icon]').forEach(n => n.append(icon(n.dataset.icon)))
 setupChoices()
+const renderChanges=setupChanges(()=>current,toast)
 document.querySelectorAll('dialog .close').forEach(n => n.onclick = () => n.closest('dialog').close())
 const templates = setupTemplates(renderControls)
 const openSettings = setupSettings(toast, refresh, chooseProfile, policy => {

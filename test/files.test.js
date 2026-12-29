@@ -1,0 +1,138 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdir, realpath, readFile, stat, writeFile, symlink, rename, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fixture, client, toolAction } from './fixture.js'
+import { readEvents } from '../public/api.js'
+import { FileChanges } from '../src/changes.js'
+
+test('访达只定位本地普通文件和目录，处理相对路径、中文、空格、行号和 file 链接',async t=>{
+  const opened=[]
+  const app=await fixture({openFinder:path=>opened.push(path)})
+  t.after(()=>app.close())
+  const {api,post}=await client(app)
+  const home=await realpath(app.home)
+  const folder=join(home,'测试项目'), file=join(folder,'演示 (1).js')
+  await mkdir(folder)
+  await writeFile(file,'content')
+  await writeFile(join(folder,'.env.local'),'secret')
+  await symlink(file,join(folder,'alias'))
+  const projectId=(await api('project',{path:folder})).project.id
+  for (const path of ['演示 (1).js:18:3',file+'#L12-L14','file://'+encodeURI(file),'~/测试项目/演示 (1).js','./演示%20(1).js',folder]) {
+    assert.deepEqual(await api('reveal',{path,projectId}),{ok:true})
+  }
+  assert.deepEqual(opened,[file,file,file,file,file,folder])
+  for (const path of ['.env.local','alias','file://server/share','//server/path','javascript:alert(1)','https://example.com','%2e%2e/test','/etc/passwd','absent.js','foo\0bar']) {
+    assert.equal((await post('reveal',{path,projectId})).status,400,path)
+  }
+  assert.equal(opened.length,6)
+})
+
+test('文件变更完整记录成功补丁，隐藏敏感路径并排除审批拒绝和失败的补丁',async()=>{
+  let result
+  const audit=new FileChanges({path:'/work',paths:['/work'],home:'/home',mode:'workspace'},e=>result=e.changes)
+  const changes=Array.from({length:16},(_,i)=>({path:'src/file'+i,kind:{type:'add'},diff:'secret-content'}))
+  const item={type:'fileChange',changes:[...changes,{path:'.env',kind:{type:'update'}}]}
+  for (const status of ['declined','failed']) audit.observe('item/completed',{...item,status})
+  assert.equal(result,undefined)
+  audit.observe('item/completed',{...item,status:'completed'})
+  await audit.finish()
+  assert.equal(result.files.length,16)
+  assert.ok(result.hidden)
+  assert.doesNotMatch(JSON.stringify(result),/\.env|secret-content/)
+})
+
+test('目录对比能发现脚本间接写入，目录被替换时不会把整棵树报成删除',async t=>{
+  const app=await fixture()
+  t.after(()=>app.close())
+  const {api}=await client(app)
+  const home=await realpath(app.home), path=join(home,'source')
+  await mkdir(path)
+  await writeFile(join(path,'previous'),'content')
+  await writeFile(join(path,'removed'),'content')
+  const {project}=await api('project',{path})
+  const scope={mode:'full',home,path,paths:[path],ids:[project.id]}
+  let result
+  const tracker=new FileChanges(scope,e=>result=e.changes)
+  await tracker.start()
+  await writeFile(join(path,'previous'),'edit')
+  await writeFile(join(path,'created'),'content')
+  await unlink(join(path,'removed'))
+  await tracker.finish()
+  assert.deepEqual(result.files.map(f=>f.kind).sort(),['add','delete','update'])
+  assert.ok(result.files.every(f=>f.source==='directory'))
+  const replaced=new FileChanges(scope,e=>result=e.changes)
+  await replaced.start()
+  await rename(path,path+'-old')
+  await mkdir(path)
+  await replaced.finish()
+  assert.equal(result.partial,true)
+  assert.deepEqual(result.files,[])
+})
+
+test('无沙箱的命令改动按对话和轮次保存，跨交接、重开和重启，删除会清理记录',async t=>{
+  const commands=[]
+  const app=await fixture({respond:e=>{
+    if (commands.length) return toolAction(e,'exec_command',{cmd:commands.shift(),login:false})
+  }})
+  t.after(()=>app.close())
+  const home=await realpath(app.home)
+  const root=join(home,'demo'),other=join(home,'extra')
+  await mkdir(root)
+  await mkdir(other)
+  await writeFile(join(root,'old.txt'),'old')
+  await writeFile(join(root,'remove.txt'),'remove')
+  await writeFile(join(root,'manual.txt'),'unchanged')
+  await writeFile(join(root,'rename.txt'),'moved')
+  const {api,post}=await client(app)
+  const {dirs}=await api('workspace',{action:'save',paths:[root,other],version:''})
+  const key={id:randomUUID(),profile:'demo'}
+  const projectId=dirs[0].id
+  const fullRoute=(await api('defaults',{profile:key.profile,projectId})).connection.route
+  const body={...key,projectId,additionalProjectIds:[dirs[1].id],mode:'full',fullRoute,model:'',effort:'',revision:0,route:'',prompt:'操作文件'}
+  async function send(params) {
+    const res=await post('ask',params)
+    const events=await Array.fromAsync(readEvents(res.body))
+    assert.equal(events.at(-1).type,'done',JSON.stringify(events))
+    params.route=events.find(e=>e.type==='ready').route
+    params.revision=events.at(-1).revision
+    return events.filter(e=>e.type==='changes').at(-1)?.changes
+  }
+  commands.push('echo one > new.txt; echo two >> old.txt; mv rename.txt moved.txt; rm remove.txt; echo secret > .env; echo new > "'+other+'/other.txt"')
+  const report=await send(body)
+  const files=report.files.map(f=>f.kind+' '+f.path).sort()
+  assert.deepEqual(files,['add [1] demo/new.txt','add [2] extra/other.txt','delete [1] demo/remove.txt','move [1] demo/rename.txt','update [1] demo/old.txt'].sort(),JSON.stringify(report))
+  assert.doesNotMatch(JSON.stringify(report),/secret|\.env|manual|desk-fixture/)
+  commands.push('rm new.txt')
+  body.handoff=true
+  assert.equal((await send(body)).files[0].kind,'delete')
+  const log=join(home,'.codex-demo','web-changes',key.id+'.json')
+  assert.equal((await stat(log)).mode&0o777,0o600)
+  assert.doesNotMatch(await readFile(log,'utf8'),/secret|\.env|echo|manual/)
+  await app.restart()
+  const fresh=await client(app)
+  const chat=await fresh.api('openChat',key)
+  assert.deepEqual(chat.messages[1].changes,report)
+  assert.equal(chat.messages[3].changes.files[0].kind,'delete')
+  await fresh.api('deleteChat',{...key,native:true})
+  await assert.rejects(stat(log),{code:'ENOENT'})
+})
+
+test('无项目的无沙箱对话可记录命令中明确指定的主目录文件',async t=>{
+  let command
+  const app=await fixture({respond:e=>{
+    if (e.n===1) return toolAction(e,'exec_command',{cmd:command,login:false})
+  }})
+  t.after(()=>app.close())
+  const {api,post}=await client(app)
+  const home=await realpath(app.home)
+  command='echo data > "'+home+'/outside name.txt"'
+  const profile='demo', settings=await api('settings',{profile})
+  const fullRoute=settings.providers.find(p=>p.id===settings.provider).route
+  const res=await post('ask',{id:randomUUID(),profile,mode:'full',fullRoute,model:'',effort:'',revision:0,route:'',prompt:'写入测试文件'})
+  const events=await Array.fromAsync(readEvents(res.body))
+  const report=events.filter(e=>e.type==='changes').at(-1)?.changes
+  assert.equal(report?.files[0]?.path,'~/outside name.txt',JSON.stringify(events))
+  assert.equal(report.files[0].kind,'add')
+})

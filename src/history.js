@@ -8,7 +8,7 @@ import { limits, relayHandoff, requiresConfirmation } from '../public/rules.js'
 import { projectActivity } from './activity.js'
 import { check, fields, chatId, profileName, validImage, turnError } from './validation.js'
 import { providerData } from './profiles.js'
-import { checkThreadPath, indexes, readThread, removeThread, supplements, writeIndex } from './threads.js'
+import { checkThreadPath, indexes, readThread, removeThread, readChanges, supplements, writeIndex } from './threads.js'
 
 export function conversationRoute(profile, provider, projectId) {
   const target = projectId ? createHash('sha256').update(provider.route + projectId).digest('hex') : provider.route
@@ -99,7 +99,7 @@ function messagesFor(turn, cwd, capture, goal, includeImages) {
 }
 
 async function transcript(rpc, thread, blocks, previous, record, options) {
-  const {omitTurn,capture,includeNotes=!!capture,restoreImages}=options
+  const {omitTurn,capture,includeNotes=!!capture,restoreImages,changes}=options
   // Keep the CLI's lightweight pages for previews, summaries and conversations
   // that never received image input from this app.
   const includeImages = !!record?.nativeImages && (!!capture || restoreImages)
@@ -122,6 +122,7 @@ async function transcript(rpc, thread, blocks, previous, record, options) {
       for (const turn of page.data) {
         if (turn.id === omitTurn) continue
         const items = messagesFor(turn, segment.cwd,capture,record?.goalTurns?.[turn.id],includeImages)
+        if (items.length && changes?.[turn.id]) items[1].changes=changes[turn.id]
         if (!items.length && messages.length && turn.items.some(item=>item.type==='contextCompaction')) {
           messages.at(-1).compacted = true
         }
@@ -194,7 +195,8 @@ export async function priorMessages(rpc,home,record,options={}) {
   const blocks = await supplements(home,record)
   if (!record?.threadId) return blocks.flatMap(b=>b.messages)
   const thread = await readNative(rpc,home,record.threadId)
-  const {messages,last} = await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider),record,options)
+  const changes=options.capture ? await readChanges(home,record.id).catch(()=>null) : null
+  const {messages,last} = await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider),record,{...options,changes})
   if (!options.omitTurn) check(last?.id === record.turnId,'原生会话已有更新，请重新打开。',409,'historyChanged')
   return messages
 }
@@ -305,9 +307,10 @@ export class History {
 
     const blocks = await supplements(home,record)
     const preview = action === 'previewChat'
+    const changes=thread && !preview && record ? await readChanges(home,id).catch(()=>null) : null
     const {messages,last} = thread
       ? await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider,archived),
-          record,{capture:preview ? undefined : capture,includeNotes:true})
+          record,{capture:preview ? undefined : capture,includeNotes:true,changes})
       : {messages:blocks.flatMap(b=>b.messages)}
     if (preview) return {messages:messages.map(({role,text,handoff,handoffNote,stopped,goalStep,goalState})=>({role,text,handoff,handoffNote,stopped,goalStep,goalState}))}
     // Older indexes didn't recognize rejected compaction. Recover only from

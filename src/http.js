@@ -10,7 +10,7 @@ import { browserCheck } from './browser.js'
 import { check, WebError, publicError, fields, chatId } from './validation.js'
 
 const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
-const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'approval', 'testBrowser', ...historyRoutes])
+const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'reveal', 'approval', 'testBrowser', ...historyRoutes])
 
 function json(res, value, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -34,10 +34,10 @@ async function readJson(req, allowImages) {
   return result
 }
 
-export async function start({ port = 48621, env, choose, openEditor } = {}) {
+export async function start({ port = 48621, env, choose, openEditor, openFinder } = {}) {
   const token = randomUUID()
   const cwd = await mkdtemp(join(tmpdir(), 'codex-web-'))
-  const desk = new Desk({cwd, env, choose, openEditor,webPort:()=>server.address()?.port})
+  const desk = new Desk({cwd, env, choose, openEditor, openFinder,webPort:()=>server.address()?.port})
   const jobs = new Jobs(desk)
   const shutdown=new AbortController()
   const checks=new Set()
@@ -70,6 +70,7 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
         return json(res,await desk.history(action,body,control.signal,id=>jobs.active(id)))
       }
       switch (action) {
+        case 'reveal': return json(res,await desk.reveal(body))
         case 'testBrowser': {
           // The settings diagnostic can only render the built-in offline probe.
           fields(body,[])

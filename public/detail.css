@@ -856,3 +856,87 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   .image-thumb img { width:51px; height:51px }
   .image-tile > button:last-child { width:22px; height:22px }
 }
+
+/* Local links and per-conversation file history */
+.assistant .body :is(a,.finder-link) { color:var(--accentText); text-decoration:underline; text-underline-offset:3px }
+.finder-link { display:inline; text-align:inherit; overflow-wrap:anywhere; border-radius:3px }
+.finder-link:hover:not(:disabled) { background:var(--accentSoft) }
+#showFiles { padding:0 8px; min-height:34px; color:var(--text); font-size:13px; gap:6px }
+#showFiles b { font-weight:550; padding:2px 6px; border-radius:8px; color:var(--accentText); background:var(--accentSoft); font-size:12px }
+#changesDialog[open] { display:flex; flex-direction:column; width:min(660px,calc(100vw - 24px)); max-height:min(84dvh,780px); overflow:hidden }
+.change-controls { padding:16px 20px 10px }
+#changeKinds { display:flex; flex-wrap:wrap; margin-top:10px; gap:4px }
+#changeKinds button { color:var(--muted); font-size:13px; padding:6px 10px }
+#changeKinds button[aria-pressed=true] { background:var(--accentSoft); color:var(--accentText); font-weight:550 }
+#changeList { min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 20px 12px }
+.change-round { color:var(--muted); background:var(--side); font-size:12px; font-weight:500; padding:7px 10px; border-radius:7px; margin:5px 0; position:sticky; top:0 }
+.change-empty { color:var(--muted); text-align:center; padding:36px 8px }
+.change-row { display:flex; align-items:center; padding:9px 4px; gap:6px }
+.change-row + .change-row { border-top:1px solid var(--line) }
+.change-path { flex:1; min-width:0; padding:0 6px; display:grid; gap:4px }
+.change-path bdi { font:13px/1.5 var(--code); overflow-wrap:anywhere; white-space:pre-wrap }
+.change-path small { color:var(--muted); font-size:12px }
+.change-kind { color:var(--accentText); font-size:12px; font-weight:550 }
+.change-kind.add { color:var(--ok) }
+.change-kind.delete { color:var(--bad) }
+.change-kind.move { color:var(--muted) }
+.change-row button { width:32px; height:34px; color:var(--muted) }
+.change-footer { padding:12px 20px; font-size:12px; line-height:1.6; color:var(--muted); border-top:1px solid var(--line) }
+#changeStatus { color:var(--accentText) }
+@media (max-width:980px) {
+  #showFiles { padding:0 5px; position:relative; width:32px }
+  #showFiles span { display:none }
+  #showFiles b { position:absolute; right:-3px; top:-2px; font-size:10px; padding:1px 4px }
+}
+@media (max-width:520px) {
+  .change-controls, #changeList, .change-footer { padding-inline:12px }
+  #changeKinds button { padding:6px; font-size:12px }
+  #changeKinds { gap:2px }
+  .change-row { gap:2px }
+}
+
+/* Preserve the transcript when the software keyboard takes most of the view. */
+#mobileTools { display:none }
+@media (max-width:780px), (pointer:coarse) and (max-width:1024px) {
+  #conversation:not(.empty) #entry { margin-bottom:max(8px,env(safe-area-inset-bottom)) }
+  .composer { padding:9px 10px 8px }
+  #prompt, .empty #prompt { min-height:34px; max-height:min(132px,19dvh); line-height:1.45; margin-bottom:4px; padding:5px 4px }
+  #usageLabel { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  #sessionBar { margin-bottom:3px }
+  #followup { padding-block:3px; margin-bottom:3px }
+  #shell.typing { position:fixed; width:100%; left:0; top:var(--visible-top,0); height:var(--visible-height,100dvh) }
+  .typing .topbar { min-height:44px; padding-block:env(safe-area-inset-top) 0 }
+  .typing #conversation #entry { margin-bottom:5px; width:calc(100% - 16px) }
+  .typing #messages { padding-block:12px 16px }
+  .typing #conversation.empty { justify-content:flex-end; padding-bottom:0; overflow:auto }
+  .typing :is(#welcome,#templateShelf) { display:none }
+  .typing #mobileTools { display:inline-flex; width:36px; height:36px; align-self:end }
+  .typing #mobileTools[aria-expanded=true] .icon { transform:rotate(45deg) }
+  .typing #prompt { max-height:clamp(34px,calc(var(--visible-height,100dvh) * .19),82px); scrollbar-gutter:auto }
+  .typing #imageTray { flex-wrap:nowrap; overflow-x:auto; gap:8px; padding:6px 7px 3px 2px; margin-bottom:2px }
+  .typing .image-tile img { width:38px; height:38px }
+  .typing #imageTray small { min-width:76px; font-size:10px; line-height:1.3 }
+  .typing #pendingMessages { max-height:35px }
+  .typing:not(.tools-open) #sessionBar:not(.scheduled) { display:none }
+  .typing:not(.tools-open) #composer {
+    display:grid; grid-template-columns:auto minmax(0,1fr) auto; column-gap:3px;
+    grid-template-areas:"goal goal goal" "images images images" "follow follow follow" "plus prompt send";
+    align-items:end; padding:5px 6px; border-radius:20px
+  }
+  .typing #goalOptions { grid-area:goal; margin-bottom:3px; padding:2px 7px }
+  .typing #imageTray { grid-area:images }
+  .typing #followup { grid-area:follow; border:0; margin:0; padding:0 4px 3px }
+  .typing #mobileTools { grid-area:plus }
+  .typing:not(.tools-open) #prompt { grid-area:prompt; margin:0; min-height:36px; padding:6px 1px }
+  .typing:not(.tools-open) #promptTools { display:contents }
+  .typing:not(.tools-open) #promptTools::before,
+  .typing:not(.tools-open) #promptTools > :not(#send) { display:none!important }
+  .typing:not(.tools-open) #send { grid-area:send; width:36px; height:36px }
+  .typing:not(.tools-open) #composer:has(#mode:is([data-mode=full],[data-mode=enhanced])) #mobileTools {
+    width:auto; padding:0 5px; color:var(--accentText); background:var(--accentSoft); border-radius:14px; gap:2px
+  }
+  .typing:not(.tools-open) #composer:has(#mode[data-mode=full]) #mobileTools::after { content:'无沙箱'; font-size:11px }
+  .typing:not(.tools-open) #composer:has(#mode[data-mode=enhanced]) #mobileTools::after { content:'增强'; font-size:11px }
+  .typing.tools-open #mobileTools { float:left }
+  .typing.tools-open #prompt { width:calc(100% - 40px); margin-left:auto }
+}

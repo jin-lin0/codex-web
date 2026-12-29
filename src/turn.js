@@ -236,6 +236,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       }
       if (approvals) {
         approvals.observe(method, event)
+        session.files?.observe(method,event.item)
         activity(method, event)
         const tool = event.item?.type
         if (method==='item/commandExecution/outputDelta') previewOutput(event.itemId,event.delta)

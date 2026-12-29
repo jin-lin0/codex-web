@@ -8,13 +8,15 @@ import { confirmedUrl, previewModels, checkImageModel } from './models.js'
 import { saveSummarySettings, summarySettings, summarize } from './summary.js'
 import { readPolicy, savePolicy, shouldRotate } from './policy.js'
 import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
-import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, supplements } from './threads.js'
+import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, saveChanges, supplements } from './threads.js'
+import { FileChanges } from './changes.js'
 import { conversationRoute, History, readNative, textHistory, priorMessages } from './history.js'
 import { Details } from './details.js'
 import { proxySelector } from './preview-proxy.js'
 import { Projects } from './projects.js'
+import { showInFinder } from './finder.js'
 import { defaultMode, providerNote, relayHandoff, requiresConfirmation, permissionModes } from '../public/rules.js'
-import { check, fields, chatId, profileName, settingsChanges, validateChat, WebError, publicError } from './validation.js'
+import { check, fields, chatId, profileName, settingsChanges, validateChat, validateProjectIds, WebError, publicError } from './validation.js'
 
 const maxLive = 6
 const idleMs = 20 * 60 * 1000
@@ -42,6 +44,14 @@ export class Desk {
   projects() { return this.#projects.list() }
 
   projectFiles(body, signal) { return this.#projects.files(body,signal) }
+
+  async reveal(body) {
+    fields(body,['path','projectId','additionalProjectIds'])
+    validateProjectIds(body)
+    const workspace=await this.#workspace(body.projectId,body.additionalProjectIds)
+    const home=await realpath(this.#options.env.HOME || homedir())
+    return showInFinder(body.path,{home,paths:workspace?.paths || []},this.#options.openFinder)
+  }
 
   workspace(body,signal) { return this.#projects.workspace(body,signal) }
 
@@ -478,9 +488,26 @@ export class Desk {
       }
       emit({ type: 'ready', ...session.info, ...options,native:!!session.record?.threadId,sensitiveTool:!!session.record?.sensitiveTool,
         route: session.route, resumed: !!restored, restored, rotated:!!rotate, handoffNote:session.handoffNote, stats:{...stats},project:session.projectRef })
-      const usage = await runTurn(session, body.prompt, {...options,images:body.images}, emit, () => {
-        if (project) checkpoint = bindThread(home,id,session).catch(()=>false)
-      },signal)
+      let usage, turn, changes
+      if (project) {
+        session.files=new FileChanges(session.project,event=>{ changes=event.changes; emit(event) })
+        await session.files.start()
+        check(!signal.aborted && this.#sessions.get(id)===session,'已停止。')
+      }
+      try {
+        usage = await runTurn(session, body.prompt, {...options,images:body.images}, emit, () => {
+          turn=session.activeTurn
+          if (project) checkpoint = bindThread(home,id,session).catch(()=>false)
+        },signal)
+      } finally {
+        try {
+          if (turn && session.files) {
+            await session.files.finish()
+            if (changes) await saveChanges(home,id,turn,changes)
+          }
+        } catch { emit({type:'warning',message:'本轮文件变更记录未完整保存。'}) }
+        session.files=null
+      }
       await checkpoint
       if (goal) stats.goal=goal.finish(session.goalAnswer,session.interrupted || signal.aborted,session.forced)
       session.lastOptions = options

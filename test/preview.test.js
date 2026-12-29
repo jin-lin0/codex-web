@@ -14,6 +14,16 @@ import { browserCheck } from '../src/browser.js'
 
 const chromium={skip:!chromePath() && '需要安装 Chrome 或设置 CHROME_PATH',timeout:45000}
 
+test('同一批六个真实浏览器验证在三个空位上排队完成',chromium,async()=>{
+  const stop=new AbortController()
+  const results=await Promise.all(Array.from({length:6},(_,i)=>browserCheck(
+    {html:'<p>preview '+i+'</p>',screenshot:false},{browserTool:true},stop.signal)))
+  for (const [i,result] of results.entries()) {
+    assert.ok(result.success,result.contentItems[0].text)
+    assert.equal(JSON.parse(result.contentItems[0].text).text,'preview '+i)
+  }
+})
+
 async function viteFixture(t) {
   const app=await fixture()
   t.after(()=>app.close())

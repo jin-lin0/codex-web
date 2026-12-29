@@ -1,4 +1,4 @@
-import { permissionModes } from './rules.js'
+import { permissionModes, requiresConfirmation } from './rules.js'
 
 export const pref = {
   get(key) { try { return localStorage.getItem('desk-' + key) } catch { return null } },
@@ -59,7 +59,7 @@ export function saveOptions(chat, remove = false) {
     return
   }
   const {model,effort,mode,project} = chat
-  pref.set(key,JSON.stringify({model,effort,mode:mode === 'enhanced' ? null : mode,extra:project?.extra}))
+  pref.set(key,JSON.stringify({model,effort,mode:requiresConfirmation(mode) ? null : mode,extra:project?.extra}))
 }
 
 export function applyOptions(chat) {
@@ -68,7 +68,7 @@ export function applyOptions(chat) {
   if (!values) return chat
   chat.model = values.model || ''
   chat.effort = values.effort || ''
-  chat.mode = values.mode || undefined
+  chat.mode = requiresConfirmation(values.mode) ? undefined : values.mode || undefined
   if (chat.project && Array.isArray(values.extra)) chat.project.extra = values.extra
   return chat
 }

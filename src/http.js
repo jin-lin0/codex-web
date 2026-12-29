@@ -1,23 +1,14 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { readFile, mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pageHeaders, servePage } from './web.js'
 import { Jobs } from './jobs.js'
 import { Desk } from './desk.js'
 import { browserCheck } from './browser.js'
 import { check, WebError, publicError, fields, chatId } from './validation.js'
 
-// Deliberate allowlist. Never serve arbitrary paths from a selected project.
-const assets = new Map([['/', ['index.html', 'text/html']]])
-for (const [type, files] of [
-  ['text/css', ['styles.css', 'detail.css']],
-  ['text/javascript', ['app.js', 'api.js', 'chat.js', 'composer.js', 'sidebar.js', 'projects.js',
-    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'history.js', 'choices.js', 'rules.js', 'attachments.js']],
-  ['image/svg+xml', ['icon.svg', 'desk.svg']]
-]) {
-  for (const file of files) assets.set('/' + file, [file, type])
-}
 const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
 const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'approval', 'testBrowser', ...historyRoutes])
 
@@ -51,12 +42,7 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
   const shutdown=new AbortController()
   const checks=new Set()
   const server = createServer(async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store')
-    res.setHeader('Referrer-Policy', 'no-referrer')
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('X-Frame-Options', 'DENY')
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+    pageHeaders(res)
     const control = new AbortController()
     res.on('close', () => { if (!res.writableEnded) control.abort() })
     res.on('error', () => control.abort())
@@ -71,15 +57,7 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
       const host = '127.0.0.1:' + server.address().port
       check(req.headers.host === host, '仅支持本机地址 127.0.0.1。', 403)
       check(!req.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(req.headers['sec-fetch-site']), '不允许跨站访问。', 403)
-      if (req.method === 'GET') {
-        const file = assets.get(req.url)
-        check(file, '没有这个页面。', 404)
-        let content = await readFile(new URL('../public/' + file[0], import.meta.url), 'utf8')
-        if (req.url === '/') content = content.replace('__DESK_TOKEN__', token)
-        res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8' })
-        res.end(content)
-        return
-      }
+      if (req.method === 'GET') return await servePage(req, res, token)
       check(req.method === 'POST' && req.url.startsWith('/api/'), '不支持此请求。', 405)
       check(req.headers.origin === 'http://' + host && req.headers['x-desk-token'] === token,
         '页面已过期，请刷新后重试。', 403)

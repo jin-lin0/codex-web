@@ -39,7 +39,8 @@ function setupDisplayPanel(startChanged) {
     chat:'不使用工具。切换到工具模式后才可开启目标。',
     workspace:'发送前需要选择工作目录。',
     ask:'可使用工具，需要额外权限时会向你申请。',
-    enhanced:'可读写主目录并联网。新对话首次发送前仍需确认服务商。'
+    enhanced:'可读写主目录并联网。新建或重新打开对话后，首次发送前需确认服务商。',
+    full:'无沙箱限制，命令无需审批，可访问敏感文件。新建或重新打开对话后，首次发送前需确认。'
   }
   showValue(mode,'auto',{auto:'跟随项目',...permissionModes})
   function startValues(saved) {
@@ -146,6 +147,10 @@ function setupPolicyPanel(lock, applied) {
     if (!changes.auto) {
       for (const key of ['prepare','force']) changes[key]=saved.policy[key]
     }
+    if (changes.browserProxy && (!changes.browserCheck || changes.browserProxy!=='local')) {
+      if (!changes.browserCheck) changes.browserProxy=saved.policy.browserProxy
+      changes.browserProxyUrl=saved.policy.browserProxyUrl
+    }
     return changes
   }
   function update() {
@@ -153,6 +158,15 @@ function setupPolicyPanel(lock, applied) {
     const next=values()
     $('browserPolicy').hidden=next.browserCheck===undefined
     $('browserOptions').hidden=!next.browserCheck
+    $('proxyOptions').hidden=!next.browserProxy
+    const localProxy=next.browserCheck && next.browserProxy==='local'
+    $('proxyAddress').hidden=form.elements.browserProxyUrl.disabled=!localProxy
+    form.elements.browserProxyUrl.required=localProxy
+    $('proxyHint').textContent={
+      env:'读取启动服务时的 HTTP_PROXY、HTTPS_PROXY 等环境变量。未配置时直连。',
+      direct:'所有网页都直连，不使用环境变量中的代理。',
+      local:'仅公网网页使用此代理。支持 HTTP 或 HTTPS 的 CONNECT 隧道，不要填写账号和密码。'
+    }[next.browserProxy] || ''
     if (!next.browserCheck) resetBrowser()
     $('sensitivePolicy').hidden=!next.sensitiveFiles || next.workspaceOnly
     $('sensitiveHint').hidden=next.workspaceOnly || !!next.sensitiveFiles

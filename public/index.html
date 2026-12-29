@@ -319,6 +319,18 @@
           <fieldset class="row-group" id="browserPolicy" hidden>
             <label class="switch-row">浏览器验证<input type="checkbox" role="switch" name="browserCheck"></label>
             <div id="browserOptions">
+              <div class="option-row" id="proxyOptions">
+                <span>公网代理</span>
+                <div class="segments" role="group" aria-label="公网代理">
+                  <label><input type="radio" name="browserProxy" value="env" checked><span>环境变量</span></label>
+                  <label><input type="radio" name="browserProxy" value="direct"><span>直连</span></label>
+                  <label><input type="radio" name="browserProxy" value="local"><span>本机代理</span></label>
+                </div>
+              </div>
+              <label id="proxyAddress" hidden>本机代理地址
+                <input type="url" name="browserProxyUrl" placeholder="http://127.0.0.1:端口" autocomplete="off" maxlength="64" spellcheck="false">
+              </label>
+              <p id="proxyHint" class="muted"></p>
               <div class="browser-test">
                 <button type="button" class="outline" id="testBrowser"><i data-icon="browser"></i>检测浏览器</button>
                 <span id="browserStatus" role="status"></span>
@@ -450,7 +462,7 @@
     <section id="displayPanel" class="settings-panel" role="tabpanel" aria-labelledby="openDisplay" hidden>
       <form id="displayForm" class="dialog-body settings-scroll">
         <div class="row-group" id="startOptions">
-          <div class="field-head"><h3>新对话</h3></div>
+          <div class="field-head"><h3>新建和重新打开对话</h3></div>
           <div class="option-row">
             <span><i data-icon="shield"></i><label for="defaultMode">默认权限模式</label></span>
             <select id="defaultMode" aria-describedby="defaultModeHint"></select>
@@ -460,7 +472,7 @@
             <span><i data-icon="target"></i>默认开启目标</span>
             <input type="checkbox" id="defaultGoal" role="switch" aria-describedby="defaultGoalHint">
           </label>
-          <p class="muted" id="defaultGoalHint">工具模式下首条消息生效，发送前可关闭。</p>
+          <p class="muted" id="defaultGoalHint">新建或从侧栏打开对话时，为下一条工具模式消息预选目标。发送前可关闭。</p>
           <div class="option-row" id="defaultLimitRow" hidden>
             <span><i data-icon="refresh"></i><label for="defaultGoalLimit">最多自动续做</label></span>
             <div class="start-limit"><input type="number" id="defaultGoalLimit" value="12" min="1" max="100" required disabled aria-describedby="defaultLimitError">次</div>
@@ -525,7 +537,7 @@
         <p>聊天发给当前服务商。启用模型摘要后，交接资料也会发给选定的摘要服务商。网页保存的 API Key 明文存放在该配置的 .env 文件中。</p>
       </details>
       <details><summary>文件和命令权限</summary>
-        <p>工作区模式允许读写所选目录，按需审批可以申请其他路径。增强访问可以联网和读写主目录中的普通文件，敏感文件策略见运行策略。</p>
+        <p>工作区模式允许读写所选目录，按需审批可以申请其他路径。增强访问可以联网和读写主目录中的普通文件。无沙箱模式允许以当前账号执行命令、联网和访问敏感文件，无需逐条审批。</p>
       </details>
       <details><summary>任务与历史</summary>
         <p>任务默认在后台运行，停止不会撤销文件改动。在「设置 → 对话管理」中可以恢复归档或永久删除对话。</p>

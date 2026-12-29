@@ -6,7 +6,7 @@ import { BlockList, isIP } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { check } from './validation.js'
+import { check, WebError } from './validation.js'
 import { isCurrentProject, projectPath } from './projects.js'
 
 const execute=promisify(execFile)
@@ -98,6 +98,39 @@ export async function publicHosts(host,resolve=lookup) {
   return [...new Set(records.map(r=>r.address))].sort((a,b)=>isIP(a)-isIP(b)).slice(0,4)
 }
 
+// dns.lookup has no AbortSignal option. Stop waiting on cancellation and never
+// use a late answer to open a connection.
+export function resolvePublic(host,signal,resolve=lookup) {
+  signal.throwIfAborted()
+  return new Promise((accept,reject)=>{
+    let retry,settled=false
+    const cancel=()=>finish(signal.reason)
+    const timer=setTimeout(()=>finish(new WebError('DNS 解析超时（5 秒）· '+host+'。')),5000)
+    function finish(error,addresses) {
+      if (settled) return
+      settled=true
+      clearTimeout(timer)
+      clearTimeout(retry)
+      signal.removeEventListener('abort',cancel)
+      if (error) reject(error)
+      else accept(addresses)
+    }
+    signal.addEventListener('abort',cancel,{once:true})
+    function attempt() {
+      publicHosts(host,resolve).then(addresses=>finish(null,addresses),error=>{
+        if (settled) return
+        if (!retry && error.code==='EAI_AGAIN') {
+          retry=setTimeout(attempt,200)
+          return
+        }
+        const code=['ENOTFOUND','EAI_AGAIN','EAI_FAIL'].includes(error.code)?'（'+error.code+'）':''
+        finish(error instanceof WebError ? error : new WebError('DNS 解析失败'+code+' · '+host+'。'))
+      })
+    }
+    attempt()
+  })
+}
+
 async function query(file,args,signal) {
   const {stdout}=await execute(file,args,{signal,timeout:2500,maxBuffer:65536,env:{PATH:'/usr/bin:/bin:/usr/sbin',LC_ALL:'C'}})
   return stdout.trimEnd()
@@ -169,7 +202,7 @@ export async function pageAccess(entry,project,signal) {
     check(!loopback.has(url.hostname),'公开网页不能访问本地服务。')
     if (!cache.has(url.hostname)) {
       check(cache.size<48,'页面涉及太多站点。')
-      cache.set(url.hostname,publicHosts(url.hostname))
+      cache.set(url.hostname,resolvePublic(url.hostname,signal))
     }
     return cache.get(url.hostname)
   }
@@ -183,5 +216,5 @@ export async function pageAccess(entry,project,signal) {
     }}
   }
   if (!local) await hosts(entry)
-  return {local,hosts,resource}
+  return {local,hosts,resource,proxyFor:local ? undefined : project.proxyFor}
 }

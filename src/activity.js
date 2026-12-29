@@ -6,6 +6,23 @@ import { failureReason } from './details.js'
 const commands = /^(?:git (?:status|diff|log|show|add|commit|restore|branch|checkout|switch)|(?:npm|pnpm|yarn|bun) (?:run (?:build|test|lint|dev)|test|build|install|lint)|node --test|cargo (?:build|test|check)|go (?:test|build)|pwd|ls|find|rg|grep|cat|head|tail|sed|wc|mkdir|cp|mv|rm|touch|git|npm|pnpm|yarn|bun|node|python3?|pytest|make|cargo|go|swift|xcodebuild|tsc|eslint)(?=\s|$)/
 const actions = { read: '读取文件', listFiles: '浏览目录', search: '搜索项目' }
 
+// Keep raw URLs and diagnostics in the on-demand detail, not the step list.
+function browserFailure(item) {
+  const text=item.contentItems?.find(part=>part.type==='inputText')?.text
+  if (!text) return '未收到结果'
+  if (text.startsWith('{')) return '页面操作失败'
+  if (text.includes('排队超时')) return '排队超时'
+  if (text.includes('已停止')) return '已停止'
+  if (text.includes('DNS')) return 'DNS 解析失败'
+  if (text.includes('超时')) return '请求超时'
+  if (text.includes('TLS')) return '证书或握手失败'
+  if (text.includes('代理认证')) return '代理认证失败'
+  const http=text.match(/HTTP [45]\d\d\b/)
+  if (http) return http[0]
+  if (text.includes('ECONNRESET')) return '连接被重置'
+  if (text.includes('ECONNREFUSED')) return '连接被拒绝'
+}
+
 function commandName(item) {
   const action = item.commandActions?.[0]
   if (Object.hasOwn(actions, action?.type)) return actions[action.type]
@@ -56,6 +73,7 @@ export function projectActivity(root, emit, capture) {
     if (browser) {
       step.label='浏览器验证'
       if (item.success===false) step.status='failed'
+      if (step.status==='failed') step.reason=browserFailure(item)
     } else if (command) {
       if (item.command) commandsById.set(item.id,item.command)
       const reason = failureReason(item)

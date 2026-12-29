@@ -8,13 +8,20 @@ export function projectRef(project) {
   return { id, name, extra: extra.map(({id, name}) => ({id, name})) }
 }
 
-export function newChat(profile = '', project = null, mode) {
+// Defaults preselect the next turn. They never grant access or change a live job.
+export function applyChatDefaults(chat, mode) {
   const defaults = startPreferences()
-  return {
-    id: crypto.randomUUID(), profile, mode:mode ?? (defaults.mode==='auto' ? undefined : defaults.mode),
-    goalLimit:defaults.goal ? defaults.limit : undefined, model: '', effort: '', revision: 0, route: '', messages: [],
+  chat.mode = mode ?? (defaults.mode==='auto' ? chat.mode : defaults.mode)
+  chat.goalLimit = defaults.goal ? defaults.limit : undefined
+  chat.confirmation = undefined
+  return chat
+}
+
+export function newChat(profile = '', project = null, mode) {
+  return applyChatDefaults({
+    id: crypto.randomUUID(), profile, model: '', effort: '', revision: 0, route: '', messages: [],
     project: projectRef(project)
-  }
+  }, mode)
 }
 
 export function nameOf(chat) {
@@ -45,7 +52,7 @@ export function beginTurn(chat, prompt, retry = false) {
     answer, since:chat.updated, queue:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
     status: '正在连接 ' + profile + '…',
     request: { id, profile, goalLimit, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode,
-      enhancedRoute: chat.enhancedRoute, projectId: chat.project?.id,
+      ...(chat.confirmation?.mode===mode && {[mode+'Route']:chat.confirmation.route}), projectId: chat.project?.id,
       additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt, images }
   }
 }

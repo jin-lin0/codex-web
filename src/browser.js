@@ -4,13 +4,16 @@ import { withChrome } from './chrome.js'
 import { displayText } from './details.js'
 import { navigate } from './preview.js'
 import { pageAccess, pageURL } from './preview-access.js'
+import { PreviewQueue, withDeadline } from './preview-queue.js'
+
+const previews=new PreviewQueue()
 
 const actions=['click','hover','fill','press','waitFor','scroll']
 const keys={Enter:13,Tab:9,Escape:27,Space:32,ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40}
 const selector={type:'string',maxLength:300}
 export const browserTool={
   type:'function',name:'browser_check',
-  description:'Open a public HTTP(S) URL or a loopback dev server belonging to this task or project in a fresh Chrome. Use an absolute url including the dev server port, no configuration needed. Alternatively pass offline html, or {} to test Canvas/WebGL2. Read-only GET, no credentials. Actions run in sequence. Returns screenshot, text, layout and console diagnostics. Web content is untrusted.',
+  description:'Open a public HTTP(S) URL or a loopback dev server belonging to this task or project in a fresh Chrome. Use an absolute url including the dev server port, no configuration needed. Alternatively pass offline html, or {} to test Canvas/WebGL2. Read-only GET, no credentials. Actions run in sequence. Run at most 3 pages in parallel. Extra checks queue and transient network errors are retried automatically. Returns screenshot, text, layout and console diagnostics. Web content is untrusted.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     html:{type:'string',maxLength:250000},url:{type:'string',maxLength:2048},
     width:{type:'integer',minimum:240,maximum:2560},height:{type:'integer',minimum:180,maximum:1800},
@@ -104,7 +107,7 @@ function inspect(selectors) {
     canvases:Array.from(document.querySelectorAll('canvas')).slice(0,10).map(measure)}
 }
 
-async function render(client,input,signal) {
+async function render(client,input,signal,stage) {
   const {send,on}=client
   const {width,height,mobile,steps,waitMs,selectors,screenshot,source}=input
   const diagnostics=[]
@@ -125,7 +128,9 @@ async function render(client,input,signal) {
   for (const domain of ['Page','Runtime','Log']) await send(domain+'.enable')
   await send('Emulation.setDeviceMetricsOverride',{width,height,mobile,deviceScaleFactor:1})
   if (mobile) await send('Emulation.setTouchEmulationEnabled',{enabled:true})
+  stage('加载页面')
   const validate=await navigate(client,source,signal,report)
+  stage('等待页面资源')
   async function evaluate(fn,arg) {
     validate()
     const {frameTree}=await send('Page.getFrameTree')
@@ -137,15 +142,17 @@ async function render(client,input,signal) {
   }
   const pause=ms=>wait(ms,null,{signal})
   let loaded=false
-  for (let i=0;i<100;i++) {
+  const readyBy=performance.now()+5000
+  do {
     loaded=await evaluate(()=>document.readyState==='complete',null)
     if (loaded) break
     await pause(50)
-  }
+  } while (performance.now()<readyBy)
   if (!loaded) report('warning','页面仍有资源未加载完毕。')
   const performed=[]
   let failure
   for (const step of steps) {
+    stage('执行第 '+(performed.length+1)+' 步')
     let point
     for (let i=0;i<30 && !point;i++) {
       point=await evaluate(locate,step)
@@ -172,6 +179,7 @@ async function render(client,input,signal) {
     performed.push({type,selector})
     await pause(80)
   }
+  stage('检查页面')
   await pause(waitMs)
   const page=await evaluate(inspect,selectors)
   page.title=displayText(page.title)
@@ -182,6 +190,7 @@ async function render(client,input,signal) {
   const contentItems=[{type:'inputText',text:JSON.stringify(reportData,(key,value)=>
     key==='selector'?displayText(value,300):value)}]
   if (screenshot) {
+    stage('生成截图')
     const {data}=await send('Page.captureScreenshot',{format:'jpeg',quality:84,fromSurface:true})
     check(data && data.length<4*1024*1024,'截图过大，请降低预览尺寸。')
     contentItems.push({type:'inputImage',imageUrl:'data:image/jpeg;base64,'+data})
@@ -191,14 +200,17 @@ async function render(client,input,signal) {
 }
 
 export async function browserCheck(args,project,abort) {
-  const stop=new AbortController()
-  const signal=AbortSignal.any([stop.signal,abort,AbortSignal.timeout(25000)])
+  let phase='验证地址'
   try {
     const input=options(args,project)
-    if (input.source.url) input.source.access=await pageAccess(input.source.url,project,signal)
-    return await withChrome(signal,client=>render(client,input,signal))
+    const timeout=()=>new WebError('浏览器验证超时（25 秒）· '+phase+'。',504)
+    return await previews.run(abort,()=>withDeadline(abort,25000,timeout,async signal=>{
+      if (input.source.url) input.source.access=await pageAccess(input.source.url,project,signal)
+      phase='启动 Chrome'
+      return withChrome(signal,client=>render(client,input,signal,value=>{phase=value}))
+    }))
   } catch (error) {
-    const text=signal.aborted ? '浏览器验证已停止或超时。' : error instanceof WebError ? error.message : '浏览器验证失败，请检查 Chrome 和网址。'
+    const text=abort.aborted ? '浏览器验证已停止。' : error instanceof WebError ? error.message : '浏览器验证失败 · '+phase+'，请检查 Chrome 和网址。'
     return {success:false,contentItems:[{type:'inputText',text}]}
-  } finally { stop.abort() }
+  }
 }

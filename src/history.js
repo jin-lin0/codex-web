@@ -4,7 +4,7 @@ import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { handoffHeader, readPolicy, redact } from './policy.js'
 import { goalAnswer, goalReminder } from './goal.js'
-import { limits, relayHandoff } from '../public/rules.js'
+import { limits, relayHandoff, requiresConfirmation } from '../public/rules.js'
 import { projectActivity } from './activity.js'
 import { check, fields, chatId, profileName, validImage, turnError } from './validation.js'
 import { providerData } from './profiles.js'
@@ -334,7 +334,7 @@ export class History {
         chat.project.extra = record.additional.map(id=>({id,name:'附加目录'}))
       }
     }
-    chat.mode = record?.mode === 'enhanced' ? undefined : record?.mode
+    chat.mode = requiresConfirmation(record?.mode) ? undefined : record?.mode
     chat.sensitiveTool=!!record?.sensitiveTool
     if (!record) {
       const { providers, defaultProvider } = await providerData(rpc)

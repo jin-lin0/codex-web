@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>配对手机 · Codex Web</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/phone.css">
+</head>
+<body>
+  <main>
+    <header><img src="/icon.svg" width="34" height="34" alt="">Codex Web</header>
+    <h1>连接到电脑</h1>
+    <p>在电脑的「手机访问」窗口中查看一次性配对码，5 分钟内有效。</p>
+    <form method="post" action="/pair">
+      <label for="code">8 位配对码</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+        pattern="[0-9]{8}" maxlength="8" required placeholder="00000000" aria-describedby="error">
+      <p id="error" role="alert">__ERROR__</p>
+      <button type="submit">配对并打开 Codex Web</button>
+    </form>
+    <footer>配对后可查看对话、操作项目和修改配置。请仅在自己的手机上使用。</footer>
+  </main>
+</body>
+</html>

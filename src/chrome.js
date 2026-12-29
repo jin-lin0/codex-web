@@ -86,13 +86,10 @@ async function stop(child,exited) {
   }
 }
 
-let running=0
 export async function withChrome(signal,run) {
   signal.throwIfAborted()
   const bin=chromePath()
   check(bin,'未找到 Chrome 或 Chromium，请安装浏览器或在启动时指定 CHROME_PATH。')
-  check(running<3,'同时验证的页面过多，请稍后重试。')
-  running++
   let dir,child,exited,client
   try {
     dir=await mkdtemp(join(tmpdir(),'codex-web-preview-'))
@@ -125,9 +122,7 @@ export async function withChrome(signal,run) {
     return await run(client)
   } finally {
     client?.dispose()
-    try {
-      if (child) await stop(child,exited)
-      if (dir) await rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:100})
-    } finally { running-- }
+    if (child) await stop(child,exited)
+    if (dir) await rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:100})
   }
 }

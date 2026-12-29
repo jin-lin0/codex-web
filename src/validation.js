@@ -1,4 +1,4 @@
-import { effortText, limits, modelName, relayUrl, permissionModes } from '../public/rules.js'
+import { effortText, limits, modelName, relayUrl, permissionModes, requiresConfirmation } from '../public/rules.js'
 export { modelName }
 export { profileName } from '../public/rules.js'
 
@@ -102,7 +102,7 @@ export function validateProjectIds(input) {
 
 export function validateChat(input, max = limits.prompt) {
   fields(input, ['id', 'profile', 'prompt', 'images', 'effort', 'model', 'route', 'revision', 'projectId',
-    'additionalProjectIds', 'mode', 'enhancedRoute','handoff','runId','goalLimit'])
+    'additionalProjectIds', 'mode', 'enhancedRoute','fullRoute','handoff','runId','goalLimit'])
   validateImages(input.images)
   if (input.goalLimit !== undefined) {
     check(Number.isSafeInteger(input.goalLimit) && input.goalLimit>=1 && input.goalLimit<=100,'目标续做上限应为 1 到 100 次。')
@@ -114,10 +114,13 @@ export function validateChat(input, max = limits.prompt) {
     check(typeof input.mode === 'string' && Object.hasOwn(permissionModes,input.mode), '不支持此权限模式。')
     check(input.mode !== 'workspace' || input.projectId, '工作区模式需要先选择项目目录。')
   }
-  if (input.mode === 'enhanced') {
-    check(typeof input.enhancedRoute === 'string' && /^[a-f0-9]{64}$/.test(input.enhancedRoute),
-      '请先核对增强访问使用的服务商。')
-  } else check(input.enhancedRoute === undefined)
+  if (input.mode!=='enhanced') check(input.enhancedRoute===undefined)
+  if (input.mode!=='full') check(input.fullRoute===undefined)
+  if (requiresConfirmation(input.mode)) {
+    const route=input.fullRoute ?? input.enhancedRoute
+    check(typeof route==='string' && /^[a-f0-9]{64}$/.test(route),
+      '请先核对'+permissionModes[input.mode]+'使用的服务商。')
+  }
   validateProjectIds(input)
   chatId(input.id)
   check(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= max,

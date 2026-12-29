@@ -9,6 +9,19 @@ const root = '/test/project'
 const change = { kind: { type: 'update', move_path: root + '/next.js' }, path: root + '/old.js',
   diff: '@@ -1 +1 @@\n-old-private\n+new-private\n' }
 
+test('浏览器失败在列表中只展示状态，不带网址和诊断原文',()=>{
+  const events=[]
+  const observe=projectActivity(root,event=>events.push(event))
+  for (const [text,reason] of [['private.test · 页面返回 HTTP 403。','HTTP 403'],
+    ['private.test · 连接被重置（ECONNRESET）。','连接被重置'],['浏览器验证超时（25 秒）· 启动 Chrome。','请求超时']]) {
+    const item={type:'dynamicToolCall',tool:'browser_check',id:'abc',success:false,status:'failed',
+      contentItems:[{type:'inputText',text}]}
+    observe('item/completed',{item})
+    assert.equal(events.at(-1).step.reason,reason)
+  }
+  assert.doesNotMatch(JSON.stringify(events),/private|Chrome/)
+})
+
 test('执行摘要可识别移动、删除和未公开文件，超过 80 步仍保留脱敏记录', () => {
   const events = []
   const observe = projectActivity(root, event => events.push(event))

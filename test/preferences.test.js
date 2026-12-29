@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { beginTurn, newChat } from '../public/chat.js'
-import { pref, saveStartPreferences, startPreferences } from '../public/storage.js'
+import { applyChatDefaults, beginTurn, newChat } from '../public/chat.js'
+import { pref, saveOptions, applyOptions, saveStartPreferences, startPreferences } from '../public/storage.js'
 
 function storage(t) {
   const values=new Map()
@@ -26,14 +26,51 @@ test('目标只预选新对话首轮，临时调整不改变下一次新建的�
   assert.ok(saveStartPreferences({mode:'enhanced',goal:true,limit:50}))
   const chat=newChat('demo')
   assert.equal(chat.mode,'enhanced')
-  assert.equal(chat.enhancedRoute,undefined)
+  assert.equal(chat.confirmation,undefined)
   chat.goalLimit=2
   assert.equal(beginTurn(chat,'首次发送').request.goalLimit,2)
   assert.equal(beginTurn(chat,'普通追问').request.goalLimit,undefined)
   const other=newChat('other',{id:'project'})
   assert.equal(other.mode,'enhanced')
   assert.equal(other.goalLimit,50)
-  assert.equal(other.enhancedRoute,undefined)
+  assert.equal(other.confirmation,undefined)
+})
+
+test('无沙箱只预选模式，确认仅限当前对话和模式，不持久化',t=>{
+  const values=storage(t)
+  saveStartPreferences({mode:'full',goal:false,limit:12})
+  const chat=newChat('demo')
+  assert.equal(chat.mode,'full')
+  assert.equal(chat.confirmation,undefined)
+  chat.confirmation={mode:'enhanced',route:'wrong'}
+  assert.equal(beginTurn(chat,'test').request.fullRoute,undefined)
+  chat.confirmation={mode:'full',route:'confirmed'}
+  const request=beginTurn(chat,'test').request
+  assert.equal(request.fullRoute,'confirmed')
+  assert.equal(request.enhancedRoute,undefined)
+  saveOptions(chat)
+  assert.doesNotMatch(values.get('chat-options-demo-'+chat.id),/full|confirmed/)
+  assert.equal(applyOptions({id:chat.id,profile:chat.profile}).mode,undefined)
+})
+
+test('打开已保存的项目对话时，显式默认模式和目标优先于历史设置，授权不沿用',t=>{
+  storage(t)
+  const chat=newChat('demo',{id:'project'},'workspace')
+  chat.model='demo-model'
+  saveOptions(chat)
+  saveStartPreferences({mode:'full',goal:true,limit:40})
+  const reopened=applyOptions({id:chat.id,profile:chat.profile,project:chat.project,messages:[],confirmation:{mode:'full',route:'old'}})
+  assert.equal(reopened.mode,'workspace')
+  applyChatDefaults(reopened)
+  assert.equal(reopened.confirmation,undefined)
+  const {request}=beginTurn(reopened,'继续')
+  assert.equal(request.mode,'full')
+  assert.equal(request.goalLimit,40)
+  assert.equal(request.fullRoute,undefined)
+  assert.equal(request.model,'demo-model')
+  assert.equal(beginTurn(reopened,'普通追问').request.goalLimit,undefined)
+  saveStartPreferences({mode:'auto',goal:false,limit:12})
+  assert.equal(applyChatDefaults({mode:'ask'}).mode,'ask')
 })
 
 test('仅聊天不会发送目标，跟随项目时只在工作区启用',t=>{

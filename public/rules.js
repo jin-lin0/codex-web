@@ -1,8 +1,9 @@
 // Shared by browser controls and server validation. The server always validates again.
 export const limits = Object.freeze({ prompt: 64000, images: 4, imageBytes: 2 * 1024 * 1024 })
 export const permissionModes = Object.freeze({
-  chat: '仅聊天', workspace: '工作区模式', ask: '按需审批', enhanced: '增强访问'
+  chat: '仅聊天', workspace: '工作区模式', ask: '按需审批', enhanced: '增强访问', full: '无沙箱'
 })
+export function requiresConfirmation(mode) { return mode==='enhanced' || mode==='full' }
 export function defaultMode(project) { return project ? 'workspace' : 'chat' }
 // Only carry the reason that belongs to the native thread, never the raw error.
 export function relayHandoff(source) {

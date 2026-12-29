@@ -1,7 +1,7 @@
 import { $, icon, el } from './render.js'
 import { pref, saveOptions, applyOptions, startPreferences } from './storage.js'
 import { api } from './api.js'
-import { beginTurn, nameOf, newChat, projectRef, runTurn, ticket } from './chat.js'
+import { applyChatDefaults, beginTurn, nameOf, newChat, projectRef, runTurn, ticket } from './chat.js'
 import { setupSidebar, mobile, hideMobile } from './sidebar.js'
 import { setupMessages } from './messages.js'
 import { setupProjects } from './projects.js'
@@ -9,7 +9,7 @@ import { setupComposer } from './composer.js'
 import { setupSettings } from './settings.js'
 import { setupChoices } from './choices.js'
 import { setupTemplates } from './templates.js'
-import { handoffDue, limits } from './rules.js'
+import { handoffDue, limits, requiresConfirmation } from './rules.js'
 
 const jobs = new Map()
 const drafts = new Map()
@@ -92,7 +92,7 @@ async function loadHistory(more = false) {
   }
 }
 
-async function openChat(chat) {
+async function openChat(chat, { fromSidebar = false } = {}) {
   if (!chat.stored || jobs.has(chat.id) || (!chat.stale && chat.messages.at(-1)?.error)) return show(chat)
   if (chat.loading) return
   selected = chat
@@ -101,7 +101,13 @@ async function openChat(chat) {
   try {
     const data = await api('openChat',handle(chat))
     if (selected !== chat) return
+    if (jobs.has(chat.id)) return show(chat)
+    const hasDraft = (current===chat ? composer.text : drafts.get(chat.id)) || chat.draftImages?.length || chat.preparing
+    const draftMode = chat.mode
     Object.assign(chat,applyOptions(data),{stale:false,readOnly:data.readOnly,confirmProvider:data.confirmProvider})
+    chat.confirmation = undefined
+    if (hasDraft) chat.mode = draftMode
+    else if (fromSidebar && !chat.readOnly) applyChatDefaults(chat)
     show(chat)
     if (chat.readOnly) toast(chat.readOnly)
   } catch(e) {
@@ -351,7 +357,7 @@ function chooseProfile(profile, connectionChanged = false) {
     selected = null
     $('search').value = ''
     current.profile = profile
-    current.enhancedRoute = undefined
+    current.confirmation = undefined
     current.model = current.effort = ''
     if (drafts.has(current.id)) drafts.set(current.id, composer.text)
     pref.set('profile', profile)
@@ -372,8 +378,8 @@ function chooseProject(project, requestedMode) {
     // following the project, adding/removing a folder selects the mode.
     if (requestedMode) current.mode=requestedMode
     else if (startPreferences().mode==='auto' || (!project && current.mode==='workspace')) current.mode=undefined
-    current.enhancedRoute = undefined
   }
+  if (previous?.id!==project?.id || requestedMode) current.confirmation=undefined
   save(current)
   renderTitle()
   if (previous && current.messages.length && JSON.stringify(previous.extra || []) !== JSON.stringify(current.project.extra)) {
@@ -427,8 +433,8 @@ async function send(retry = false) {
       await send(retry)
     },undefined,'确认并发送')
   }
-  if (chat.mode === 'enhanced' && !chat.enhancedRoute) {
-    return composer.confirmEnhanced(() => send(retry))
+  if (requiresConfirmation(chat.mode) && chat.confirmation?.mode!==chat.mode) {
+    return composer.confirmMode(chat.mode,() => send(retry))
   }
   if (chat.loading) return
   if (chat.goalLimit && !$('goalLimit').reportValidity()) return
@@ -510,7 +516,7 @@ const openSettings = setupSettings(toast, refresh, chooseProfile, policy => {
   if (current.stored || current.messages.length || jobs.has(current.id)) return
   if (previous.mode!==next.mode) {
     current.mode=next.mode==='auto' ? undefined : next.mode
-    current.enhancedRoute=undefined
+    current.confirmation=undefined
   }
   if (previous.goal!==next.goal || previous.limit!==next.limit) {
     current.goalLimit=next.goal ? next.limit : undefined
@@ -561,10 +567,10 @@ $('enqueue').onclick = () => control('queue')
 $('steer').onclick = () => control('steer')
 const composer = setupComposer({
   templates, submit: () => send(), follow:control, chooseProfile, refresh, chooseProject: mode => projects.open(current,null,mode), toast,
-  changeMode(mode, enhancedRoute) {
+  changeMode(mode, route) {
     if (jobs.has(current.id)) return
     current.mode = mode
-    current.enhancedRoute = enhancedRoute
+    current.confirmation = route ? {mode,route} : undefined
     save(current)
     renderControls()
     composer.focus()
@@ -589,7 +595,7 @@ $('title').onclick=()=>renameChat(current)
 $('projectCrumb').onclick=()=>projects.open(current)
 
 const sidebar = setupSidebar({
-  create: () => create(), show:openChat, search,
+  create: () => create(), show:chat => openChat(chat, { fromSidebar: true }), search,
   addProject:()=>projects.open(null),
   editProject:item=>projects.open(null,item),
   projectChat:item=>projects.start(item),

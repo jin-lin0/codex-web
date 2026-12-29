@@ -11,8 +11,9 @@ import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
 import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, supplements } from './threads.js'
 import { conversationRoute, History, readNative, textHistory, priorMessages } from './history.js'
 import { Details } from './details.js'
+import { proxySelector } from './preview-proxy.js'
 import { Projects } from './projects.js'
-import { defaultMode, providerNote, relayHandoff } from '../public/rules.js'
+import { defaultMode, providerNote, relayHandoff, requiresConfirmation, permissionModes } from '../public/rules.js'
 import { check, fields, chatId, profileName, settingsChanges, validateChat, WebError, publicError } from './validation.js'
 
 const maxLive = 6
@@ -296,6 +297,7 @@ export class Desk {
     await this.#verify(profile)
     const home = profileHome(profile, this.#options.env)
     const mode = body.mode ?? defaultMode(projectId)
+    const confirmedRoute = body.fullRoute ?? body.enhancedRoute
     const workspace = await this.#workspace(projectId, additional)
     // Each permission change launches a new sandbox and rechecks the roots.
     const project = mode === 'chat' ? null : {
@@ -311,7 +313,7 @@ export class Desk {
     validateChat(body,policy.promptLimit)
     onPolicy(policy)
     if (project) {
-      project.nativeApproval = mode!=='enhanced' && !!project.paths.length && !policy.workspaceOnly
+      project.nativeApproval = !requiresConfirmation(mode) && !!project.paths.length && !policy.workspaceOnly
       project.sensitiveFiles = mode==='enhanced' ? policy.sensitiveFiles : 'deny'
     }
     check(!policy.workspaceOnly || ['workspace','chat'].includes(mode),'此配置只允许工作区模式或仅聊天。',409)
@@ -326,12 +328,13 @@ export class Desk {
         project.paths.length>0 && project.sensitiveFiles==='ask'
       project.browserTool = policy.browserCheck && (!saved?.threadId || rotate || !!saved.browserTool)
       project.webPort = this.#options.webPort?.()
+      if (project.browserTool) project.proxyFor=proxySelector(policy,this.#options.env)
     }
     let session = this.#sessions.get(id)
     check(!session?.busy && !this.#historyBusy.has(id), '该对话正在使用，请稍后重试。', 409)
     check(!session || session.projectId === projectId, '请新建对话以切换项目。', 409)
     check(!session || session.profile === profile, '请新建对话以切换配置。', 409)
-    if (session && (rotate || session.policyVersion !== policyVersion || session.stamp !== stamp || session.mode !== mode || session.enhancedRoute !== body.enhancedRoute
+    if (session && (rotate || session.policyVersion !== policyVersion || session.stamp !== stamp || session.mode !== mode || session.confirmedRoute !== confirmedRoute
       || session.revision !== revision || session.additional.join() !== additional.join())) {
       this.forget(id)
       session = null
@@ -344,7 +347,7 @@ export class Desk {
         this.forget(idle[0][0])
       }
       session = { rpc: new CodexRpc(profile, this.#options, project, true,policy), policy,policyVersion,projectId, additional, project, profile,
-        stamp, revision, mode, projectRef:workspace?.ref ?? null, enhancedRoute: body.enhancedRoute }
+        stamp, revision, mode, projectRef:workspace?.ref ?? null, confirmedRoute }
       this.#sessions.set(id, session)
     }
     clearTimeout(session.timer)
@@ -382,8 +385,8 @@ export class Desk {
         const { providers, defaultProvider } = await providerData(rpc)
         const provider = providers.find(item => item.id === defaultProvider)
         check(provider, '当前配置没有可用的默认服务商。', 502)
-        if (mode === 'enhanced' && body.enhancedRoute !== provider.route) {
-          throw new WebError('增强访问的服务商或凭证已变化，请刷新配置后重新确认。', 409, 'routeChanged')
+        if (requiresConfirmation(mode) && confirmedRoute !== provider.route) {
+          throw new WebError(permissionModes[mode]+'的服务商或凭证已变化，请刷新配置后重新确认。', 409, 'routeChanged')
         }
         if (managed(provider.envKey)) check(matchesKey(profile, provider),
           'API Key 与当前配置或地址不匹配，请在配置管理中重新设置。', 409)

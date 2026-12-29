@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { check, fields } from "./validation.js";
 import { readLocal, writeLocal } from "./threads.js";
+import { validateProxy } from "./preview-proxy.js";
 
 function defaults(profile) {
   // Profile names select editable starting values, never permission checks.
@@ -14,6 +15,8 @@ function defaults(profile) {
     workspaceOnly: false,
     sensitiveFiles: "deny",
     browserCheck: true,
+    browserProxy: "env",
+    browserProxyUrl: "",
     disableApps: false,
     disableMcp: false,
     allowAgents: false,
@@ -37,6 +40,7 @@ function validate(profile, input) {
   }
   const { prepare, force, initial, keepAlive, promptLimit } = policy;
   check(["deny","ask"].includes(policy.sensitiveFiles), "请选择有效的敏感文件策略。");
+  validateProxy(policy);
   check(
     prepare >= 1 && prepare < force && force <= 10000,
     "交接提醒必须小于强制交接次数（1 至 10000）。",

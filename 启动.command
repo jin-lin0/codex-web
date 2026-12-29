@@ -11,6 +11,9 @@ fi
 for dir in $path; do
   if [[ -x "$dir/node" ]] && "$dir/node" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 && typeof URL.parse === "function" ? 0 : 1)'; then
     path=("$dir" $path)
+    if [[ "${1:-}" == --phone ]]; then
+      exec "$dir/node" phone.js
+    fi
     if [[ "${1:-}" == --no-open ]]; then
       exec "$dir/node" server.js
     fi

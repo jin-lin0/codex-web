@@ -25,13 +25,13 @@ async function conversation(t) {
   }})
   async function ask(mode, decision) {
     const events = []
-    let enhancedRoute
-    if (mode==='enhanced') {
+    const confirmation={}
+    if (mode==='enhanced' || mode==='full') {
       const {profile,projectId}=body
       const defaults=await api(projectId?'defaults':'settings',{profile,projectId})
-      enhancedRoute=(defaults.connection || defaults.providers.find(p=>p.id===defaults.provider)).route
+      confirmation[mode+'Route']=(defaults.connection || defaults.providers.find(p=>p.id===defaults.provider)).route
     }
-    const stream = await post('ask',{...body,mode,enhancedRoute})
+    const stream = await post('ask',{...body,mode,...confirmation})
     assert.equal(stream.status,200)
     for await (const e of readEvents(stream.body)) {
       events.push(e)
@@ -50,6 +50,40 @@ async function conversation(t) {
   }
   return { home, ask, grant, command, outputs, body, post, api, actions, address:app.address }
 }
+
+test('无沙箱需单独确认，允许联网和读写模拟敏感文件，切回增强访问立即收回权限', {timeout:45000}, async t=>{
+  const {home,body,post,api,command,ask,outputs,address}=await conversation(t)
+  const project=join(home,'project')
+  await mkdir(project)
+  body.projectId=(await api('project',{path:project})).project.id
+  const {profile,projectId}=body
+  const fullRoute=(await api('defaults',{profile,projectId})).connection.route
+  assert.equal((await post('ask',{...body,mode:'full',enhancedRoute:fullRoute})).status,400)
+  assert.match(await (await post('ask',{...body,mode:'full',fullRoute:'0'.repeat(64)})).text(),/routeChanged/)
+  const file=join(home,'.env.test')
+  await writeFile(file,'fixture-only')
+  await ask('workspace')
+  command('cat "'+file+'"; echo updated > "'+file+'"; curl -fsS '+address+'/demo/v1/models')
+  const result=await ask('full')
+  assert.equal(result.ready.restored,'native')
+  assert.match(outputs.at(-1),/fixture-only/)
+  assert.match(outputs.at(-1),/demo-model/)
+  assert.equal((await api('openChat',{id:body.id,profile})).mode,undefined)
+  command('echo blocked > "'+file+'"; echo finished')
+  await ask('enhanced')
+  assert.equal(await readFile(file,'utf8'),'updated\n')
+  const previous=await api('policy',{profile})
+  await api('policy',{profile,version:previous.version,policy:{...previous.policy,workspaceOnly:true}})
+  assert.match(await (await post('ask',{...body,mode:'full',fullRoute})).text(),/只允许工作区/)
+})
+
+test('无沙箱支持不挂载项目的对话',async t=>{
+  const {home,ask,command}=await conversation(t)
+  const file=join(home,'.env.sample')
+  command('echo sample > "'+file+'"')
+  await ask('full')
+  assert.equal(await readFile(file,'utf8'),'sample\n')
+})
 
 test('无项目按需审批只授权指定目录，拒绝和下一轮都无法在该处写入', {timeout:45000}, async t => {
   const {home,ask,grant,command,body,post,outputs} = await conversation(t)

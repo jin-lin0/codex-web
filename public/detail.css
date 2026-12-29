@@ -1,12 +1,12 @@
 /* Conversation */
-.message { min-width: 0; margin: 0 0 30px; overflow-wrap: anywhere }
+.message { min-width:0; margin:0 0 36px; overflow-wrap:anywhere }
 .message:last-child { margin: 0 }
 .user { display: flex; align-items: flex-end; flex-direction: column }
-.user .body { max-width: min(86%, 670px); white-space: pre-wrap; background: var(--side); padding: 12px 17px; border-radius: 18px 18px 4px 18px; font-size: 15px; line-height: 1.75; overflow-wrap: anywhere }
-.msg-meta { white-space: nowrap; font-weight: 600; font-size: 14px; gap: 9px; margin-bottom: 10px }
-.msg-meta img { width: 25px; height: 25px }
-.msg-meta small { font-size: 12px; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.assistant .body { font-size: 15.5px; line-height: 1.83 }
+.user .body { max-width:min(84%,660px); white-space:pre-wrap; background:var(--side); color:var(--ink); padding:13px 18px; border-radius:20px 20px 6px 20px; font-size:15.5px; line-height:1.7; overflow-wrap:anywhere }
+.msg-meta { white-space:nowrap; font-weight:620; font-size:15px; gap:9px; margin-bottom:13px; color:var(--ink) }
+.msg-meta img { width:24px; height:24px }
+.msg-meta small { font-size:12px; font-weight:400; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-left:2px }
+.assistant .body { font-size:16px; line-height:1.8; letter-spacing:.002em }
 .streaming, .plain { white-space: pre-wrap }
 .streaming::after { content: ''; display: inline-block; background: var(--accent); width: 7px; height: 15px; border-radius: 3px; vertical-align: -1px; margin-left: 4px; animation: blink 1s ease-in-out infinite alternate }
 @keyframes blink { to { opacity: .25 } }
@@ -23,22 +23,22 @@
 .assistant .body blockquote { border-left: 3px solid var(--border); color: var(--text); padding-left: 14px }
 .assistant .body a { color: var(--accentText); text-underline-offset: 3px }
 .assistant hr { border: 0; border-top: 1px solid var(--line) }
-code { font: .9em/1.6 var(--code); border-radius: 5px; padding: 2px 5px; background: var(--side) }
-.code-block, .table-wrap { border: 1px solid var(--line); border-radius: 12px; overflow: hidden }
-.code-block header { background: var(--side); color: var(--muted); font: 12px var(--code); display: flex; align-items: center; justify-content: space-between; padding: 5px 10px 5px 16px; gap: 12px }
+code { font: .9em/1.6 var(--code); border-radius:6px; padding:2px 5px; background:var(--side) }
+.code-block, .table-wrap { border:1px solid var(--line); border-radius:14px; overflow:hidden }
+.code-block header { background:var(--subtle); color:var(--muted); font:12px/1.6 var(--code); display:flex; align-items:center; justify-content:space-between; padding:7px 10px 7px 17px; gap:12px; border-bottom:1px solid var(--line) }
 .code-block header button { padding: 5px 8px; font-family: inherit; font-size: 12px }
 .code-block svg { width: 14px; height: 14px }
-pre { margin: 0; padding: 14px 16px; overflow-x: auto; font: 13px/1.75 var(--code); background: var(--surface); tab-size: 2 }
+pre { margin:0; padding:16px 18px; overflow-x:auto; font:13.5px/1.75 var(--code); background:var(--surface); tab-size:2 }
 pre code { background: none; white-space: pre; padding: 0; font: inherit }
 .table-wrap { overflow-x: auto }
 table { text-align: left; border-collapse: collapse; width: 100%; font-size: 14px }
 th { background: var(--side); font-weight: 550 }
 th, td { padding: 8px 12px; min-width: 88px; border-bottom: 1px solid var(--line) }
 tr:last-child td { border: 0 }
-.actions { display: flex; gap: 6px; align-items: center; margin-top: 9px; color: var(--muted); font-size: 12px }
+.actions { display:flex; gap:4px; align-items:center; margin:10px 0 0 -6px; color:var(--muted); font-size:12px }
 .actions button { padding: 6px 7px }
 .actions svg { width: 15px; height: 15px }
-.actions small { font-size: 12px }
+.actions small { font-size:11.5px; margin-inline:5px; font-variant-numeric:tabular-nums }
 .user .actions { margin: 1px 0 -18px; opacity: 0 }
 .user:is(:hover,:focus-within) .actions { opacity: 1 }
 .progress { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 9px }
@@ -135,18 +135,19 @@ fieldset:disabled { opacity: .7 }
 .streaming:not([hidden]) ~ .progress { margin-top: 12px }
 
 /* Project activity */
-.work-log { margin: 12px 0 15px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 13px }
+.work-log { margin:10px 0 16px; background:var(--surface); color:var(--text); border:1px solid var(--line); border-radius:14px; overflow:hidden; font-size:13px }
 .work-log > summary, .step-head, .file-row { display: flex; align-items: center; gap: 9px }
-.work-log > summary { font-size: 13px; line-height: 1.6; min-height: 42px; padding: 9px 14px; list-style: none; color: var(--text); background: var(--side) }
+.work-log > summary { font-size:13px; line-height:1.6; min-height:42px; padding:10px 14px; list-style:none; color:var(--text); background:var(--subtle); font-variant-numeric:tabular-nums }
 .work-log > summary::-webkit-details-marker { display: none }
 .work-log > summary:hover { background: var(--hover) }
 .work-log > summary:focus-visible { outline-offset: -2px }
 .work-log svg { width: 16px; height: 16px; color: var(--muted) }
 .work-log > summary svg:last-child { margin-left: auto }
 .work-log[open] > summary svg:last-child { transform: rotate(180deg) }
-.work-log ol { list-style: none; margin: 0; padding: 0 14px; max-height: min(42dvh, 360px); overflow: auto }
-.work-log li { padding: 10px 0 }
-.work-log li + li { border-top: 1px solid var(--line) }
+.work-log > summary > svg:first-child { color:var(--accentText) }
+.work-log ol { list-style:none; margin:0; padding:0 15px; max-height:min(38dvh,360px); overflow:auto; overscroll-behavior:contain }
+.work-log li { padding:11px 0 }
+.work-log li + li { border-top:1px solid var(--line) }
 .step-head { flex-wrap: wrap; gap: 4px 9px; line-height: 1.6 }
 .step-head b { font-weight: 500; color: var(--ink); margin-right: auto }
 .duration, .state, .exit, .file-row { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
@@ -164,32 +165,23 @@ fieldset:disabled { opacity: .7 }
 }
 @media (max-width: 780px) {
   #sidebar, .collapsed #sidebar { display: none }
-  .mobile-open #sidebar { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 8; width: min(294px, 85vw); box-shadow: var(--float) }
+  .mobile-open #sidebar { display:flex; position:fixed; inset:0 auto 0 0; z-index:8; width:min(320px,87vw); border-radius:0 22px 22px 0; box-shadow:var(--float); overflow-y:auto; overscroll-behavior:contain }
   #expand, #quickNew { display: inline-flex }
-  #quickNew { margin-left: -8px }
   #scrim { display: block; position: fixed; inset: 0; background: #19171554; z-index: 7; border-radius: 0; width: 100%; height: 100% }
   #scrim:hover { background: #19171554 }
-  .topbar { min-height: 60px; gap: 10px; padding: 0 15px 0 10px }
   .title { font-size: 14px }
   .connection b { display: none }
-  #manage { min-height: 32px; height: 32px; font-size: 12px; padding: 0 10px; gap: 5px }
-  #manage svg { width: 15px; height: 15px }
-  .measure { width: calc(100% - 28px) }
-  .composer { border-radius: 18px; padding: 12px }
-  #welcome img { width: 170px; height: auto }
+
   .search input { font-size: 16px }
   .history-row .icon-btn { display: inline-flex; width: 32px; height: 36px; margin-right: 0 }
   .history-row > button:first-child { min-height: 44px; gap: 7px; padding-inline: 8px }
   #refresh, #send { width: 38px; height: 38px }
   .user .actions { opacity: 1 }
-  #messages { padding-bottom: 26px }
-  #conversation.empty { padding-bottom: 8dvh }
+
   .dialog-body { padding: 18px }
   :is(dialog,.popover) input:not([type=checkbox]), select { font-size: 16px }
-  .assistant .body { font-size: 15px }
   .quick, .side-bottom { flex: none }
   .topbar, .brand { padding-top: env(safe-area-inset-top) }
-  .mobile-open #sidebar { overflow-y: auto; overscroll-behavior: contain }
   #sidebar .history { min-height: 110px }
   .actions button { min-height: 34px; padding: 7px 9px }
   .option { min-height: 44px }
@@ -199,12 +191,8 @@ fieldset:disabled { opacity: .7 }
   .work-log ol { padding: 0 10px }
   .file-row { margin-left: 0; gap: 6px }
   .control, #project { padding: 0 7px; font-size: 12px; gap: 5px }
-  .toolbar { gap:3px; flex-wrap:wrap }
+  .toolbar { gap:3px }
   .divider { display:none }
-  #project { order:-2; flex-shrink:1 }
-  .toolbar::before { content:''; order:-1; flex-basis:100%; height:1px; margin-block:1px }
-  #prompt { margin-bottom: 5px }
-  .empty #prompt { min-height: 62px }
 }
 @media (min-width: 781px) and (max-width: 900px) {
   .control, #project { padding: 0 6px; font-size: 12px; gap: 5px }
@@ -212,21 +200,15 @@ fieldset:disabled { opacity: .7 }
 }
 @media (max-width: 360px) {
   #tune i:first-child { display:none }
-  #manage { padding: 0 7px }
   .approval { padding: 12px }
 }
 @media (max-height: 680px) {
-  #welcome img { width: 136px; height: auto }
-  #welcome { gap: 6px; margin-bottom: 15px }
-  #conversation.empty { padding-bottom: 20px }
+  #conversation.empty { padding-bottom:20px }
   .brand { height: 54px }
   .history { padding-top: 10px }
   .quick { gap: 7px }
 }
 @media (max-height: 505px) {
-  #welcome { display:none }
-  #conversation.empty { justify-content: flex-end; overflow: visible }
-  #prompt, .empty #prompt { min-height: 42px }
   .topbar { min-height: 48px }
   .history { min-height: 42px }
   .side-bottom { padding-block: 4px }
@@ -324,13 +306,17 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 .mode-option svg:not(:first-child) { color: var(--accentText); stroke-width: 2.5; margin-left: auto }
 .mode-option small { display: block; font-size: 12px; color: var(--muted); line-height: 1.5; margin-top: 4px; font-weight: 400 }
 #confirmEnhanced .dialog-body { line-height: 1.65; display: grid; gap: 12px }
+/* A provider response must never put the confirm action under a pending
+   tap on Cancel. Keep the two hit areas in separate columns while loading. */
+#confirmEnhanced .row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin-top:6px }
+#confirmEnhanced .row button { min-height:42px; padding-inline:6px; border-radius:11px; grid-row:1 }
+#cancelEnhanced { grid-column:1 }
+#confirmEnhanced .row .primary { grid-column:2 }
+#enhancedProtection { min-height:3.4em }
 #enhancedTarget { padding: 9px 12px; background: var(--side); border-radius: 9px; font-size: 13px; word-break: break-all }
 #allowEnhanced:enabled { background: var(--accentText) }
 #allowEnhanced:enabled:hover { background: color-mix(in srgb, var(--accentText) 88%, var(--ink)) }
 @media (max-width: 590px) {
-  #mode { order: -2; margin-left: auto; max-width: 46% }
-  #project { max-width: 53%; flex-shrink: 1 }
-  #tune { max-width:calc(100% - 86px) }
   .mode-option { padding: 9px }
 }
 @media (min-width: 591px) and (max-width: 980px) {
@@ -612,7 +598,6 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   }
   .settings-heading { grid-row:1; height:55px; padding-right:10px; gap:8px }
   .settings-heading h2 { font-size:17px }
-  #conversation:not(.empty) #entry { margin-bottom:max(12px,env(safe-area-inset-bottom)) }
   .settings-rail { grid-row:2; border:0; padding:0 10px; background:var(--surface) }
   .settings-brand, .settings-tabs i, #openSummary::before { display:none }
   .settings-tabs { display:flex; align-items:center; gap:2px; margin:0; padding:4px 0; border-bottom:1px solid var(--line) }
@@ -738,7 +723,6 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #goal span { display:none }
 }
 @media (max-width:590px) {
-  .toolbar:has(#goal:not([hidden])) #tune { max-width:calc(100% - 118px) }
   #goalLimit { font-size:16px }
 }
 #send.stop { background:var(--strong); color:var(--on-strong) }
@@ -754,16 +738,12 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   .history-row .chat-time { display:none }
   .history-row .chat-more { display:inline-flex; min-height:36px; width:32px }
   .history-row .chat-more:disabled { display:none }
-  #manage::before { display:none }
   #manage span { display:none }
-  #manage { padding:0; width:34px; height:34px; border:1px solid var(--line) }
+  #manage { padding:0; width:36px; height:36px }
   #manage svg { width:17px; height:17px }
   #picker { gap:6px; padding:0 5px }
   .account-control .connection { display:block; left:22px; top:24px }
   .account-control .connection span { display:block }
-  #templateShelf { margin:16px 0 0 }
-  #suggestions { gap:8px }
-  .template-choice { min-height:49px; border-radius:12px; padding:8px 10px; gap:8px }
   .template-mark { width:29px; height:29px }
   #templateEditor textarea { font-size:16px }
   #followup kbd { display:none }
@@ -783,13 +763,6 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #settings #templateGroups span { padding-inline:6px; font-size:13px }
 }
 @media (max-width:590px) {
-  #suggestions { grid-template-columns:repeat(2,minmax(0,1fr)) }
-  .topbar { gap:6px; padding-inline:9px 13px }
-  #quickNew { margin-left:-5px }
-  #title { font-size:14px; padding:0 3px }
-  .account-control { max-width:32%; margin-right:1px }
-  #mode { order:-2 }
-  #project { max-width:54% }
   #followup { margin-inline:0 }
   #taskTimer { font-size:11px }
   #usageLabel { font-size:11px }
@@ -809,10 +782,6 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #templateShelf .template-head { margin-bottom:4px }
   #templateShelf .template-choice { min-height:42px }
   #templateShelf .template-mark { height:24px; width:24px }
-}
-@media (max-height:505px) {
-  #templateShelf { display:none }
-  #conversation.empty #useTemplate { display:inline-flex!important }
 }
 
 /* Composer images and project file completion */
@@ -896,22 +865,23 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 }
 
 /* Preserve the transcript when the software keyboard takes most of the view. */
-#mobileTools { display:none }
+#mobileTools, #compactPermission { display:none }
 @media (max-width:780px), (pointer:coarse) and (max-width:1024px) {
-  #conversation:not(.empty) #entry { margin-bottom:max(8px,env(safe-area-inset-bottom)) }
   .composer { padding:9px 10px 8px }
   #prompt, .empty #prompt { min-height:34px; max-height:min(132px,19dvh); line-height:1.45; margin-bottom:4px; padding:5px 4px }
   #usageLabel { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
   #sessionBar { margin-bottom:3px }
   #followup { padding-block:3px; margin-bottom:3px }
   #shell.typing { position:fixed; width:100%; left:0; top:var(--visible-top,0); height:var(--visible-height,100dvh) }
-  .typing .topbar { min-height:44px; padding-block:env(safe-area-inset-top) 0 }
+  .typing .topbar { min-height:calc(44px + env(safe-area-inset-top)); padding-block:env(safe-area-inset-top) 0 }
   .typing #conversation #entry { margin-bottom:5px; width:calc(100% - 16px) }
   .typing #messages { padding-block:12px 16px }
   .typing #conversation.empty { justify-content:flex-end; padding-bottom:0; overflow:auto }
-  .typing :is(#welcome,#templateShelf) { display:none }
+  .typing #conversation.empty #entry { display:flex; flex-direction:column; min-height:0; flex:1; justify-content:flex-end }
+  .typing #conversation.empty #home { display:flex; flex:1; min-height:0; flex-direction:column; justify-content:flex-start; overflow-y:auto; padding-block:8px 15px }
+  .typing #conversation.empty #home #welcome { display:none }
+  .typing #conversation.empty #home #templateShelf { display:block; margin:0 }
   .typing #mobileTools { display:inline-flex; width:36px; height:36px; align-self:end }
-  .typing #mobileTools[aria-expanded=true] .icon { transform:rotate(45deg) }
   .typing #prompt { max-height:clamp(34px,calc(var(--visible-height,100dvh) * .19),82px); scrollbar-gutter:auto }
   .typing #imageTray { flex-wrap:nowrap; overflow-x:auto; gap:8px; padding:6px 7px 3px 2px; margin-bottom:2px }
   .typing .image-tile img { width:38px; height:38px }
@@ -919,8 +889,9 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   .typing #pendingMessages { max-height:35px }
   .typing:not(.tools-open) #sessionBar:not(.scheduled) { display:none }
   .typing:not(.tools-open) #composer {
-    display:grid; grid-template-columns:auto minmax(0,1fr) auto; column-gap:3px;
-    grid-template-areas:"goal goal goal" "images images images" "follow follow follow" "plus prompt send";
+    margin-top:0;
+    display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; column-gap:2px;
+    grid-template-areas:"goal goal goal goal" "images images images images" "follow follow follow follow" "plus prompt permission send";
     align-items:end; padding:5px 6px; border-radius:20px
   }
   .typing #goalOptions { grid-area:goal; margin-bottom:3px; padding:2px 7px }
@@ -929,14 +900,149 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   .typing #mobileTools { grid-area:plus }
   .typing:not(.tools-open) #prompt { grid-area:prompt; margin:0; min-height:36px; padding:6px 1px }
   .typing:not(.tools-open) #promptTools { display:contents }
-  .typing:not(.tools-open) #promptTools::before,
   .typing:not(.tools-open) #promptTools > :not(#send) { display:none!important }
   .typing:not(.tools-open) #send { grid-area:send; width:36px; height:36px }
-  .typing:not(.tools-open) #composer:has(#mode:is([data-mode=full],[data-mode=enhanced])) #mobileTools {
-    width:auto; padding:0 5px; color:var(--accentText); background:var(--accentSoft); border-radius:14px; gap:2px
-  }
-  .typing:not(.tools-open) #composer:has(#mode[data-mode=full]) #mobileTools::after { content:'无沙箱'; font-size:11px }
-  .typing:not(.tools-open) #composer:has(#mode[data-mode=enhanced]) #mobileTools::after { content:'增强'; font-size:11px }
+  .typing:not(.tools-open) #compactPermission { grid-area:permission; display:inline-flex; color:var(--accentText); height:36px; width:34px }
+  .typing:not(.tools-open) #compactPermission[data-mode=full] { color:var(--bad) }
+  #compactPermission .icon { width:17px; height:17px; stroke-width:2 }
   .typing.tools-open #mobileTools { float:left }
   .typing.tools-open #prompt { width:calc(100% - 40px); margin-left:auto }
+}
+
+/* Home on a phone: the shortcuts and recent threads scroll together.
+   Keep the input within reach even after expanding the template list. */
+@media (max-width:780px) {
+  #sidebar { padding-inline:16px }
+  #sidebar .brand { height:68px }
+  .project-chats .history-row > button:first-child { min-height:40px }
+  .project-row .icon-btn, #manageChats, #reloadHistory, #addProject { min-width:32px; height:34px }
+  .topbar { min-height:calc(56px + env(safe-area-inset-top)); padding-inline:10px 12px; gap:5px }
+  .topbar > .icon-btn { width:36px; height:36px }
+  #quickNew { order:1; margin:0; color:var(--text) }
+  #expand { color:var(--text) }
+  #showFiles { order:2 }
+  .account-control { order:3; max-width:29%; margin:0 }
+  #manage { order:4 }
+  #title { font-weight:600; font-size:15px; padding-inline:4px }
+  #title.untitled { display:none }
+  #title.untitled + #mobileBrand { display:block; font-size:17px; font-weight:650; letter-spacing:-.6px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+  .topbar:has(#showFiles:not([hidden])) #picker > :not(.avatar) { display:none }
+  .topbar:has(#showFiles:not([hidden])) #picker { padding-inline:5px }
+  .topbar:has(#showFiles:not([hidden])) .connection { left:22px }
+  .measure { width:calc(100% - 32px) }
+  #conversation.empty { overflow:hidden; padding:0 }
+  #conversation.empty #entry { flex:1; min-height:0; margin-bottom:max(12px,env(safe-area-inset-bottom)) }
+  .empty #home { display:flex; flex-direction:column; min-height:0; flex:1; overflow-y:auto; overflow-x:hidden; padding:clamp(20px,4svh,48px) 6px 20px; margin-inline:-6px; overscroll-behavior:contain }
+  .empty #home > * { flex:none }
+  #welcome { padding:0 0 0 2px; margin:0; gap:5px }
+  #welcome img { width:clamp(96px,34vw,180px) }
+  #salutation { font-size:14px; gap:6px; margin-bottom:8px }
+  #salutation .icon { width:17px; height:17px }
+  h1 { font-size:clamp(22px,6.5vw,31px); font-weight:650; letter-spacing:-.045em }
+  #templateShelf, #resumeShelf { margin-top:clamp(20px,3.5svh,32px) }
+  .template-head { margin:0 0 10px 2px }
+  .template-head h2 { font-size:14px; font-weight:600 }
+  .template-head button { padding-inline:6px; font-size:13px; min-height:32px }
+  #suggestions { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+  #suggestions .template-choice { padding:12px; min-height:60px; gap:9px; font-size:14px; border-radius:15px }
+  #suggestions .template-mark { width:31px; height:31px }
+  #resumeList button { padding:8px 4px; min-height:49px; gap:10px; font-size:14px }
+  #resumeList time { min-width:auto }
+  #resumeList .resume-folder { max-width:24% }
+  #resumeList .icon:last-child { transform:rotate(-45deg); width:14px }
+  #messages { padding-top:23px; padding-bottom:18px }
+  .message { margin-bottom:28px }
+  .user .body { padding:10px 14px; font-size:15px; max-width:91% }
+  .user .actions { margin-bottom:-12px }
+  .msg-meta { font-size:14px; gap:7px; margin-bottom:10px }
+  .msg-meta img { width:22px; height:22px }
+  .assistant .body { font-size:15.5px; line-height:1.75 }
+  .actions { margin-top:5px }
+  pre { padding:12px; font-size:13px }
+  .code-block header { padding:5px 7px 5px 12px }
+  .work-log > summary { min-height:40px; padding:9px 11px; font-size:12px }
+  .composer { flex:none; border-radius:20px; padding:11px 10px 9px; box-shadow:0 3px 18px #261b100a }
+  .empty #prompt { font-size:16px; min-height:46px }
+  #sessionBar { margin-inline:1px; gap:6px }
+  #handoff { padding-inline:2px }
+  #conversation:not(.empty) #entry { margin-bottom:max(10px,env(safe-area-inset-bottom)) }
+}
+@media (max-width:590px) {
+  #composer { position:relative; margin-top:42px }
+  #promptTools { container-type:normal; gap:3px }
+  #scopeTools { display:flex; position:absolute; align-items:center; gap:6px; left:0; right:0; top:-42px; justify-content:space-between }
+  #scopeTools :is(#project,#mode) { min-height:34px; font-size:12px; gap:6px; border:0; padding:0 7px; margin:0 }
+  #scopeTools #project { background:transparent; max-width:55% }
+  #scopeTools #project.linked:not(.missing) { color:var(--accentText) }
+  #scopeTools #project:hover { background:var(--subtle) }
+  #scopeTools #mode { max-width:44%; flex-shrink:1 }
+  #scopeTools #mode .icon:first-child { display:block }
+  #promptTools :is(#addImage,#mentionFile,#goal,#useTemplate) { width:34px; padding:0; min-height:36px; flex:none }
+  #promptTools #tune { justify-content:flex-end; padding-inline:5px; font-size:12px; gap:3px }
+  #promptTools #goal span { display:none }
+  #conversation.empty #home:has(#resumeShelf[hidden]) { justify-content:safe center; padding-block:16px 5svh }
+  #home:has(#resumeShelf[hidden]) #welcome { flex-direction:column-reverse; text-align:center; gap:18px }
+  #home:has(#resumeShelf[hidden]) #salutation { display:none }
+  #home:has(#resumeShelf[hidden]) #welcome img { width:clamp(136px,44vw,206px) }
+  #home:has(#resumeShelf[hidden]) h1 { font-size:clamp(24px,7vw,30px) }
+}
+@media (max-width:360px) {
+  .measure { width:calc(100% - 24px) }
+  .topbar { gap:1px; padding-inline:7px }
+  #picker { padding-inline:3px }
+  #suggestions .template-choice { font-size:13px; padding:9px; min-height:52px }
+  #promptTools :is(#addImage,#mentionFile,#goal,#useTemplate) { width:29px }
+  #resumeList .resume-folder { display:none }
+  .account-control .connection { left:19px }
+}
+@media (max-height:520px) and (max-width:780px) {
+  .topbar { min-height:44px }
+  #conversation.empty #welcome { display:none }
+  .empty #home, #conversation.empty #home:has(#resumeShelf[hidden]) { padding-block:0 12px }
+  #templateShelf { display:block; margin-top:0 }
+  #suggestions .template-choice { min-height:42px; padding-block:5px }
+}
+
+/* A conversation uses a compact two-line dock. When typing, just the
+   primary line stays visible until the user opens the tools. */
+@media (max-width:590px) {
+  #conversation:not(.empty) #composer { margin-top:0 }
+  #shell:is(:not(.typing),.tools-open) #conversation:not(.empty) #composer {
+    display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:end;
+    grid-template-areas:"goal goal goal goal" "images images images images" "follow follow follow follow"
+      "extra extra extra extra" "plus prompt attach send" "model model model model";
+    padding:7px 7px 3px; border-radius:22px; column-gap:2px
+  }
+  #conversation:not(.empty) #promptTools { display:contents }
+  #conversation:not(.empty) #mobileTools {
+    display:inline-flex; grid-area:plus; margin:0; width:36px; height:36px; color:var(--text); border-radius:50%
+  }
+  #mobileTools[aria-expanded=true] { background:var(--side) }
+  #mobileTools[aria-expanded=true] .icon { transform:rotate(45deg) }
+  #conversation:not(.empty) #prompt { grid-area:prompt; width:100%; min-height:36px; margin:0; padding:6px 2px; scrollbar-gutter:auto }
+  #conversation:not(.empty) #imageTray { grid-area:images }
+  #conversation:not(.empty) #goalOptions { grid-area:goal; margin:0 0 6px }
+  #conversation:not(.empty) #followup { grid-area:follow; border-top:0; border-bottom:1px solid var(--line); margin:0 4px 6px; padding:0 0 5px }
+  #conversation:not(.empty) #addImage { grid-area:attach; width:36px; height:36px; margin-right:3px; color:var(--muted) }
+  #conversation:not(.empty) #send { grid-area:send; width:36px; height:36px }
+  #conversation:not(.empty) #extraTools { display:none }
+  .tools-open #conversation:not(.empty) #extraTools { grid-area:extra; display:flex; align-items:center; gap:6px; margin:0 1px 7px }
+  #conversation:not(.empty) #extraTools :is(#mentionFile,#useTemplate,#goal) { width:auto; font-size:13px; gap:5px; min-height:34px; padding:0 10px; background:var(--subtle); border:1px solid var(--line) }
+  #conversation:not(.empty) #extraTools #goal[aria-pressed=true] { background:var(--accentSoft); border-color:var(--accentLine) }
+  #conversation:not(.empty) #extraTools :is(#goal span,.tool-name) { display:inline; order:1; font-weight:500; font-size:12px }
+  #conversation:not(.empty) #extraTools #mentionFile { font-size:16px; font-weight:600 }
+  #conversation:not(.empty) #modelContext {
+    grid-area:model; display:flex; align-items:center; min-width:0; margin-top:5px; padding-top:2px; gap:2px; border-top:1px solid var(--line)
+  }
+  #conversation:not(.empty) #scopeTools { display:contents }
+  #conversation:not(.empty) #modelContext :is(#tune,#mode,#project) { gap:4px; font-size:12px; padding:0 6px; min-height:33px; flex-shrink:1; order:0 }
+  #conversation:not(.empty) #modelContext #mode { flex:none; max-width:36% }
+  #modelContext #mode:is([data-mode=full],[data-mode=enhanced]):disabled { opacity:1 }
+  #conversation:not(.empty) #modelContext #project { max-width:32% }
+  #conversation:not(.empty) #modelContext #tune { flex:1; color:var(--muted) }
+  #conversation:not(.empty) #scopeTools #mode .icon:first-child { display:none }
+  #conversation:not(.empty) #scopeTools #project i:first-child svg { width:15px; height:15px }
+  #conversation:not(.empty) #modelContext svg:last-child.icon, #conversation:not(.empty) #modelContext i:last-child svg { width:12px; height:12px }
+  #conversation:not(.empty) #sessionBar { margin-inline:6px; margin-bottom:5px }
+  #conversation:not(.empty) #handoff { font-size:12px }
 }

@@ -122,14 +122,19 @@ function showActions(chat,trigger,actions) {
   rename.focus({preventScroll:true})
 }
 
+function jobLabel(job) {
+  if (!job) return ''
+  if (!job.approvals.size) return '生成中'
+  return [...job.approvals.values()].some(item=>item.kind==='question') ? '待回答' : '待审批'
+}
+
 function historyRow(chat, job, active, actions, text) {
   const draft = !chat.stored && !chat.messages.length
   const title = draft && !chat.name && text ? text.trim().replace(/\s+/g, ' ').slice(0, 55) : nameOf(chat)
   const waiting = !!job?.approvals.size
   const row = el('div', 'history-row' + (active ? ' active' : ''))
   row.dataset.chatId=chat.id
-  const question = waiting && [...job.approvals.values()].some(item=>item.kind==='question')
-  const status = question ? '待回答' : waiting ? '待审批' : job ? '生成中' : chat.loading ? '读取中' : draft ? '草稿' : ''
+  const status = jobLabel(job) || (chat.loading ? '读取中' : draft ? '草稿' : '')
   const extra = chat.project?.extra || []
   const label = [status, title, chat.project?.name, ...extra.map(p=>p.name), chat.profile].filter(Boolean).join(' · ')
   const glyph = waiting ? 'alert' : job || chat.loading ? 'refresh' : draft ? 'edit' : chat.native ? 'terminal' : 'chat'
@@ -163,6 +168,40 @@ function historyRow(chat, job, active, actions, text) {
   }
   row.append(open,time,more)
   return row
+}
+
+// Use the same scoped list and open action as the sidebar. Never issue a
+// second history request or lose a draft when resuming from the home screen.
+function recentChats(chats,current,jobs,actions) {
+  if (current.messages.length) {
+    $('resumeShelf').hidden=true
+    $('resumeList').replaceChildren()
+    return
+  }
+  const hour=new Date().getHours()
+  const greeting=hour<5 || hour>=18?'晚上好':hour<9?'早上好':hour<12?'上午好':'下午好'
+  $('salutation').replaceChildren(icon(hour<5 || hour>=18 ? 'moon':'sun'),greeting)
+  const scope=workspaceKey(current.project)
+  const items=chats.filter(chat=>chat!==current && (chat.stored || jobs.has(chat.id))
+    && (!scope || workspaceKey(chat.project)===scope)).slice(0,3)
+  $('resumeShelf').hidden=!items.length
+  $('resumeTitle').textContent=scope?'继续项目对话':'继续对话'
+  $('resumeList').replaceChildren(...items.map(chat=>{
+    const job=jobs.get(chat.id)
+    const title=nameOf(chat)
+    const action=button(job?.approvals.size?'alert':job?'refresh':chat.native?'terminal':'chat',
+      title,()=>actions.show(chat))
+    const status=jobLabel(job)
+    action.classList.toggle('running',!!job)
+    action.classList.toggle('waiting',!!job?.approvals.size)
+    action.append(el('span','resume-title',title))
+    if (chat.project && !scope && !status) action.append(el('span','resume-folder',chat.project.name))
+    if (status) action.append(el('span','history-status',status))
+    else action.append(el('time','',chat.loading?'读取中…':shortTime(chat.updated)))
+    action.append(icon('arrow'))
+    action.setAttribute('aria-label',[title,status,chat.project?.name].filter(Boolean).join(' · '))
+    return action
+  }))
 }
 
 function projectGroup(group,chats,current,jobs,drafts,actions,query) {
@@ -263,6 +302,7 @@ export function setupSidebar(actions) {
   })
   return {
     history(chats, current, jobs, drafts, projects) {
+      recentChats(chats,current,jobs,actions)
       const focused=document.activeElement.closest('.history-row')?.dataset.chatId
       dismissMenu()
       const query = $('search').value.trim().toLowerCase()

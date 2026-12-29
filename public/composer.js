@@ -22,6 +22,7 @@ function mobileInput(box, resize) {
   const narrow=matchMedia('(max-width:780px), (pointer:coarse) and (max-width:1024px)')
   let frame, timer, direct=false, initialHeight=0, initialWidth=0
   function tools(show) {
+    if (show===shell.classList.contains('tools-open')) return
     shell.classList.toggle('tools-open',show)
     toggle.setAttribute('aria-expanded',String(show))
     toggle.title=show?'收起工具':'展开工具'
@@ -33,7 +34,7 @@ function mobileInput(box, resize) {
     if (initialWidth!==innerWidth) { initialWidth=innerWidth; initialHeight=innerHeight }
     const compact=narrow.matches && document.activeElement===box &&
       (direct || Math.max(initialHeight,innerHeight)-height>90)
-    if (!compact) tools(false)
+    if (!narrow.matches) tools(false)
     const changed=compact!==shell.classList.contains('typing')
     shell.classList.toggle('typing',compact)
     if (compact && (!viewport || Math.abs(viewport.scale-1)<.02)) {
@@ -49,7 +50,7 @@ function mobileInput(box, resize) {
     cancelAnimationFrame(frame)
     frame=requestAnimationFrame(update)
   }
-  box.addEventListener('pointerdown',()=>{direct=narrow.matches; schedule()})
+  box.addEventListener('pointerdown',()=>{direct=narrow.matches; tools(false); schedule()})
   box.addEventListener('focus',()=>{
     clearTimeout(timer)
     initialHeight=innerHeight
@@ -60,19 +61,26 @@ function mobileInput(box, resize) {
     direct=false
     timer=setTimeout(schedule,120)
   })
-  for (const id of ['mobileTools','send','steer','enqueue']) {
+  for (const id of ['mobileTools','compactPermission','send','steer','enqueue']) {
     $(id).addEventListener('mousedown',e=>{
       if (shell.classList.contains('typing')) e.preventDefault()
     })
   }
   toggle.onclick=()=>{
     tools(!shell.classList.contains('tools-open'))
-    box.focus({preventScroll:true})
+    if (shell.classList.contains('typing')) box.focus({preventScroll:true})
     resize()
   }
+  document.addEventListener('pointerdown',event=>{
+    if (shell.classList.contains('tools-open') && !event.target.closest('#composer')) tools(false)
+  })
+  box.addEventListener('input',()=>tools(false))
+  $('composer').addEventListener('submit',()=>tools(false))
+  $('compactPermission').onclick=()=>{ tools(true); box.focus({preventScroll:true}); resize() }
   window.addEventListener('resize',schedule)
   viewport?.addEventListener('resize',schedule)
   viewport?.addEventListener('scroll',schedule)
+  return ()=>tools(false)
 }
 
 export function setupComposer({ submit, follow, chooseProfile, refresh, changeOptions, changeMode, chooseProject, toast, templates }) {
@@ -81,7 +89,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   let chat, busy, available, menu, activeJob
   let target, loading, applying = false, defaults = {}
   const attachments=setupAttachments({updateSend,resize,toast})
-  mobileInput(box,resize)
+  const closeTools=mobileInput(box,resize)
   const persistOptions = $('persistOptions')
   const goal=$('goal')
   const goalLimit=$('goalLimit')
@@ -297,13 +305,14 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     }
     if (confirm.dataset.mode==='full') protection='增强访问的敏感文件保护在此模式下不生效。仅对可信任务启用，切换模式后已执行的操作无法撤销。'
       +(chat.project?'文件变更会对比工作目录，目录外操作可能漏记。':'未选择工作目录，只能记录补丁和部分命令明确涉及的文件。')
-    $('enhancedProtection').textContent=loading?'':protection
+    $('enhancedProtection').textContent=loading && confirm.dataset.mode!=='full' ? '' : protection
     $('enhancedTarget').textContent = loading ? '正在核对服务商…'
       : ready ? [chat.profile, provider.name, providerNote(provider)].join(' · ')
         : defaults.policy?.workspaceOnly ? '此配置仅允许工作区模式和仅聊天。' : defaults.error || '无法核对服务商，请检查当前配置。'
     retry.hidden = !!loading || ready
     retry.textContent = defaults.code === 'projectExpired' ? '重新选择目录' : '重新核对'
-    allow.hidden = allow.disabled = !ready
+    allow.disabled = !ready
+    allow.hidden = !loading && !ready
   }
   function selectMode(mode) {
     closeMenus()
@@ -344,6 +353,14 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   }
   function renderMode(mode) {
     const control = $('mode')
+    const indicator = $('compactPermission')
+    indicator.hidden = !requiresConfirmation(mode)
+    if (!indicator.hidden) {
+      indicator.dataset.mode=mode
+      indicator.title=permissionModes[mode]+' · 展开工具查看权限'
+      indicator.setAttribute('aria-label',indicator.title)
+      indicator.replaceChildren(icon(mode==='full'?'alert':'shield'))
+    }
     control.dataset.mode = mode
     control.title = '权限模式 · ' + permissionModes[mode]
     control.setAttribute('aria-label',control.title)
@@ -472,6 +489,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     get text() { return box.value },
     focus: () => box.focus(),
     render(current, profiles, projects, job) {
+      if (chat!==current || busy!==!!job) closeTools()
       chat = current
       activeJob = job
       busy = !!job
@@ -519,9 +537,10 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       picker.replaceChildren()
       if (chat.profile) picker.append(avatar(chat.profile, profiles))
       picker.append(el('span', '', chat.profile || '选择配置'), icon('chevron'))
-      box.placeholder = busy ? '补充要求或排队发送…' : !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
+      box.placeholder = busy ? '补充或排队…' : !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
         : mode==='workspace' && !chat.project ? '请先选择工作目录，或切换权限模式…'
-        : projectId ? '输入问题，按 @ 引用项目文件…' : chat.messages.length ? '继续提问…'
+        : chat.messages.length ? (projectId ? '追问或 @ 文件…' : '继续提问…')
+          : projectId ? '描述任务，按 @ 引用项目文件…'
           : mode === 'chat' ? '输入问题，或粘贴代码、图片…' : '描述任务…'
       updateSend()
       resize()

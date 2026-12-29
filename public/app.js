@@ -187,6 +187,7 @@ function renderTitle() {
   crumb.title=projects.path(current.project) || folder || ''
   const title=$('title')
   title.textContent = name
+  title.classList.toggle('untitled',!current.messages.length && !group)
   title.title = current.messages.length && !jobs.has(current.id) ? '重命名 · '+name : name
   document.title = name + ' · Codex Web'
 }
@@ -251,6 +252,7 @@ function renderSession() {
 }
 
 function renderControls() {
+  $('conversation').classList.toggle('empty', !current.messages.length)
   composer.render(current, profiles, projects, jobs.get(current.id))
   renderSession()
   renderChanges()
@@ -333,6 +335,7 @@ function show(chat, { discard = false, append = false } = {}) {
   const switching = current !== chat
   if (switching && !discard) rememberDraft()
   current = chat
+  if (switching) $('home').scrollTop=0
   if (chat.profile) pref.set('profile', chat.profile)
   composer.closeMenus()
   hideMobile()
@@ -610,6 +613,7 @@ $('manageChats').onclick = () => {
   composer.closeMenus()
   openSettings(profiles,current.profile,'openChats',current)
 }
+$('allChats').onclick=()=>$('manageChats').click()
 $('reloadHistory').onclick = async () => {
   $('reloadHistory').disabled = true
   await projects.load().catch(e=>toast(e.message))
@@ -648,6 +652,12 @@ $('clearAll').onclick = () => {
 $('newName').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) $('confirmAction').click() }
 
 $('manage').disabled = true
+// A tab can still be connected to an older local server until it restarts.
+const illustration=$('welcome').querySelector('img')
+const fallback=()=>{ illustration.src='/desk.svg' }
+if (illustration.complete && !illustration.naturalWidth) fallback()
+else illustration.addEventListener('error',fallback,{once:true})
+renderTitle()
 renderControls()
 await projects.load().catch(e => toast(e.message))
 await refresh()

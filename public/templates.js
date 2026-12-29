@@ -255,7 +255,7 @@ export function setupTemplates(onChange) {
       if (currentGroup===id) return
       currentGroup=id
       expanded=false
-      $('greeting').textContent=id==='chat'?'今天想问点什么？':id==='project'?'今天想改进什么？':'想找什么文件？'
+      $('greeting').textContent=id==='chat'?'今天想做点什么？':id==='project'?'想改进什么？':'想处理什么文件？'
       const draw=()=>{
         const buttons=items[id].map(item=>templateButton(item,insert))
         $('suggestions').replaceChildren(...buttons.slice(0,expanded?buttons.length:4))

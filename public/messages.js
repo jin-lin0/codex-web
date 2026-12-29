@@ -199,7 +199,6 @@ export function setupMessages(retry, saveAsTemplate) {
     stream = null
     timeTask(job)
     waiting(false)
-    $('conversation').classList.toggle('empty', !chat.messages.length)
     if (!append) list.replaceChildren()
     else list.querySelectorAll('.retry').forEach(node=>node.remove())
     for (const message of chat.messages.slice(list.childElementCount)) {

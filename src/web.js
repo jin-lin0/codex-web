@@ -7,7 +7,8 @@ for (const [type, files] of [
   ['text/css', ['styles.css', 'detail.css']],
   ['text/javascript', ['app.js', 'api.js', 'chat.js', 'composer.js', 'sidebar.js', 'projects.js',
     'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'history.js', 'choices.js', 'rules.js', 'attachments.js','changes.js']],
-  ['image/svg+xml', ['icon.svg', 'desk.svg']]
+  ['image/svg+xml', ['icon.svg', 'desk.svg']],
+  ['image/webp', ['terminal.webp']]
 ]) {
   for (const file of files) assets.set('/' + file, [file, type])
 }
@@ -24,8 +25,8 @@ export function pageHeaders(res, pairing = false) {
 export async function servePage(req, res, token) {
   const file = assets.get(req.url)
   check(file, '没有这个页面。', 404)
-  let content = await readFile(new URL('../public/' + file[0], import.meta.url), 'utf8')
-  if (req.url === '/') content = content.replace('__DESK_TOKEN__', token)
-  res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8' })
-  res.end(content)
+  const content = await readFile(new URL('../public/' + file[0], import.meta.url))
+  const type = file[1].startsWith('image/') ? file[1] : file[1] + '; charset=utf-8'
+  res.writeHead(200, { 'Content-Type': type })
+  res.end(req.url === '/' ? content.toString('utf8').replace('__DESK_TOKEN__', token) : content)
 }

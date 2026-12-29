@@ -132,12 +132,12 @@ function httpStatus(info) {
   return info && typeof info === 'object' ? Object.values(info)[0]?.httpStatusCode : null
 }
 
-// Some relays report a per-thread cap inside a JSON string classified as
-// "other". Only project the number from a known error, never the raw message.
-function sessionCallLimit({codexErrorInfo:info, message}) {
+// The CLI can wrap an invalid request in a string classified as "other".
+// Only match known thread errors. Never forward the relay's raw message.
+function relayMessage({codexErrorInfo:info, message}) {
   if (info != null && info !== 'other' && info !== 'badRequest' && httpStatus(info) !== 400) return
   if (typeof message !== 'string' || message.length > 8192) return
-  message = message.trim()
+  message = message.trim().replace(/^Error running remote compact task:\s*/, '')
   if (message.startsWith('{')) {
     let body
     try { body = JSON.parse(message) } catch { return }
@@ -147,15 +147,23 @@ function sessionCallLimit({codexErrorInfo:info, message}) {
     if ([error.code,error.type].some(value=>value != null && value !== 'invalid_request_error')) return
     message = error.message.trim()
   }
-  const match = /^本会话累计调用已达到?\s*([1-9]\d{0,5})\s*次上限(?:[，,。]\s*请新开会话继续)?(?:[（(][^()（）\n]*[）)])?[。.]?$/.exec(message)
-  if (match) return Number(match[1])
+  // Relays may append an instruction to start a new chat and an account note.
+  return message.replace(/[。.]$/, '').replace(/[（(][^()（）\n]*[）)]$/, '')
+    .replace(/[，,。]\s*请(?:直接)?新开(?:一个)?会话继续$/, '')
 }
 
 export function turnError(error, images = false) {
-  const limit = sessionCallLimit(error ?? {})
-  if (limit) {
+  const message = relayMessage(error ?? {})
+  const match = message?.match(/^本会话累计调用已达到?\s*([1-9]\d{0,5})\s*次上限$/)
+  if (match) {
+    const limit = Number(match[1])
     const failure = new WebError('当前会话已达 ' + limit + ' 次调用上限，请交接到新线程或新建对话继续。',502,'sessionCallLimit')
     failure.sessionLimit = limit
+    return failure
+  }
+  if (/^(?:本站|(?:当前)?(?:中转站|服务商))?不支持上下文压缩$/.test(message)) {
+    const failure = new WebError('中转站不支持上下文压缩，请交接到新线程或新建对话继续。',502,'compactionUnsupported')
+    failure.compactionUnsupported = true
     return failure
   }
   return new WebError(turnFailure(error?.codexErrorInfo, images), 502)

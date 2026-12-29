@@ -99,3 +99,27 @@ test('上限错误不会覆盖完成、受阻标记或待回答的问题',async(
     assert.ok(!t.session.forced)
   }
 })
+
+test('压缩拒绝通知要等失败确认，最终限流或新线程首个请求仍被拒时不再交接',async()=>{
+  const error={codexErrorInfo:'other',message:'Error running remote compact task: 本站不支持上下文压缩'}
+  const confirmed=turn(88)
+  confirmed.emit('error',{willRetry:false,error})
+  assert.ok(!confirmed.session.forced)
+  confirmed.complete('failed',null)
+  await confirmed.result
+  assert.equal(confirmed.session.forced,true)
+  assert.equal(confirmed.session.stats.compactionUnsupported,true)
+
+  const limited=turn(88)
+  limited.emit('error',{willRetry:false,error})
+  limited.complete('failed',{codexErrorInfo:'rateLimitExceeded'})
+  await assert.rejects(limited.result,/请求过于频繁/)
+  assert.ok(!limited.session.forced)
+  assert.equal(limited.session.stats.compactionUnsupported,undefined)
+
+  const repeated=turn(0)
+  repeated.session.rotated=true
+  repeated.complete('failed',error)
+  await assert.rejects(repeated.result,{code:'compactionUnsupported'})
+  assert.ok(!repeated.session.forced)
+})

@@ -4,7 +4,7 @@ import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { handoffHeader, readPolicy, redact } from './policy.js'
 import { goalAnswer, goalReminder } from './goal.js'
-import { limits } from '../public/rules.js'
+import { limits, relayHandoff } from '../public/rules.js'
 import { projectActivity } from './activity.js'
 import { check, fields, chatId, profileName, validImage, turnError } from './validation.js'
 import { providerData } from './profiles.js'
@@ -83,8 +83,9 @@ function messagesFor(turn, cwd, capture, goal, includeImages) {
   }
   if (turn.status==='failed') {
     const failure=turnError(turn.error)
-    if (failure.sessionLimit) {
-      if (goal?.state==='handoff') answer.sessionLimit=failure.sessionLimit
+    const reason=relayHandoff(failure)
+    if (reason) {
+      if (goal?.state==='handoff' || goal?.state==='limit') Object.assign(answer,reason)
       else answer.error=failure.message
     }
   }
@@ -309,6 +310,10 @@ export class History {
           record,{capture:preview ? undefined : capture,includeNotes:true})
       : {messages:blocks.flatMap(b=>b.messages)}
     if (preview) return {messages:messages.map(({role,text,handoff,handoffNote,stopped,goalStep,goalState})=>({role,text,handoff,handoffNote,stopped,goalStep,goalState}))}
+    // Older indexes didn't recognize rejected compaction. Recover only from
+    // the latest native turn so a past failure cannot rotate a healthy thread.
+    const recovered = record && last?.status==='failed' && !relayHandoff(record.stats) && relayHandoff(turnError(last.error))
+    if (recovered) record.stats={...record.stats,...recovered}
     const chat = {...summarize(record,thread,profile),messages,model:'',effort:'',
       revision:record?.revision ?? messages.length/2,route:record?.route,stats:record?.stats}
     if (chat.stats) {
@@ -351,7 +356,7 @@ export class History {
       await writeIndex(home,{id,threadId,turnId:last.id,revision:chat.revision,route:chat.route,
         project:chat.project,additional:[],mode:'workspace'})
       this.#listed.delete(key)
-    } else if (record && last && (last.id !== record.turnId || record.starting)) {
+    } else if (record && last && (last.id !== record.turnId || record.starting || recovered)) {
       // Another client appended a turn. Only advance after reading its contents.
       chat.revision = record.revision+1
       await writeIndex(home,{...record,starting:false,turnId:last.id,revision:chat.revision})

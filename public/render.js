@@ -297,7 +297,8 @@ export function messageNode(item, profile, retry) {
   node.append(body)
   if (Object.hasOwn(goalStates,item.goalState)) {
     const status=el('div','goal-result '+item.goalState)
-    const reason = item.sessionLimit ? '已达单会话 ' + item.sessionLimit + ' 次调用上限' : ''
+    const reason = item.compactionUnsupported ? '中转站不支持上下文压缩'
+      : item.sessionLimit ? '已达单会话 ' + item.sessionLimit + ' 次调用上限' : ''
     const label = reason && item.goalState==='handoff' ? reason : [reason,goalStates[item.goalState]].filter(Boolean).join(' · ')
     status.append(icon(item.goalState==='complete'?'check':item.goalState==='handoff'?'compare':'alert'),label)
     node.append(status)

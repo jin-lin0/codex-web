@@ -1209,6 +1209,16 @@ try {
   assert.match(await evaluate('document.querySelector("#messages .goal-result.handoff").textContent'),/100 次调用上限/)
   assert.match(await evaluate('document.querySelector("#messages").innerText'),/交接后核对通过/)
   assert.doesNotMatch(await evaluate('document.querySelector("#messages").innerText'),/private-failure-detail|Codex 未完成回答/)
+  actions.push({failure:{status:400,type:'error',error:{code:'invalid_request_error',
+    message:'本站不支持上下文压缩，请直接新开一个会话继续',detail:'private-compact-detail'}}},
+    {reply:'保留压缩前的工作。'},{reply:'压缩被拒后续做成功。\n【目标完成】'})
+  await press('#goal')
+  await set('#prompt','验证拒绝压缩后的交接')
+  await press('#send')
+  await until('!document.querySelector("#send.stop") && document.querySelectorAll("#messages .goal-result.handoff").length===2')
+  assert.equal(await evaluate('Array.from(document.querySelectorAll("#messages .goal-result.handoff")).at(-1).textContent'),'中转站不支持上下文压缩')
+  assert.match(await evaluate('document.querySelector("#messages").innerText'),/压缩被拒后续做成功/)
+  assert.doesNotMatch(await evaluate('document.querySelector("#messages").innerText'),/private-compact-detail|Codex 未完成回答/)
   await press('#newChat')
   await chooseMode('enhanced')
   await until('!document.querySelector("#allowEnhanced").disabled')

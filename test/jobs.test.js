@@ -256,6 +256,89 @@ test('目标到第 99 次时等待工具收尾，无标记也能交接，恢复�
 const capped = {status:400,type:'error',error:{code:'invalid_request_error',type:'invalid_request_error',
   message:'本会话累计调用已达 100 次上限，请新开会话继续（前面已合格记录不受影响）',detail:'private-relay-detail'}}
 
+const noCompaction = {status:400,type:'error',error:{code:'invalid_request_error',type:'invalid_request_error',
+  message:'本站不支持上下文压缩，请直接新开一个会话继续（此前已完成的轮次会自动保留计入通过率）',detail:'private-relay-detail'}}
+
+test('CLI 在工具执行后远程压缩被拒，目标带着摘要交接，保留执行记录和原续做预算',async t=>{
+  const {app,api,send,index,home,key}=await setup(t,{
+    failure:({payload})=>payload.input.some(item=>item.type==='compaction_trigger') && noCompaction,
+    respond(e) {
+      if (e.n!==1) return replyText(e,'核对通过。\n【目标完成】')
+      const send=(type,data)=>{
+        if (type==='response.completed') data.response.usage={input_tokens:246800,output_tokens:29,total_tokens:246829}
+        e.send(type,data)
+      }
+      return toolAction({...e,send},'exec_command',{cmd:'pwd',login:false})
+    }
+  })
+  // Select the CLI's remote compaction path, keeping the provider on loopback.
+  const file=join(home,'config.toml')
+  const config=(await readFile(file,'utf8')).replace('name = "Loopback"','name = "OpenAI"')
+  await writeFile(file,'model_auto_compact_token_limit = 200000\n'+config)
+  const {profile}=key
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  const {events,done}=await send('核对压缩前的工作',{goalLimit:1})
+  const next=events.filter(e=>e.type==='next')
+  assert.equal(next.length,1)
+  assert.equal(next[0].end.stored,true)
+  assert.equal(next[0].end.stats.calls,1)
+  assert.equal(next[0].end.stats.compactionUnsupported,true)
+  assert.equal(next[0].goalStep,'handoff')
+  assert.deepEqual(done.stats.goal,{state:'complete',used:1,limit:1})
+  assert.equal(done.stats.segment,2)
+  assert.equal(done.stats.compactionUnsupported,undefined)
+  assert.equal(app.requests.length,3)
+  assert.match(app.requests[2].text,/历史摘要/)
+  assert.match(app.requests[2].text,/核对压缩前的工作/)
+  assert.match(app.requests[2].text,/避免重复执行/)
+  assert.doesNotMatch(app.requests[2].text,/调用阈值|private-relay-detail/)
+  const saved=await index()
+  assert.equal(saved.previous.length,1)
+  const chat=await api('openChat',key)
+  assert.equal(chat.messages[1].steps[0].status,'completed')
+  assert.equal(chat.messages[1].compactionUnsupported,true)
+  assert.equal(chat.messages[1].goalState,'handoff')
+  assert.equal(chat.messages[1].stopped,undefined)
+  assert.equal(chat.messages[1].error,undefined)
+  assert.equal(chat.messages[2].handoff,true)
+  assert.equal(handoffDue(chat),false)
+  assert.doesNotMatch(JSON.stringify({events,chat,saved}),/private-relay-detail|此前已完成的轮次|Codex 未完成回答/)
+})
+
+test('普通工具对话恢复旧版压缩失败记录后下次发送交接，关闭自动交接时目标不重发',async t=>{
+  const {app,api,post,send,body,key,home,index}=await setup(t,{
+    failure:({n})=>n!==2 && noCompaction,respond:e=>replyText(e,'已核对')
+  })
+  const {profile}=key
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  const events=await Array.fromAsync(readEvents((await post('ask',body)).body))
+  assert.equal(events.at(-1).code,'compactionUnsupported')
+  assert.match(events.at(-1).message,/不支持上下文压缩/)
+  assert.equal(app.requests.length,1)
+  const saved=await index()
+  assert.equal(saved.stats.compactionUnsupported,true)
+  delete saved.stats.compactionUnsupported
+  saved.starting=false
+  await writeFile(join(home,'web-threads',key.id+'.json'),JSON.stringify(saved))
+  const chat=await api('openChat',key)
+  assert.match(chat.messages.at(-1).error,/不支持上下文压缩/)
+  assert.equal(handoffDue(chat),true)
+  assert.equal(handoffDue({...chat,mode:'chat'}),false)
+  assert.equal((await api('openChat',key)).revision,chat.revision)
+  Object.assign(body,{revision:chat.revision,route:chat.route})
+  const {done}=await send('继续上一次的工作')
+  assert.equal(done.stats.segment,2)
+  assert.equal(done.stats.compactionUnsupported,undefined)
+  const settings=await api('policy',{profile})
+  await api('policy',{profile,version:settings.version,policy})
+  const stopped=await Array.fromAsync(readEvents((await post('ask',{...body,goalLimit:3})).body))
+  assert.equal(stopped.at(-1).code,'compactionUnsupported')
+  assert.equal(handoffDue(await api('openChat',key)),false)
+  assert.equal(app.requests.length,3)
+})
+
 test('服务商先于本地估算报单会话上限时，目标保存已完成步骤并交接，仍受原续做预算限制',async t=>{
   const {app,api,send,index,key}=await setup(t,{
     failure:({n})=>n===2 && capped,

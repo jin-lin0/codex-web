@@ -4,6 +4,7 @@ import { projectActivity } from './activity.js'
 import { goalAnswer, goalReminder } from './goal.js'
 import { browserCheck, browserTool } from './browser.js'
 import { shouldRotate } from './policy.js'
+import { relayHandoff } from '../public/rules.js'
 
 const userInput = (text, images=[]) => [...images.map(url=>({type:'image',url})),{type:'text',text,text_elements:[]}]
 
@@ -175,10 +176,14 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       reject(error)
     }
     function failedTurn(turn) {
-      const error = turnError(turn.error,session.hasImages)
-      const failure = error.sessionLimit ? error : session.turnError || error
-      if (turn.status!=='failed' || !failure.sessionLimit || !session.project || !session.activeTurn) return fail(failure)
-      stats.sessionLimit = failure.sessionLimit
+      // Some CLI versions only send details on the preceding error event.
+      // An explicit final error takes precedence over that earlier report.
+      const info = turn.error?.codexErrorInfo
+      const reported = turn.error?.message || (info && info !== 'other')
+      const failure = !reported && session.turnError || turnError(turn.error,session.hasImages)
+      const reason = relayHandoff(failure)
+      if (turn.status!=='failed' || !reason || !session.project || !session.activeTurn) return fail(failure)
+      Object.assign(stats,reason)
       emit({type:'usage',stats:{...stats}})
       // A terminal failure has already ended the turn. Reuse the normal
       // persisted handoff and budget, but never spin on an empty new thread.

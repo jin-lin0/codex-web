@@ -12,7 +12,7 @@ import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, s
 import { conversationRoute, History, readNative, textHistory, priorMessages } from './history.js'
 import { Details } from './details.js'
 import { Projects } from './projects.js'
-import { defaultMode, providerNote } from '../public/rules.js'
+import { defaultMode, providerNote, relayHandoff } from '../public/rules.js'
 import { check, fields, chatId, profileName, settingsChanges, validateChat, WebError, publicError } from './validation.js'
 
 const maxLive = 6
@@ -320,7 +320,7 @@ export class Desk {
     check(!this.#writing.has(profile), '正在更新配置，请稍后重试。', 409)
     const callsKey = project ? 'nativeCalls' : 'textCalls'
     const rotate = !!saved && (body.handoff || shouldRotate(policy, saved.stats?.[callsKey] ?? 0)
-      || !!(project && policy.auto && saved.stats?.sessionLimit))
+      || !!(project && policy.auto && relayHandoff(saved.stats)))
     if (project) {
       project.sensitiveTool = saved?.threadId && !rotate ? !!saved.sensitiveTool :
         project.paths.length>0 && project.sensitiveFiles==='ask'
@@ -364,7 +364,7 @@ export class Desk {
     session.goalStep=goal?.step
     if (goal) stats.goal=goal.status()
     stats.nativeCalls = saved?.stats?.nativeCalls ?? 0
-    if (!project && saved?.stats?.sessionLimit) stats.sessionLimit = saved.stats.sessionLimit
+    if (!project) Object.assign(stats,relayHandoff(saved?.stats))
     stats.textCalls = saved?.stats?.textCalls ?? 0
     stats.calls = rotate ? 0 : stats[callsKey]
     session.cliTotal = !fresh ? session.cliTotal : project && !rotate ? saved?.stats?.nativeTotal : null

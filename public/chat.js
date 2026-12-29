@@ -1,5 +1,5 @@
 import { api, readEvents } from './api.js'
-import { defaultMode } from './rules.js'
+import { defaultMode, relayHandoff } from './rules.js'
 import { startPreferences } from './storage.js'
 
 export function projectRef(project) {
@@ -63,8 +63,10 @@ function finish(chat,job,data) {
   chat.stats = data.stats
   job.answer.usage = data.usage
   job.answer.stopped = !!data.interrupted
-  if (data.stats?.goal) job.answer.goalState=data.stats.goal.state
-  if (data.stats?.goal && data.stats.sessionLimit) job.answer.sessionLimit=data.stats.sessionLimit
+  if (data.stats?.goal) {
+    job.answer.goalState=data.stats.goal.state
+    Object.assign(job.answer,relayHandoff(data.stats))
+  }
   job.unsent = data.unsent
   job.unsentImages = data.unsentImages
 }

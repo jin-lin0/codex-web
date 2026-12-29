@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { relayHandoff } from '../public/rules.js'
 import { profileName, modelName, endpoint, origin, publicError, settingsChanges,
   turnError, turnFailure, validateChat, WebError } from '../src/validation.js'
 
@@ -56,6 +57,31 @@ test('单会话调用上限仅提取次数，不能把其他额度、鉴权或�
     {message:'invalid request: '+text},{message:'X'.repeat(8192)+text}]) {
     const failure=turnError(error)
     assert.equal(failure.sessionLimit,undefined)
+    assert.doesNotMatch(publicError(failure),/private-test-detail/)
+  }
+})
+
+test('仅识别明确拒绝上下文压缩的中转错误，不泄露响应内容或将其他压缩失败当成交接信号',()=>{
+  const prefix='Error running remote compact task: '
+  const text='本站不支持上下文压缩，请直接新开一个会话继续（private-test-detail）'
+  const body={status:400,type:'error',error:{code:'invalid_request_error',type:'invalid_request_error',message:text}}
+  const message=prefix+JSON.stringify(body)
+  for (const error of [{message,codexErrorInfo:'other'},{message:JSON.stringify(body),codexErrorInfo:'badRequest'},
+    {message:prefix+text},{message:text,codexErrorInfo:{httpConnectionFailed:{httpStatusCode:400}}}]) {
+    const failure=turnError(error,true)
+    assert.equal(failure.code,'compactionUnsupported')
+    assert.deepEqual(relayHandoff(failure),{compactionUnsupported:true})
+    assert.match(publicError(failure),/不支持上下文压缩/)
+    assert.doesNotMatch(publicError(failure),/private-test-detail|图片|invalid_request_error/)
+  }
+  for (const error of [{message:prefix+'请求超时'},{message:prefix+'上下文压缩失败'},{message:'其他错误：'+text},
+    {message:prefix+'{'+text},{message:prefix+'X'.repeat(8192)+text},
+    {message,codexErrorInfo:'unauthorized'},{message,codexErrorInfo:'rateLimitExceeded'},
+    {message,codexErrorInfo:{httpConnectionFailed:{httpStatusCode:503}}},
+    {message:prefix+JSON.stringify({...body,status:429})},
+    {message:prefix+JSON.stringify({error:{code:'insufficient_quota',message:text}})}]) {
+    const failure=turnError(error)
+    assert.equal(relayHandoff(failure),undefined)
     assert.doesNotMatch(publicError(failure),/private-test-detail/)
   }
 })

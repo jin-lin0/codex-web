@@ -4,8 +4,13 @@ export const permissionModes = Object.freeze({
   chat: '仅聊天', workspace: '工作区模式', ask: '按需审批', enhanced: '增强访问'
 })
 export function defaultMode(project) { return project ? 'workspace' : 'chat' }
+// Only carry the reason that belongs to the native thread, never the raw error.
+export function relayHandoff(source) {
+  if (source?.compactionUnsupported) return {compactionUnsupported:true}
+  if (source?.sessionLimit) return {sessionLimit:source.sessionLimit}
+}
 export function handoffDue({stats,mode,project}) {
-  return !!stats?.force && (stats.calls>=stats.force || (!!stats.sessionLimit && (mode || defaultMode(project))!=='chat'))
+  return !!stats?.force && (stats.calls>=stats.force || (!!relayHandoff(stats) && (mode || defaultMode(project))!=='chat'))
 }
 export function profileName(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,200}$/.test(value)

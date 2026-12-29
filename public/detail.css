@@ -501,16 +501,16 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #policyForm .switch-row, #settings .option-row { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; font-size:14px; color:var(--ink); font-weight:450 }
 #policyForm .switch-row { min-height:41px; cursor:pointer; line-height:1.4; clear:both }
 #policyForm .switch-row:hover { color:var(--accentText) }
-#policyForm [role=switch] {
+#settings [role=switch] {
   position:relative; flex:none; cursor:pointer; appearance:none; width:35px; height:21px; padding:0;
   border-radius:20px; background:color-mix(in srgb,var(--muted) 34%,var(--surface)); transition:background .16s
 }
-#policyForm [role=switch]::after {
+#settings [role=switch]::after {
   content:''; width:17px; height:17px; background:white; border-radius:50%; position:absolute; left:2px; top:2px;
   box-shadow:0 1px 3px #0003; transition:transform .16s
 }
-#policyForm [role=switch]:checked { background:var(--accent) }
-#policyForm [role=switch]:checked::after { transform:translateX(14px) }
+#settings [role=switch]:checked { background:var(--accent) }
+#settings [role=switch]:checked::after { transform:translateX(14px) }
 #settings [role=switch]:focus-visible, .segments label:has(:focus-visible), #settings .check input:focus-visible, #rememberProject:focus-visible {
   outline:2px solid var(--accent); outline-offset:3px
 }
@@ -550,6 +550,13 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #displayForm .option-row > span { display:flex; align-items:center; gap:10px }
 #displayForm .option-row > span .icon { width:16px; color:var(--muted) }
 #displayForm .segments { min-width:198px }
+#displayForm #startOptions { gap:6px }
+#startOptions .option-row { min-height:42px }
+#startOptions label { font:inherit; color:inherit; cursor:pointer }
+#startOptions .muted { margin:-5px 0 5px 26px }
+#startOptions .choice-button { flex:0 1 198px; max-width:55% }
+.start-limit { display:flex; align-items:center; gap:8px; color:var(--muted) }
+#startOptions .start-limit input { width:82px; height:36px; text-align:center }
 
 /* Conversation library */
 #chatFilters {
@@ -619,6 +626,8 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #displayForm .option-row { gap:6px; font-size:13px }
   #displayForm .option-row > span { gap:6px }
   #displayForm .segments { min-width:160px }
+  #startOptions .choice-button { flex-basis:160px; font-size:13px }
+  #startOptions .muted { margin-left:22px }
   #displayForm .segments span { padding-inline:10px }
 }
 @media (max-width:385px) {
@@ -629,6 +638,8 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #displayForm .option-row > span { white-space:nowrap }
   #displayForm .option-row { font-size:12px }
   #displayForm .segments { min-width:145px }
+  #startOptions .choice-button { flex-basis:145px }
+  #startOptions .muted { margin-left:0 }
   #displayForm .segments span { padding-inline:8px }
   #policyForm .thresholds label { font-size:12px }
 }

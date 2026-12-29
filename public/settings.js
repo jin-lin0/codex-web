@@ -1,9 +1,9 @@
 import { api } from './api.js'
-import { effortText, modelName, profileName, relayUrl, providerNote } from './rules.js'
+import { effortText, modelName, profileName, relayUrl, providerNote, permissionModes } from './rules.js'
 import { modelPicker, resetModelLists } from './models.js'
 import { syncChoice } from './choices.js'
 import { $, copyButton, el } from './render.js'
-import { pref, saveView, viewPreferences } from './storage.js'
+import { pref, saveView, viewPreferences, startPreferences, saveStartPreferences } from './storage.js'
 import { setTheme } from './sidebar.js'
 import { setupSummaryPanel } from './summary.js'
 import { setupHistoryPanel } from './history.js'
@@ -28,21 +28,39 @@ export function strength(select, value) {
 let pageScope
 export function optionScope() { return pageScope ?? (pref.get('option-scope') === 'chat' ? 'chat' : 'profile') }
 
-function setupDisplayPanel() {
+function setupDisplayPanel(startChanged) {
   const form=$('displayForm')
   const status=$('displayStatus')
   const scope=form.elements.modelScope
   const save=$('saveDisplay')
+  const mode=$('defaultMode'), goal=$('defaultGoal'), limit=$('defaultGoalLimit')
+  const modeHints={
+    auto:'有项目时使用工作区模式，未选项目时仅聊天。',
+    chat:'不使用工具。切换到工具模式后才可开启目标。',
+    workspace:'发送前需要选择工作目录。',
+    ask:'可使用工具，需要额外权限时会向你申请。',
+    enhanced:'可读写主目录并联网。新对话首次发送前仍需确认服务商。'
+  }
+  showValue(mode,'auto',{auto:'跟随项目',...permissionModes})
+  function startValues(saved) {
+    return {mode:mode.value,goal:goal.checked,limit:goal.checked ? limit.valueAsNumber : saved.limit}
+  }
   const names={log:'viewLog',tool:'viewTool',handoff:'viewHandoff'}
   function values() {
     return Object.fromEntries(Object.entries(names).map(([key,name])=>[key,form.elements[name].value]))
   }
   function changed() {
     const saved=viewPreferences()
+    const start=startPreferences()
+    $('defaultModeHint').textContent=modeHints[mode.value]
+    limit.disabled=$('defaultLimitRow').hidden=!goal.checked
     const dirty=scope.value!==optionScope() || form.elements.themeChoice.value!==(pref.get('theme') || 'system')
       || Object.entries(values()).some(([key,value])=>saved[key]!==value)
+      || Object.entries(startValues(start)).some(([key,value])=>start[key]!==value)
     $('openDisplay').classList.toggle('dirty',dirty)
-    save.disabled=!dirty
+    const invalid=goal.checked && !limit.validity.valid
+    $('defaultLimitError').hidden=!invalid
+    save.disabled=!dirty || invalid
     status.textContent=''
   }
   function choose(value) {
@@ -50,6 +68,7 @@ function setupDisplayPanel() {
     changed()
   }
   form.onchange=changed
+  limit.oninput=changed
   $('expandDetails').onclick=()=>choose('open')
   $('foldDetails').onclick=()=>choose('closed')
   form.onsubmit=event=>{
@@ -58,11 +77,20 @@ function setupDisplayPanel() {
     setTheme(form.elements.themeChoice.value)
     pref.set('option-scope',scope.value)
     pageScope=pref.get('option-scope')===scope.value ? undefined : scope.value
-    const stored=saveView(values()) && !pageScope && pref.get('theme')===form.elements.themeChoice.value
+    const previous=startPreferences()
+    const next=startValues(previous)
+    const savedStart=saveStartPreferences(next)
+    const stored=saveView(values()) && savedStart && !pageScope && pref.get('theme')===form.elements.themeChoice.value
+    startChanged(previous,next)
     changed()
     status.textContent=stored?'已保存':'仅在当前页面生效'
   }
   return ()=>{
+    const start=startPreferences()
+    mode.value=start.mode
+    syncChoice(mode)
+    goal.checked=start.goal
+    limit.value=start.limit
     form.elements.themeChoice.value=pref.get('theme') || 'system'
     scope.value=optionScope()
     choose(viewPreferences())
@@ -202,7 +230,7 @@ function setupPolicyPanel(lock, applied) {
   return {reset,open}
 }
 
-export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, templates, historyActions) {
+export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, templates, historyActions, startChanged) {
   const dialog = $('settings')
   const select = $('configProfile')
   const provider = $('configProvider')
@@ -379,7 +407,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
   const orientation=()=>navigation.setAttribute('aria-orientation',narrow.matches?'horizontal':'vertical')
   narrow.addEventListener('change',orientation)
   orientation()
-  const display=setupDisplayPanel()
+  const display=setupDisplayPanel(startChanged)
   const summary=setupSummaryPanel(lock)
   const history=setupHistoryPanel(lock,historyActions)
   const strategy=setupPolicyPanel(lock,(profile,policy)=>{ if (profile===active) reloadDefaults(policy) })

@@ -1,5 +1,6 @@
 import { api, readEvents } from './api.js'
 import { defaultMode } from './rules.js'
+import { startPreferences } from './storage.js'
 
 export function projectRef(project) {
   if (!project) return null
@@ -8,8 +9,10 @@ export function projectRef(project) {
 }
 
 export function newChat(profile = '', project = null, mode) {
+  const defaults = startPreferences()
   return {
-    id: crypto.randomUUID(), profile, mode, model: '', effort: '', revision: 0, route: '', messages: [],
+    id: crypto.randomUUID(), profile, mode:mode ?? (defaults.mode==='auto' ? undefined : defaults.mode),
+    goalLimit:defaults.goal ? defaults.limit : undefined, model: '', effort: '', revision: 0, route: '', messages: [],
     project: projectRef(project)
   }
 }
@@ -33,14 +36,15 @@ export function beginTurn(chat, prompt, retry = false) {
   if (!images?.length) images=undefined
   chat.messages.push({ role: 'user', text: prompt, images }, answer)
   chat.updated = Date.now()
-  const goalLimit=chat.goalLimit
+  const mode=chat.mode || defaultMode(chat.project)
+  const goalLimit=mode==='chat' ? undefined : chat.goalLimit
   delete chat.goalLimit
   const { id, profile, model, effort, route, revision } = chat
   return {
     goal:goalLimit ? {state:'running',used:0,limit:goalLimit} : undefined,
     answer, since:chat.updated, queue:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
     status: '正在连接 ' + profile + '…',
-    request: { id, profile, goalLimit, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode:chat.mode || defaultMode(chat.project),
+    request: { id, profile, goalLimit, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode,
       enhancedRoute: chat.enhancedRoute, projectId: chat.project?.id,
       additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt, images }
   }

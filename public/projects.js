@@ -16,7 +16,7 @@ export function setupProjects({select,create,refresh,confirmAction,toast}) {
   const fields = () => [input, ...extra.querySelectorAll('input')]
   const roots = project => [project, ...(project.extra || [])]
   const has = project => !project || roots(project).every(p => paths.has(p.id))
-  let request, focused, original, editing, purpose
+  let request, focused, original, editing, purpose, requestedMode
   let workspaces = [], version = ''
   const remember = $('rememberProject')
   const name = $('projectName')
@@ -104,7 +104,7 @@ export function setupProjects({select,create,refresh,confirmAction,toast}) {
       receive(result)
       const project=ref(result.dirs)
       dialog.close()
-      if (purpose==='chat') select(project)
+      if (purpose==='chat') select(project,requestedMode)
       else if (purpose==='edit') {
         refresh()
         toast('项目已更新')
@@ -191,11 +191,12 @@ export function setupProjects({select,create,refresh,confirmAction,toast}) {
     },undefined,'移除')
   }
 
-  function open(chat,item=null) {
+  function open(chat,item=null,mode) {
     request?.abort()
     request=null
     error()
     original=chat
+    requestedMode=mode
     editing=item
     purpose=chat?'chat':item?'edit':'new'
     const project=item?.project || match(chat?.project)?.project || chat?.project

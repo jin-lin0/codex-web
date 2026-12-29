@@ -1,5 +1,5 @@
 import { $, icon, el } from './render.js'
-import { pref, saveOptions, applyOptions } from './storage.js'
+import { pref, saveOptions, applyOptions, startPreferences } from './storage.js'
 import { api } from './api.js'
 import { beginTurn, nameOf, newChat, projectRef, runTurn, ticket } from './chat.js'
 import { setupSidebar, mobile, hideMobile } from './sidebar.js'
@@ -346,12 +346,11 @@ function create({ profile = current.profile, project = current.project, discard 
 
 function chooseProfile(profile, connectionChanged = false) {
   if (profile !== current.profile || connectionChanged) {
-    // Keep the chosen mode, but never transfer a provider confirmation.
-    if (current.messages.length) return create({ profile, mode: current.mode })
+    // Keep the previous mode only when no explicit new-chat mode is set.
+    if (current.messages.length) return create({profile,mode:startPreferences().mode==='auto' ? current.mode : undefined})
     selected = null
     $('search').value = ''
     current.profile = profile
-    delete current.goalLimit
     current.enhancedRoute = undefined
     current.model = current.effort = ''
     if (drafts.has(current.id)) drafts.set(current.id, composer.text)
@@ -364,12 +363,15 @@ function chooseProfile(profile, connectionChanged = false) {
   composer.focus()
 }
 
-function chooseProject(project) {
-  if (current.messages.length && current.project?.id !== project?.id) return create({ project })
+function chooseProject(project, requestedMode) {
+  if (current.messages.length && current.project?.id !== project?.id) return create({project,mode:requestedMode})
   const previous = current.project
   current.project = projectRef(project)
   if (!project || !previous) {
-    current.mode = undefined
+    // An explicit draft choice takes priority over a saved default. When
+    // following the project, adding/removing a folder selects the mode.
+    if (requestedMode) current.mode=requestedMode
+    else if (startPreferences().mode==='auto' || (!project && current.mode==='workspace')) current.mode=undefined
     current.enhancedRoute = undefined
   }
   save(current)
@@ -410,7 +412,7 @@ async function send(retry = false) {
   if (job) return control('stop')
   if (chat.readOnly) return toast(chat.readOnly)
   if (chat.stale) return openChat(chat)
-  if (!projects.has(chat.project)) return projects.open(chat)
+  if (!projects.has(chat.project) || (chat.mode==='workspace' && !chat.project)) return projects.open(chat)
   if (!profiles.includes(chat.profile)) return toast('请先选择可用的 CLI 配置。')
   const prompt = promptText(composer.text,chat.draftImages)
   if (!retry && (!prompt || !canSendImages(chat))) return
@@ -504,7 +506,17 @@ const openSettings = setupSettings(toast, refresh, chooseProfile, policy => {
     renderSession()
   }
   return composer.reloadDefaults()
-},templates,{confirmChats,historyChanged})
+},templates,{confirmChats,historyChanged},(previous,next)=>{
+  if (current.stored || current.messages.length || jobs.has(current.id)) return
+  if (previous.mode!==next.mode) {
+    current.mode=next.mode==='auto' ? undefined : next.mode
+    current.enhancedRoute=undefined
+  }
+  if (previous.goal!==next.goal || previous.limit!==next.limit) {
+    current.goalLimit=next.goal ? next.limit : undefined
+  }
+  renderControls()
+})
 const projects = setupProjects({
   select:chooseProject, toast, confirmAction,
   create(project) {
@@ -548,7 +560,7 @@ $('summaryShortcut').onclick = () => {
 $('enqueue').onclick = () => control('queue')
 $('steer').onclick = () => control('steer')
 const composer = setupComposer({
-  templates, submit: () => send(), follow:control, chooseProfile, refresh, chooseProject: () => projects.open(current), toast,
+  templates, submit: () => send(), follow:control, chooseProfile, refresh, chooseProject: mode => projects.open(current,null,mode), toast,
   changeMode(mode, enhancedRoute) {
     if (jobs.has(current.id)) return
     current.mode = mode

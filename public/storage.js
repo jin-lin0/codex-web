@@ -1,6 +1,28 @@
+import { permissionModes } from './rules.js'
+
 export const pref = {
   get(key) { try { return localStorage.getItem('desk-' + key) } catch { return null } },
   set(key, value) { try { localStorage.setItem('desk-' + key, value) } catch {} }
+}
+
+let pageStart
+export function startPreferences() {
+  let value = pageStart
+  if (!value) {
+    try { value = JSON.parse(pref.get('new-chat')) } catch {}
+  }
+  return {
+    mode: typeof value?.mode==='string' && Object.hasOwn(permissionModes,value.mode) ? value.mode : 'auto',
+    goal: value?.goal === true,
+    limit: Number.isInteger(value?.limit) && value.limit >= 1 && value.limit <= 100 ? value.limit : 12
+  }
+}
+
+export function saveStartPreferences(value) {
+  const data = JSON.stringify(value)
+  pref.set('new-chat',data)
+  pageStart = pref.get('new-chat')===data ? undefined : value
+  return !pageStart
 }
 
 const defaultView = {log:'auto', tool:'closed', handoff:'closed'}

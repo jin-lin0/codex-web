@@ -3,6 +3,7 @@ import { strength, optionScope } from './settings.js'
 import { api } from './api.js'
 import { modelPicker, resetModelLists } from './models.js'
 import { setupAttachments } from './attachments.js'
+import { startPreferences } from './storage.js'
 import { effortText, modelName, limits, providerNote, defaultMode, handoffDue, permissionModes } from './rules.js'
 
 const modeOptions = {
@@ -30,7 +31,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   }
   goal.onclick=()=>{
     if (busy) return
-    chat.goalLimit=chat.goalLimit ? undefined : 12
+    chat.goalLimit=chat.goalLimit ? undefined : startPreferences().limit
     showGoal(chat.mode || defaultMode(chat.project))
     box.focus()
   }
@@ -138,7 +139,8 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       if (loading === pending) {
         box.maxLength = policy?.promptLimit || limits.prompt
         if (policy?.workspaceOnly && !busy && ['ask','enhanced'].includes(chat.mode)) {
-          changeMode(defaultMode(chat.project))
+          if (confirm.open) confirm.close()
+          changeMode(undefined)
           toast('此配置仅允许工作区模式和仅聊天。')
         }
         const { model, effort, writable, version, provider, providers } = result
@@ -240,7 +242,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   function selectMode(mode) {
     closeMenus()
     if (busy || applying) return
-    if (mode === 'workspace' && !chat.project) return chooseProject()
+    if (mode === 'workspace' && !chat.project) return chooseProject('workspace')
     if (mode !== 'enhanced') return changeMode(mode)
     confirmEnhanced()
   }
@@ -404,8 +406,12 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       $('followup').hidden = !busy
       const valid = profiles.includes(chat.profile)
       const linked = projects.has(chat.project)
+      // A new draft may reuse the previous profile's already loaded policy.
+      if (!busy && target?.profile===chat.profile && defaults.policy?.workspaceOnly && ['ask','enhanced'].includes(chat.mode)) {
+        chat.mode=undefined
+        chat.enhancedRoute=undefined
+      }
       const mode = chat.mode || defaultMode(chat.project)
-      if (mode==='chat') delete chat.goalLimit
       showGoal(mode)
       renderMode(mode)
       templates.render(chat,insertTemplate)
@@ -442,6 +448,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       if (chat.profile) picker.append(avatar(chat.profile, profiles))
       picker.append(el('span', '', chat.profile || '选择配置'), icon('chevron'))
       box.placeholder = busy ? '补充要求或排队发送…' : !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
+        : mode==='workspace' && !chat.project ? '请先选择工作目录，或切换权限模式…'
         : projectId ? '输入问题，按 @ 引用项目文件…' : chat.messages.length ? '继续提问…'
           : mode === 'chat' ? '输入问题，或粘贴代码、图片…' : '描述任务…'
       updateSend()

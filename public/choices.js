@@ -179,7 +179,11 @@ export function setupChoices() {
   }
   document.addEventListener('pointerdown',outside,true)
   document.addEventListener('focusin',outside,true)
-  document.addEventListener('close',()=>close(),true)
+  // Dialog close events are queued. A different dialog may already have a
+  // menu open by the time an earlier picker reports that it closed.
+  document.addEventListener('close',event=>{
+    if (open && !event.target.open && event.target.contains(open.trigger)) close()
+  },true)
   window.addEventListener('resize',place)
   window.visualViewport?.addEventListener('resize',place)
   document.addEventListener('scroll', e => {

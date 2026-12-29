@@ -1,0 +1,50 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { beginTurn, newChat } from '../public/chat.js'
+import { pref, saveStartPreferences, startPreferences } from '../public/storage.js'
+
+function storage(t) {
+  const values=new Map()
+  t.mock.method(pref,'get',key=>values.get(key) ?? null)
+  t.mock.method(pref,'set',(key,value)=>values.set(key,value))
+  return values
+}
+
+test('默认跟随项目，不读取无效的权限、目标开关或续做次数',t=>{
+  const values=storage(t)
+  for (const data of [null,'{',JSON.stringify({mode:['enhanced'],goal:'true',limit:101}),
+    JSON.stringify({mode:'constructor',goal:1,limit:1.2})]) {
+    values.set('new-chat',data)
+    assert.deepEqual(startPreferences(),{mode:'auto',goal:false,limit:12})
+    assert.equal(beginTurn(newChat(),'问题').request.mode,'chat')
+    assert.equal(beginTurn(newChat('demo',{id:'project'}),'问题').request.mode,'workspace')
+  }
+})
+
+test('目标只预选新对话首轮，临时调整不改变下一次新建的默认值',t=>{
+  storage(t)
+  assert.ok(saveStartPreferences({mode:'enhanced',goal:true,limit:50}))
+  const chat=newChat('demo')
+  assert.equal(chat.mode,'enhanced')
+  assert.equal(chat.enhancedRoute,undefined)
+  chat.goalLimit=2
+  assert.equal(beginTurn(chat,'首次发送').request.goalLimit,2)
+  assert.equal(beginTurn(chat,'普通追问').request.goalLimit,undefined)
+  const other=newChat('other',{id:'project'})
+  assert.equal(other.mode,'enhanced')
+  assert.equal(other.goalLimit,50)
+  assert.equal(other.enhancedRoute,undefined)
+})
+
+test('仅聊天不会发送目标，跟随项目时只在工作区启用',t=>{
+  storage(t)
+  const project={id:'project'}
+  saveStartPreferences({mode:'chat',goal:true,limit:10})
+  const chat=beginTurn(newChat('demo',project),'问答')
+  assert.equal(chat.request.mode,'chat')
+  assert.equal(chat.request.goalLimit,undefined)
+  assert.equal(chat.goal,undefined)
+  saveStartPreferences({mode:'auto',goal:true,limit:10})
+  assert.equal(beginTurn(newChat('demo'),'问答').request.goalLimit,undefined)
+  assert.equal(beginTurn(newChat('demo',project),'开发').request.goalLimit,10)
+})

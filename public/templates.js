@@ -42,7 +42,7 @@ function read(group) {
 
 export function templateGroup(chat) {
   if (chat.mode==='chat' || (!chat.mode && !chat.project)) return 'chat'
-  return chat.project ? 'project' : 'files'
+  return chat.project || chat.mode==='workspace' ? 'project' : 'files'
 }
 
 function glyph(name) {

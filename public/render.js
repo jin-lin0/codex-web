@@ -4,6 +4,7 @@ import { effortText } from './rules.js'
 export const $ = id => document.getElementById(id)
 
 const paths = {
+  image:'M5 3.5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2ZM3 17l5-5 4 4 4-5 5 5M15 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z',
   browser:'M4 4h16a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 4 4ZM3 9h18M6 6.5h.1M9 6.5h.1',
   target:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 11v2m-1-1h2',
   archive:'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
@@ -195,6 +196,46 @@ export function markdown(text) {
   return out
 }
 
+export function enlarge(image, title='浏览器截图') {
+  const modal=el('dialog','screenshot-dialog')
+  modal.setAttribute('aria-label',title)
+  const bar=el('div','dialog-title')
+  const close=button('x','关闭',()=>modal.close())
+  close.className='icon-btn'
+  const download=el('a','outline','下载')
+  download.href=image.src
+  download.download=image.src.startsWith('data:image/png;') ? 'preview.png' : 'preview.jpg'
+  bar.append(el('h2','',title),download,close)
+  const picture=image.cloneNode()
+  picture.onclick=()=>modal.classList.toggle('original')
+  modal.append(bar,picture)
+  modal.onclose=()=>{
+    modal.remove()
+    const trigger=image.closest('button')
+    if (trigger?.isConnected) {
+      trigger.focus({preventScroll:true})
+      trigger.scrollIntoView({block:'nearest'})
+    }
+  }
+  document.body.append(modal)
+  modal.showModal()
+  close.focus()
+}
+
+export function imageThumb(url, index) {
+  const label='图片 '+(index+1)
+  const image=el('img')
+  image.alt=label
+  image.src=url
+  const zoom=el('button','image-thumb')
+  zoom.type='button'
+  zoom.title='查看'+label
+  zoom.setAttribute('aria-label',zoom.title)
+  zoom.append(image)
+  zoom.onclick=()=>enlarge(image,label)
+  return zoom
+}
+
 export function messageMeta(node, profile, item) {
   const summary=[profile,item.model,effortText[item.effort] || item.effort].filter(Boolean).join(' · ')
   if (node.textContent!==summary) node.textContent=summary
@@ -248,10 +289,17 @@ export function messageNode(item, profile, retry) {
     body.textContent=item.text.split('\n').slice(1).join('\n')
     body.hidden=!body.textContent
   }
+  if (!assistant && item.images?.length) {
+    const gallery=el('div','message-images')
+    gallery.append(...item.images.map(imageThumb))
+    node.append(gallery)
+  }
   node.append(body)
   if (Object.hasOwn(goalStates,item.goalState)) {
     const status=el('div','goal-result '+item.goalState)
-    status.append(icon(item.goalState==='complete'?'check':item.goalState==='handoff'?'compare':'alert'),goalStates[item.goalState])
+    const reason = item.sessionLimit ? '已达单会话 ' + item.sessionLimit + ' 次调用上限' : ''
+    const label = reason && item.goalState==='handoff' ? reason : [reason,goalStates[item.goalState]].filter(Boolean).join(' · ')
+    status.append(icon(item.goalState==='complete'?'check':item.goalState==='handoff'?'compare':'alert'),label)
     node.append(status)
   }
   if (item.error) node.append(el('p','error',item.error))

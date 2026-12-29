@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { manageProfile, openInVSCode, providerData, threadInfo } from './profiles.js'
 import { workspaceGuidance, CodexRpc, listProfiles, cliEnvironment, initProfile } from './rpc.js'
 import { canWrite, checkHome, managed, matchesKey, profileHome, profileSnapshot, profileStamp, validateKey } from './credentials.js'
-import { confirmedUrl, previewModels } from './models.js'
+import { confirmedUrl, previewModels, checkImageModel } from './models.js'
 import { saveSummarySettings, summarySettings, summarize } from './summary.js'
 import { readPolicy, savePolicy, shouldRotate } from './policy.js'
 import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
@@ -39,6 +39,8 @@ export class Desk {
   }
 
   projects() { return this.#projects.list() }
+
+  projectFiles(body, signal) { return this.#projects.files(body,signal) }
 
   workspace(body,signal) { return this.#projects.workspace(body,signal) }
 
@@ -111,19 +113,30 @@ export class Desk {
     } finally { this.#writing.delete(profile) }
   }
 
-  async follow(id, action, {text, requestId, answers}) {
+  async follow(id, action, {text, images, requestId, answers}) {
     const session = this.#sessions.get(id)
     check(session?.activeTurn && !session.interrupting,'当前任务已结束或仍在连接。',409)
     if (action === 'answer') return session.approvals.answer(requestId,answers)
-    await steerTurn(session,text)
-    if (!session.project) session.steers.push(text)
+    if (images) {
+      const turn=session.activeTurn
+      await checkImageModel(session.rpc,session.info.provider,session.activeModel)
+      check(this.#sessions.get(id)===session && session.activeTurn===turn && !session.interrupting,'当前任务已结束。',409)
+    }
+    await steerTurn(session,text,images)
+    if (images) session.hasImages=true
+    if (!session.project) {
+      session.steers.push(text)
+      if (images) session.steerImages.push(...images)
+    }
   }
 
   async prior(id) {
     const session = this.#sessions.get(id)
     if (!session?.busy || !session.activeTurn || !session.record) return []
     const home = profileHome(session.profile,this.#options.env)
-    return priorMessages(session.rpc,home,session.record,session.activeTurn,this.details.capture(session.profile,id))
+    return priorMessages(session.rpc,home,session.record,{
+      omitTurn:session.activeTurn,capture:this.details.capture(session.profile,id)
+    })
   }
 
   async profiles() { return listProfiles(this.#options) }
@@ -306,7 +319,8 @@ export class Desk {
     check(!signal.aborted, '已停止。')
     check(!this.#writing.has(profile), '正在更新配置，请稍后重试。', 409)
     const callsKey = project ? 'nativeCalls' : 'textCalls'
-    const rotate = !!saved && (body.handoff || shouldRotate(policy, saved.stats?.[callsKey] ?? 0))
+    const rotate = !!saved && (body.handoff || shouldRotate(policy, saved.stats?.[callsKey] ?? 0)
+      || !!(project && policy.auto && saved.stats?.sessionLimit))
     if (project) {
       project.sensitiveTool = saved?.threadId && !rotate ? !!saved.sensitiveTool :
         project.paths.length>0 && project.sensitiveFiles==='ask'
@@ -339,6 +353,8 @@ export class Desk {
     session.continueTask = session.preparing = session.prepared = false
     session.capture = this.details.capture(profile,id)
     session.steers = []
+    session.hasImages = !!body.images
+    session.steerImages = []
     session.turnId = session.turnError = null
     session.rotated = !!rotate
     session.handoffNote = null
@@ -348,6 +364,7 @@ export class Desk {
     session.goalStep=goal?.step
     if (goal) stats.goal=goal.status()
     stats.nativeCalls = saved?.stats?.nativeCalls ?? 0
+    if (!project && saved?.stats?.sessionLimit) stats.sessionLimit = saved.stats.sessionLimit
     stats.textCalls = saved?.stats?.textCalls ?? 0
     stats.calls = rotate ? 0 : stats[callsKey]
     session.cliTotal = !fresh ? session.cliTotal : project && !rotate ? saved?.stats?.nativeTotal : null
@@ -358,7 +375,7 @@ export class Desk {
     signal.addEventListener('abort', interrupt, { once: true })
     const { rpc } = session
     try {
-      let restored
+      let restored, newNative
       emit({ type: 'status', fresh })
       if (fresh) {
         await rpc.initialize()
@@ -432,10 +449,8 @@ export class Desk {
           await rpc.injectHistory(session.threadId, history)
           restored = 'messages'
         }
-        if (project && !resume) {
-          if (previousName) session.record = {...saved,name:previousName}
-          await bindThread(home,id,session)
-        }
+        newNative = project && !resume
+        if (newNative && previousName) session.record = {...saved,name:previousName}
       } else if (session.reloadDefaults) {
         // A trusted project may override the profile's new defaults.
         const { providers, defaultProvider } = await providerData(rpc)
@@ -448,16 +463,19 @@ export class Desk {
         session.reloadDefaults = false
       }
       if (!fresh && route !== session.route) throw new WebError(routeNotice, 409, 'routeChanged')
+      const options = { model: model || session.info.model, effort: effort || session.info.effort }
+      session.activeModel = options.model
+      if (body.images) await checkImageModel(rpc,session.info.provider,options.model)
       if (workspace) await this.#workspace(projectId, additional)
       check(!signal.aborted && this.#sessions.get(id) === session, '已停止。')
+      if (newNative) await bindThread(home,id,session)
       if (goal) {
         await rpc.injectHistory(session.threadId,[{role:'user',text:goal.instructions(rotate)}])
         check(!signal.aborted,'已停止。')
       }
-      const options = { model: model || session.info.model, effort: effort || session.info.effort }
       emit({ type: 'ready', ...session.info, ...options,native:!!session.record?.threadId,sensitiveTool:!!session.record?.sensitiveTool,
         route: session.route, resumed: !!restored, restored, rotated:!!rotate, handoffNote:session.handoffNote, stats:{...stats},project:session.projectRef })
-      const usage = await runTurn(session, body.prompt, options, emit, () => {
+      const usage = await runTurn(session, body.prompt, {...options,images:body.images}, emit, () => {
         if (project) checkpoint = bindThread(home,id,session).catch(()=>false)
       },signal)
       await checkpoint
@@ -470,7 +488,7 @@ export class Desk {
       let stored = false
       try {
         if (persist) {
-          await saveThread(home, id, session, [body.prompt,...session.steers].join('\n'))
+          await saveThread(home, id, session, [body.prompt,...session.steers].join('\n'),body.images)
           stored = true
         } else stored = !!saved
       } catch {

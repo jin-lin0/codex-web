@@ -1,0 +1,101 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { setImmediate as settle } from 'node:timers/promises'
+import { runTurn } from '../src/turn.js'
+
+// Replay CLI notifications deterministically. No shell commands are executed.
+function turn(calls=98) {
+  const events=[], requests=[], controller=new AbortController()
+  const rpc={async call(method) {
+    requests.push(method)
+    return {turn:{id:'turn'}}
+  }}
+  const session={threadId:'thread',rpc,info:{},project:{paths:[]},policy:{auto:true,prepare:70,force:99},
+    stats:{calls,goal:{state:'running',used:0,limit:5}}}
+  const result=runTurn(session,'继续',{},e=>events.push(e),()=>{},controller.signal)
+  const ids={turnId:'turn',threadId:session.threadId}
+  const emit=(method,data)=>rpc.onEvent(method,{...ids,...data})
+  const start=(id,command)=>emit('item/started',{item:{type:'commandExecution',id,commandActions:[{command}]}})
+  const output=(itemId,delta)=>emit('item/commandExecution/outputDelta',{itemId,delta})
+  const complete=(status,error)=>emit('turn/completed',{turn:{id:ids.turnId,status,error}})
+  emit('turn/started')
+  return {session,events,requests,controller,ids,emit,start,output,complete,result}
+}
+
+test('已输出本地地址的多个预览服务不阻塞强制交接，仍需等待浏览器、写入和审批',async()=>{
+  const {session,requests,events,ids,emit,start,output,complete,result}=turn()
+  start('vite','ls -d node_modules; pnpm preview --host 127.0.0.1 --port 4308')
+  output('vite','Local: \x1b[36mhttp://127.0.')
+  await settle()
+  assert.deepEqual(requests,['turn/start'])
+  start('node','cat > "$T/production.cjs" <<EOF\nconst server=http.createServer(handler)\nserver.listen(0)\nEOF\nnode "$T/production.cjs"')
+  output('vite','0.1:\x1b[1m4308\x1b[0m/\n')
+  await settle()
+  assert.deepEqual(requests,['turn/start'])
+  const browser={id:'check',type:'dynamicToolCall',tool:'browser_check'}
+  const patch={id:'write',type:'fileChange',changes:[]}
+  emit('item/started',{item:browser})
+  emit('item/started',{item:patch})
+  output('node','http://127.0.0.1:54321/\n')
+  emit('item/completed',{item:browser})
+  await settle()
+  assert.deepEqual(requests,['turn/start'])
+  session.rpc.onRequest({id:1,method:'item/tool/requestUserInput',
+    params:{...ids,itemId:'ask',questions:[{id:'choice',question:'继续吗？'}]}},()=>{})
+  emit('item/completed',{item:patch})
+  await settle()
+  assert.deepEqual(requests,['turn/start'])
+  session.approvals.answer(events.find(e=>e.type==='approval').requestId,['继续'])
+  await settle()
+  assert.deepEqual(requests,['turn/start','turn/interrupt'])
+  assert.doesNotMatch(JSON.stringify(events),/54321|4308|production\.cjs/)
+  complete('interrupted')
+  await result
+  assert.equal(session.forced,true)
+})
+
+test('构建、测试和后续有其他操作的命令即使打印本机网址也要等待完成',async()=>{
+  const {start,output,emit,complete,requests,result}=turn()
+  const commands=['pnpm test','vite build','pnpm dev && npm test','echo pnpm preview','node test.js']
+  for (const command of commands) {
+    start(command,command)
+    output(command,'http://localhost:4308/')
+    await settle()
+    assert.deepEqual(requests,['turn/start'])
+    emit('item/completed',{item:{id:command,type:'commandExecution'}})
+  }
+  await settle()
+  assert.deepEqual(requests,['turn/start','turn/interrupt'])
+  complete('interrupted')
+  await result
+})
+
+test('只有已确认失败的轮次可以按会话上限交接，重试、断连和手动停止都不会续做',async()=>{
+  const error={codexErrorInfo:'other',message:'本会话累计调用已达 100 次上限，请新开会话继续'}
+  const retry=turn(1)
+  retry.emit('error',{willRetry:true,error})
+  retry.complete('failed',{codexErrorInfo:'rateLimitExceeded'})
+  await assert.rejects(retry.result,/请求过于频繁/)
+  const disconnected=turn(1)
+  disconnected.emit('error',{willRetry:false,error})
+  disconnected.session.rpc.onClose()
+  await assert.rejects(disconnected.result,{code:'sessionCallLimit'})
+  const stopped=turn(1)
+  stopped.controller.abort()
+  stopped.complete('failed',error)
+  await assert.rejects(stopped.result,{code:'sessionCallLimit'})
+  for (const t of [retry,disconnected,stopped]) assert.ok(!t.session.forced)
+})
+
+test('上限错误不会覆盖完成、受阻标记或待回答的问题',async()=>{
+  const error={codexErrorInfo:'other',message:'本会话累计调用已达 100 次上限'}
+  for (const text of ['【目标完成】','【目标受阻】',null]) {
+    const t=turn(2)
+    if (text) t.emit('item/completed',{item:{type:'agentMessage',id:'answer',text}})
+    else t.session.rpc.onRequest({id:1,method:'item/tool/requestUserInput',
+      params:{...t.ids,itemId:'ask',questions:[{id:'choice',question:'继续吗？'}]}},()=>{})
+    t.complete('failed',error)
+    await assert.rejects(t.result,{code:'sessionCallLimit'})
+    assert.ok(!t.session.forced)
+  }
+})

@@ -6,7 +6,7 @@ import { start } from '../src/http.js'
 
 // The real CLI talks only to a loopback Responses fixture for the test prompts.
 // Do not pass through the user's HOME, CODEX_HOME, login, proxy or app settings.
-export async function fixture({ choose, respond, onRequest, models, env, openEditor = () => {
+export async function fixture({ choose, respond, failure, onRequest, models, env, openEditor = () => {
   throw new Error('No editor configured for test')
 } } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'desk-fixture-'))
@@ -32,6 +32,11 @@ export async function fixture({ choose, respond, onRequest, models, env, openEdi
       .map(part => part.text)
     const profile = req.url.split('/')[1]
     const n = requests.push({ text, replies, profile, tools: (payload.tools ?? []).map(tool => tool.name || tool.type), model: payload.model })
+    const rejected = failure?.({payload,n})
+    if (rejected) {
+      res.writeHead(rejected.status, { 'Content-Type':'application/json' }).end(JSON.stringify(rejected))
+      return
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     function send(type, data) {
       res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...data }) + '\n\n')

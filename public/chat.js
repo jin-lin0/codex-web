@@ -15,19 +15,23 @@ export function newChat(profile = '', project = null, mode) {
 }
 
 export function nameOf(chat) {
-  return chat.name || chat.messages[0]?.text.trim().replace(/\s+/g, ' ').slice(0, 55) || '新对话'
+  return chat.name || chat.messages[0]?.text.trim().replace(/\s+/g, ' ').slice(0, 55)
+    || (chat.draftImages?.length || chat.preparing ? '图片草稿' : '新对话')
 }
 
 // A job owns the pending turn, never DOM nodes. It can run in a background chat.
 export function beginTurn(chat, prompt, retry = false) {
+  let images=chat.draftImages
   if (retry) {
     const last = chat.messages.at(-1)
     if (!last?.error && !last?.stopped) throw new Error('只能重试未完成的回答。')
     prompt = chat.messages.at(-2).text
+    images = chat.messages.at(-2).images
     chat.messages.splice(-2)
   }
   const answer = { role: 'assistant', text: '', stopped: true }
-  chat.messages.push({ role: 'user', text: prompt }, answer)
+  if (!images?.length) images=undefined
+  chat.messages.push({ role: 'user', text: prompt, images }, answer)
   chat.updated = Date.now()
   const goalLimit=chat.goalLimit
   delete chat.goalLimit
@@ -38,7 +42,13 @@ export function beginTurn(chat, prompt, retry = false) {
     status: '正在连接 ' + profile + '…',
     request: { id, profile, goalLimit, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode:chat.mode || defaultMode(chat.project),
       enhancedRoute: chat.enhancedRoute, projectId: chat.project?.id,
-      additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt }
+      additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt, images }
+  }
+}
+
+function finishSteps(answer) {
+  for (const step of answer.steps ?? []) {
+    if (step.status === 'inProgress') step.status = 'unknown'
   }
 }
 
@@ -50,7 +60,9 @@ function finish(chat,job,data) {
   job.answer.usage = data.usage
   job.answer.stopped = !!data.interrupted
   if (data.stats?.goal) job.answer.goalState=data.stats.goal.state
+  if (data.stats?.goal && data.stats.sessionLimit) job.answer.sessionLimit=data.stats.sessionLimit
   job.unsent = data.unsent
+  job.unsentImages = data.unsentImages
 }
 
 function receive(chat, job, data) {
@@ -63,18 +75,19 @@ function receive(chat, job, data) {
       job.request.prompt = prompt
       job.answer = {role:'assistant',text:'',stopped:true}
       job.goal=data.goal
-      chat.messages = [...prior,{role:'user',text:[prompt,...steers].join('\n'),goalStep:data.goalStep},job.answer]
+      chat.messages = [...prior,{role:'user',text:[prompt,...steers].join('\n'),images:data.images,goalStep:data.goalStep},job.answer]
       job.approvals.clear()
       job.queue = queue
       job.started = false
       break
     }
     case 'next':
+      finishSteps(answer)
       finish(chat,job,data.end)
       job.request.prompt = data.prompt
       job.answer = {role:'assistant',text:'',stopped:true}
       job.goal=data.goal
-      chat.messages.push({role:'user',text:data.prompt,goalStep:data.goalStep},job.answer)
+      chat.messages.push({role:'user',text:data.prompt,images:data.images,goalStep:data.goalStep},job.answer)
       job.approvals.clear()
       job.queue = data.queue
       job.started = false
@@ -84,7 +97,13 @@ function receive(chat, job, data) {
     case 'started': job.started = answer.started = true; break
     case 'usage': chat.stats = data.stats; break
     case 'queue': job.queue = data.queue; break
-    case 'steered': chat.messages.at(-2).text += '\n'+data.text; job.status='补充已接收，等待当前步骤完成…'; break
+    case 'steered': {
+      const user=chat.messages.at(-2)
+      user.text += '\n'+data.text
+      if (data.images) user.images=(user.images || []).concat(data.images)
+      job.status='补充已接收，等待当前步骤完成…'
+      break
+    }
     case 'ready':
       chat.route = data.route
       if (data.native) chat.native = chat.stored = true
@@ -116,6 +135,7 @@ function receive(chat, job, data) {
     case 'done': finish(chat,job,data); return true
     case 'error':
       job.unsent = data.unsent
+      job.unsentImages = data.unsentImages
       throw Object.assign(new Error(data.message),{code:data.code,terminal:true})
     default: break
   }
@@ -160,8 +180,6 @@ export async function runTurn(chat, job, changed, request = api) {
     job.answer.stopped = false
   } finally {
     job.approvals.clear()
-    for (const step of job.answer.steps ?? []) {
-      if (step.status === 'inProgress') step.status = 'unknown'
-    }
+    finishSteps(job.answer)
   }
 }

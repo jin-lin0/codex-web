@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { profileName, modelName, endpoint, origin, publicError, settingsChanges,
-  turnFailure, validateChat, WebError } from '../src/validation.js'
+  turnError, turnFailure, validateChat, WebError } from '../src/validation.js'
 
 test('配置名称和模型仅允许受支持的格式', () => {
   for (const value of ['default','work-2','abc.xyz','demo_1']) assert.ok(profileName(value))
@@ -37,6 +37,27 @@ test('原始 CLI 失败内容不会返回网页', () => {
   assert.doesNotMatch(publicError(new Error(value)),/private-test-detail/)
   assert.doesNotMatch(turnFailure({httpConnectionFailed:{httpStatusCode:401,detail:value}}),/private-test-detail/)
   assert.match(turnFailure('modelNotFound'),/模型/)
+})
+
+test('单会话调用上限仅提取次数，不能把其他额度、鉴权或参数错误当成交接信号',()=>{
+  const text='本会话累计调用已达 100 次上限，请新开会话继续（private-test-detail）'
+  const message=JSON.stringify({status:400,error:{code:'invalid_request_error',message:text}})
+  for (const error of [{message,codexErrorInfo:'other'},{message:text,codexErrorInfo:'badRequest'},
+    {message,codexErrorInfo:{httpConnectionFailed:{httpStatusCode:400}}}]) {
+    const failure=turnError(error,true)
+    assert.equal(failure.code,'sessionCallLimit')
+    assert.match(publicError(failure),/100 次调用上限/)
+    assert.doesNotMatch(publicError(failure),/private-test-detail|图片/)
+  }
+  for (const error of [{message:'今日累计调用已达 100 次上限'},{message:'账户可用额度不足'},{message:'{'+text},
+    {message,codexErrorInfo:'rateLimitExceeded'},{message,codexErrorInfo:'unauthorized'},
+    {message:JSON.stringify({status:429,error:{message:text}})},
+    {message:JSON.stringify({error:{code:'insufficient_quota',message:text}})},
+    {message:'invalid request: '+text},{message:'X'.repeat(8192)+text}]) {
+    const failure=turnError(error)
+    assert.equal(failure.sessionLimit,undefined)
+    assert.doesNotMatch(publicError(failure),/private-test-detail/)
+  }
 })
 
 test('提问接口只接受当前问题，不接受客户端提供的历史、原生线程或路径', () => {

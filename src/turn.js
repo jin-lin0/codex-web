@@ -1,15 +1,28 @@
-import { WebError, turnFailure } from './validation.js'
+import { WebError, turnError } from './validation.js'
 import { Approvals } from './approvals.js'
 import { projectActivity } from './activity.js'
 import { goalAnswer, goalReminder } from './goal.js'
 import { browserCheck, browserTool } from './browser.js'
 import { shouldRotate } from './policy.js'
 
-const textInput = text => [{type:'text',text,text_elements:[]}]
+const userInput = (text, images=[]) => [...images.map(url=>({type:'image',url})),{type:'text',text,text_elements:[]}]
 
-export function steerTurn(session, text) {
+// Only consider the last command. A build/test that happens to print a URL
+// must still finish, as must any work following a preview in the same shell.
+function startsPreview(item) {
+  const command = (item.commandActions?.at(-1)?.command || item.command || '').trim()
+  const last = command.split(/;|&&|\n/).at(-1).trim().replace(/\s+/g,' ')
+  if (/[|&<>]/.test(last)) return false
+  if (/^(?:npm|pnpm|yarn|bun) (?:run )?(?:dev|preview|serve)(?: |$)/.test(last)) return true
+  if (/^(?:npx )?vite(?: preview| serve)?(?: -|$)/.test(last)) return true
+  if (/^python3? -m http\.server(?: |$)/.test(last)) return true
+  return /^node ["']?[\w$./-]+\.[cm]?js["']?(?: |$)/.test(last)
+    && /\bcreateServer\s*\(/.test(command) && /\.listen\s*\(/.test(command)
+}
+
+export function steerTurn(session, text, images) {
   return session.rpc.call('turn/steer',{threadId:session.threadId,
-    expectedTurnId:session.activeTurn,input:textInput(text)},'当前任务已结束或不能补充，请作为下一轮发送。')
+    expectedTurnId:session.activeTurn,input:userInput(text,images)},'当前任务已结束或不能补充，请作为下一轮发送。')
 }
 
 export function interruptTurn(session) {
@@ -74,6 +87,20 @@ function executeTurn(session, prompt, options, emit, started, browser) {
     let scheduled, forcing=false, answering=false
     let notifications = 0, toolBatches = 0
     const activeTools = new Set()
+    const previews = new Map()
+    function previewOutput(id, delta) {
+      if (!previews.has(id) || typeof delta !== 'string') return
+      const output = (previews.get(id) + delta).replace(/\x1b\[[0-9;]*m/g,'')
+      if (!/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{2,5}\b|Serving HTTP on \S+ port \d+/.test(output)) {
+        // CLI may split a local URL across output events.
+        previews.set(id,output.slice(-80))
+        return
+      }
+      // The CLI still owns the process and shuts it down with the turn.
+      previews.delete(id)
+      activeTools.delete(id)
+      scheduleHandoff()
+    }
     let priorTotal = session.cliTotal
     function meter(usage) {
       if (usage) notifications++
@@ -147,6 +174,22 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       clear()
       reject(error)
     }
+    function failedTurn(turn) {
+      const error = turnError(turn.error,session.hasImages)
+      const failure = error.sessionLimit ? error : session.turnError || error
+      if (turn.status!=='failed' || !failure.sessionLimit || !session.project || !session.activeTurn) return fail(failure)
+      stats.sessionLimit = failure.sessionLimit
+      emit({type:'usage',stats:{...stats}})
+      // A terminal failure has already ended the turn. Reuse the normal
+      // persisted handoff and budget, but never spin on an empty new thread.
+      const noProgress = session.rotated && stats.calls===0
+      const state = goalAnswer(messages.get(lastMessage) || '').state
+      if (!stats.goal || !policy.auto || noProgress || browser.signal.aborted || approvals.waiting ||
+          state==='complete' || state==='blocked') return fail(failure)
+      session.forced = true
+      clear()
+      resolve(stats.turnTokens)
+    }
     function update(id, text, append) {
       if (typeof text !== 'string' || typeof id !== 'string') return
       const old = messages.get(id) ?? ''
@@ -163,7 +206,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       } else emit({ type: 'replace', text: [...messages.values()].join('\n\n') })
     }
 
-    rpc.onClose = () => fail(session.stopReason ?? new WebError('Codex 已断开，重新发送即可恢复对话。', 502))
+    rpc.onClose = () => fail(session.stopReason ?? session.turnError ?? new WebError('Codex 已断开，重新发送即可恢复对话。', 502))
     rpc.onRequest = (request, reply) => {
       if (!approvals || !turnId || request.params?.threadId !== threadId || request.params.turnId !== turnId) return false
       if (request.method==='item/tool/call' && !request.params.namespace && request.params.tool===browserTool.name) {
@@ -172,6 +215,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
         pending.then(result=>{
           browser.running.delete(pending)
           if (!browser.signal.aborted && session.activeTurn===turnId) reply(result)
+          scheduleHandoff()
         })
         return true
       }
@@ -189,6 +233,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
         approvals.observe(method, event)
         activity(method, event)
         const tool = event.item?.type
+        if (method==='item/commandExecution/outputDelta') previewOutput(event.itemId,event.delta)
         if (method==='item/started') answering=tool==='agentMessage'
         if (method==='item/agentMessage/delta') answering=true
         if (method==='item/completed' && tool==='agentMessage') {
@@ -209,11 +254,16 @@ function executeTurn(session, prompt, options, emit, started, browser) {
             // estimate for non-overlapping tool batches until usage arrives.
             if (!activeTools.size) toolBatches++
             activeTools.add(event.item.id)
+            if (tool==='commandExecution' && stats.goal && policy.auto && startsPreview(event.item)) {
+              previews.set(event.item.id,'')
+              previewOutput(event.item.id,event.item.aggregatedOutput)
+            }
             meter()
             const status = preview ? '正在验证网页…' : tool === 'commandExecution' ? '正在运行命令…' : tool === 'fileChange' ? '正在编辑文件…' : '正在使用工具…'
             emit({ type: 'activity', status })
           }
           if (method === 'item/completed') {
+            previews.delete(event.item.id)
             activeTools.delete(event.item.id)
             if (!activeTools.size) emit({ type: 'activity', status: '工具执行结束，等待模型响应…' })
           }
@@ -228,7 +278,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       if (method === 'error') {
         if (event.willRetry) emit({ type: 'retry' })
         else {
-          session.turnError = new WebError(turnFailure(event.error?.codexErrorInfo), 502)
+          session.turnError = turnError(event.error,session.hasImages)
           // A terminal error normally precedes turn/completed. Some older
           // CLIs omit completion on transport failures.
           errorTimer ??= setTimeout(()=>fail(session.turnError),3000)
@@ -246,9 +296,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
           clear()
           return resolve(stats.turnTokens)
         }
-        if (event.turn.status !== 'completed') {
-          return fail(session.turnError || new WebError(turnFailure(event.turn.error?.codexErrorInfo), 502))
-        }
+        if (event.turn.status !== 'completed') return failedTurn(event.turn)
         if (!outputSize) {
           for (const item of event.turn.items ?? []) {
             if (item.type === 'agentMessage') update(item.id, item.text, false)
@@ -274,7 +322,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
         resolve(stats.turnTokens)
       }
     }
-    rpc.call('turn/start', { threadId, input:textInput(prompt),
+    rpc.call('turn/start', { threadId, input:userInput(prompt,options.images),
       ...turnOptions(options, session.lastOptions ?? session.info) }, 'Codex 拒绝了本次请求，请检查模型和推理强度。')
       .then(result => begin(result.turn.id))
       .catch(fail)

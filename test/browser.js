@@ -13,6 +13,7 @@ const opened = []
 const app = await fixture({
   choose: async () => chosen,
   openEditor: path => opened.push(path),
+  failure: () => actions[0]?.failure && actions.shift().failure,
   respond: event => {
     const action=actions.shift()
     if (action?.browser) return toolAction(event,'browser_check',action.browser)
@@ -495,6 +496,24 @@ try {
   await until('document.getElementById("toast").hidden')
   assert.equal(await evaluate('document.getElementById("prompt").value'),'先保留草稿')
   await capture('project-active')
+  await mkdir(chosen+'/src')
+  await writeFile(chosen+'/src/示例 文件.js','example')
+  await writeFile(chosen+'/src/app.js','other')
+  await press('#mentionFile')
+  await until('document.querySelectorAll("#fileMatches button").length===2')
+  await fits('#filePicker','#mentionFile','#addImage')
+  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowDown'})
+  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab'})
+  assert.match(await evaluate('document.querySelector("#prompt").value'),/@"src\/示例 文件\.js" /)
+  await set('#prompt','a@example.com')
+  assert.equal(await evaluate('document.querySelector("#filePicker").hidden'),true)
+  await set('#prompt','帮我检查@app')
+  await until('document.querySelectorAll("#fileMatches button").length===1')
+  await capture('file-picker')
+  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter'})
+  assert.equal(await evaluate('document.querySelector("#prompt").value'),'帮我检查@src/app.js ')
+  assert.equal(await evaluate('document.querySelectorAll(".message").length'),0)
+  await set('#prompt','先保留草稿')
   assert.equal(await evaluate('document.querySelector("#suggestions button").textContent'), '了解项目')
   await press('#suggestions button')
   assert.match(await evaluate('document.getElementById("prompt").value'), /目录结构.*\n先保留草稿$/)
@@ -723,7 +742,7 @@ try {
   await until('document.querySelector("#project span").textContent.includes("LongName")')
   for (const [width,height] of [[1024,768],[781,600],[780,670],[590,600],[320,568],[390,506],[740,360],[390,844]]) {
     await size(width,height)
-    await fits('#mode','#project','#picker','#tune','#send','#prompt','#goal')
+    await fits('#mode','#project','#picker','#tune','#send','#prompt','#goal','#addImage','#mentionFile')
     await press('#mode')
     await fits('#modePanel')
     if (width === 320) await capture('modes-small')
@@ -1044,6 +1063,7 @@ try {
   const projectOne=app.home+'/catalog demo',projectTwo=app.home+'/catalog service'
   await mkdir(projectOne)
   await mkdir(projectTwo)
+  await writeFile(projectTwo+'/商品 列表.js','fixture-file-contents')
   await press('#addProject')
   await until('document.querySelector("#projectDialog").open')
   await set('#projectName','商品目录')
@@ -1179,6 +1199,16 @@ try {
   await press('#send')
   await until('!document.querySelector("#send.stop") && document.querySelectorAll("#messages .assistant").length===4')
   assert.equal(app.requests.length,startRequests+4)
+  actions.push({failure:{status:400,type:'error',error:{code:'invalid_request_error',
+    message:'本会话累计调用已达 100 次上限，请新开会话继续',detail:'private-failure-detail'}}},
+    {reply:'核对上个线程的进度。'},{reply:'交接后核对通过。\n【目标完成】'})
+  await press('#goal')
+  await set('#prompt','交接后继续验证')
+  await press('#send')
+  await until('!document.querySelector("#send.stop") && document.querySelector("#messages .goal-result.handoff")')
+  assert.match(await evaluate('document.querySelector("#messages .goal-result.handoff").textContent'),/100 次调用上限/)
+  assert.match(await evaluate('document.querySelector("#messages").innerText'),/交接后核对通过/)
+  assert.doesNotMatch(await evaluate('document.querySelector("#messages").innerText'),/private-failure-detail|Codex 未完成回答/)
   await press('#newChat')
   await chooseMode('enhanced')
   await until('!document.querySelector("#allowEnhanced").disabled')
@@ -1238,6 +1268,62 @@ try {
   await until('document.querySelector(".screenshot-dialog img")?.naturalHeight===540')
   await fits('.screenshot-dialog .icon-btn','.screenshot-dialog img')
   await press('.screenshot-dialog .icon-btn')
+  await press('.quote-image')
+  await until('document.querySelector("#imageTray img")?.naturalWidth===960')
+  await fits('#imageTray','#send','#addImage')
+  await capture('image-mobile')
+  await size(1200,860)
+  await press('#imageTray .image-thumb')
+  await fits('.screenshot-dialog img')
+  await press('.screenshot-dialog .icon-btn')
+  await press('#imageTray .image-tile button:last-child')
+  assert.equal(await evaluate('document.querySelector("#imageTray").hidden'),true)
+  const imageTransfer = method => evaluate(`(async () => {
+    const canvas=document.createElement('canvas')
+    canvas.width=350
+    canvas.height=120
+    const context=canvas.getContext('2d')
+    context.fillStyle='#234789'
+    context.fillRect(0,0,350,120)
+    context.font='24px system-ui'
+    context.fillStyle='white'
+    context.fillText('图片输入测试',20,50)
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve))
+    const transfer=new DataTransfer()
+    transfer.items.add(new File([blob],'sample.png',{type:'image/png'}))
+    const how=${JSON.stringify(method)}
+    if (how==='select') {
+      const file=document.querySelector('#imageInput')
+      file.files=transfer.files
+      file.dispatchEvent(new Event('change'))
+    } else if (how==='drop') {
+      document.querySelector('#composer').dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,cancelable:true}))
+    } else document.querySelector('#prompt').dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,cancelable:true}))
+  })()`)
+  await press('#newChat')
+  for (const [i,method] of ['select','drop','paste'].entries()) {
+    await imageTransfer(method)
+    await until('document.querySelectorAll("#imageTray img").length==='+ (i+1))
+  }
+  await press('#newChat')
+  await until('document.querySelector("#imageTray").hidden')
+  await press('.history-row button[aria-label*="图片草稿"]')
+  await until('document.querySelectorAll("#imageTray img").length===3')
+  await capture('image-draft')
+  await press('#send')
+  await until('!document.querySelector("#send.stop") && document.querySelectorAll(".user .image-thumb").length===3')
+  assert.equal(await evaluate('document.querySelector("#imageTray").hidden'),true)
+  assert.equal(await evaluate('JSON.stringify(localStorage).includes("base64")'),false)
+  await capture('images-sent')
+  await set('#prompt','结合上面的图片修改 @商品')
+  await until('!document.querySelector("#filePicker").hidden && document.querySelector("#fileMatches button")')
+  await press('#fileMatches button')
+  assert.equal(await evaluate('document.querySelector("#prompt").value'),'结合上面的图片修改 @"[2] catalog service/商品 列表.js" ')
+  await press('#send')
+  await until('!document.querySelector("#send.stop") && document.querySelectorAll(".assistant").length===2')
+  assert.ok(app.requests.at(-1).text.includes('@"[2] catalog service/商品 列表.js"'))
+  assert.doesNotMatch(app.requests.at(-1).text,/fixture-file-contents/)
+  assert.equal(await evaluate('document.querySelectorAll(".assistant .error").length'),0)
   assert.deepEqual(errors,[])
   console.log('项目选择、审批、跨对话切换、草稿和多尺寸布局均通过')
   console.log('Chrome 桌面、移动、深色模式、配置保存、中文输入、流式问答、停止、历史恢复与删除均通过')

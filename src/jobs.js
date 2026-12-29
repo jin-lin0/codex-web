@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Goal } from './goal.js'
-import { validateChat, check, chatId, fields, profileName, publicError, WebError } from './validation.js'
+import { validateChat, validateImages, check, chatId, fields, profileName, publicError, WebError } from './validation.js'
+import { limits } from '../public/rules.js'
 
 // A job owns the CLI run. HTTP streams subscribe to a bounded projection of the
 // latest turn, never to raw RPC events. Reconnecting must not resubmit a task.
@@ -21,6 +22,7 @@ class Job {
     this.steps = []
     this.text = ''
     this.steers = []
+    this.images = this.body.images || []
     this.started = this.compacted = false
     this.status = this.ready = this.progress = this.usage = null
   }
@@ -37,7 +39,11 @@ class Job {
       case 'usage': this.usage = event; break
       case 'approval': this.pending.set(event.requestId,event); break
       case 'resolved': this.pending.delete(event.requestId); break
-      case 'steered': this.steers.push(event.text); this.goal?.update(event.text); break
+      case 'steered':
+        this.steers.push(event.text)
+        if (event.images) this.images = this.images.concat(event.images)
+        this.goal?.update(event.text)
+        break
     }
     for (const send of this.listeners) send(event)
   }
@@ -47,8 +53,12 @@ class Job {
       name:(this.goal?.objective ?? prompt).trim().slice(0,55),project:this.ready?.project,updated:this.since,
       goal:this.goal?.status(),goalStep:this.goal?.step}
   }
+  remaining() {
+    const images=this.queue.flatMap(item=>item.images || [])
+    return {unsent:this.queue.map(item=>item.text),unsentImages:images.length ? images : undefined}
+  }
   replay(send, prior) {
-    send({type:'snapshot',...this.summary(),prompt:this.body.prompt,prior,steers:this.steers,queue:this.queue})
+    send({type:'snapshot',...this.summary(),prompt:this.body.prompt,images:this.images,prior,steers:this.steers,queue:this.queue})
     for (const e of [this.status,this.ready,this.started && {type:'started'},...this.steps,
       {type:'replace',text:this.text},this.usage,this.compacted && {type:'compacted'},this.progress,...this.pending.values()]) if (e) send(e)
   }
@@ -94,9 +104,13 @@ export class Jobs {
     await job.finished
   }
   async control(body) {
-    fields(body,['id','runId','profile','action','text','requestId','answers','itemId'])
+    fields(body,['id','runId','profile','action','text','images','requestId','answers','itemId'])
     const job = this.find(body)
-    const {action,text} = body
+    const {action,text,images} = body
+    if (images!==undefined) {
+      check(action==='queue' || action==='steer')
+      validateImages(images)
+    }
     if (action === 'stop') {
       job.controller.abort()
       return {ok:true}
@@ -113,13 +127,19 @@ export class Jobs {
       check(typeof text==='string' && text.trim() && text.length<=job.policy.promptLimit,'请输入有效的补充消息。')
       if (action === 'queue') {
         check(job.queue.length < 10,'最多可排队 10 条消息。')
-        job.queue.push({id:randomUUID(),text})
+        check(job.queue.reduce((n,m)=>n+(m.images?.length || 0),images?.length || 0)<=limits.images,'排队中的图片最多 4 张。')
+        job.queue.push({id:randomUUID(),text,images})
         job.publish({type:'queue',queue:job.queue})
       } else {
         check(action === 'steer')
+        check(!job.steering,'上一条补充仍在发送。',409)
+        check(job.images.length+(images?.length || 0)<=limits.images,'本轮图片已达上限，请排队发送。')
         const current = job.body
-        await this.desk.follow(body.id,action,body)
-        if (current === job.body) job.publish({type:'steered',text})
+        job.steering=true
+        try {
+          await this.desk.follow(body.id,action,body)
+          if (current === job.body) job.publish({type:'steered',text,images})
+        } finally { job.steering=false }
       }
     }
     return {ok:true}
@@ -152,27 +172,28 @@ export class Jobs {
         const continuing = ['continue','review','handoff'].includes(state)
         const automatic = !job.queue.length && (continuing || (end.continueTask && !job.automatic))
         if ((!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
-          job.publish({...end,unsent:job.queue.map(item=>item.text)})
+          job.publish({...end,...job.remaining()})
           break
         }
         if (!continuing) job.goal=null
         if (job.goal) job.goal.step=automatic ? state : undefined
+        const queued = automatic ? null : job.queue.shift()
         const text = job.goal?.step ? job.goal.next() : automatic
           ? '【网页自动交接】请核对工作区和交接摘要，继续本次尚未完成的工作，避免重复执行已完成的操作。'
-          : job.queue.shift().text
+          : queued.text
         if (!automatic) job.goal?.update(text)
         const goalHandoff = state==='handoff' || (state==='continue' && job.policy.auto && end.stats.calls>=job.policy.prepare)
         job.automatic = automatic
-        job.body = {...job.body,prompt:text,revision:end.revision,route:job.ready.route,
+        job.body = {...job.body,prompt:text,images:queued?.images,revision:end.revision,route:job.ready.route,
           goalLimit:job.goal?.limit,handoff:!!(goalHandoff || end.continueTask)}
         job.reset()
-        job.publish({type:'next',end,prompt:text,queue:job.queue,goal:job.goal?.status(),goalStep:job.goal?.step})
+        job.publish({type:'next',end,prompt:text,images:job.body.images,queue:job.queue,goal:job.goal?.status(),goalStep:job.goal?.step})
       }
     } catch (error) {
       if (!job.status && job.body===body && !job.controller.signal.aborted) throw error
       job.publish({type:'error',message:publicError(error),
         code:job.controller.signal.aborted?'interrupted':error instanceof WebError ? error.code : undefined,
-        unsent:job.queue.map(item=>item.text)})
+        ...job.remaining()})
     } finally {
       this.#active.delete(body.id)
       done.resolve()

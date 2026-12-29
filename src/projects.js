@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, realpath } from 'node:fs/promises'
+import { lstat, opendir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { WebError, check, fields, chatId } from './validation.js'
+import { WebError, check, fields, chatId, validateProjectIds } from './validation.js'
+import { protectedNames } from './sensitive.js'
 import { readLocal, writeLocal } from './threads.js'
 import { settingsFile } from './settings-file.js'
 
@@ -13,6 +14,37 @@ const unavailable = '找不到该项目目录，或没有访问权限。请检�
 const restricted = '请选择具体的项目文件夹，不能选择主目录、系统目录或隐藏目录。'
 const unsafePath = /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/
 const privatePart = /^(?:\.env.*|\.codex.*|\.ssh|\.aws|\.gnupg|\.npmrc|\.git|auth\.json|credentials(?:\.json)?|id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i
+const generated = /^(?:node_modules|vendor|coverage|dist|build|target|__pycache__)$/i
+
+// The query filters names, never constructs a path. Walk registered roots
+// breadth first, without opening file contents or following symlinks.
+async function fileNames(root, signal) {
+  const dirs = [''], files = []
+  let scanned = 0
+  for (const parent of dirs) {
+    signal.throwIfAborted()
+    const path = join(root,parent)
+    if (await realpath(path).catch(()=>null) !== path) continue
+    try {
+      const directory = await opendir(path,{bufferSize:128})
+      for await (const entry of directory) {
+        signal.throwIfAborted()
+        if (++scanned > 30000) return {files,partial:true}
+        const name = entry.name
+        if (name.startsWith('.') || privatePart.test(name) || unsafePath.test(name)) continue
+        const lower = name.toLowerCase()
+        if (protectedNames.some(p=>p[0]==='*' ? lower.endsWith(p.slice(1)) : lower===p)) continue
+        const relative = join(parent,name)
+        if (entry.isDirectory() && !generated.test(name)) dirs.push(relative)
+        if (entry.isFile()) files.push(relative)
+      }
+    } catch {
+      signal.throwIfAborted()
+      // A directory can disappear or be unreadable during the walk.
+    }
+  }
+  return {files,partial:false}
+}
 
 export function grantablePath(path, {home, paths, mode}) {
   if (typeof path !== 'string' || !isAbsolute(path) || resolve(path) !== path || path.length > 4096
@@ -91,6 +123,7 @@ export class Projects {
   #ready
   #writing = false
   #roots = new Map()
+  #fileLists = new Map()
   #home
   #choose
   #choosing = false
@@ -272,5 +305,45 @@ export class Projects {
       throw new WebError('项目目录已失效，请重新选择原目录后继续。', 409, 'projectExpired')
     }
     return project
+  }
+
+  async files(body, signal) {
+    fields(body,['projectId','additionalProjectIds','query'])
+    validateProjectIds(body)
+    check(body.projectId && typeof body.query==='string' && body.query.length<=256 && !unsafePath.test(body.query))
+    const ids = [body.projectId,...(body.additionalProjectIds || [])]
+    const query = body.query.normalize().toLowerCase().replace(/^\.\//,'')
+    const matches = []
+    let partial = false
+    for (const [index,id] of ids.entries()) {
+      const root = await this.resolve(id)
+      let list = this.#fileLists.get(id)
+      if (!list || list.until < Date.now()) {
+        list = await fileNames(root.path,signal)
+        list.until = Date.now()+5000
+        if (this.#fileLists.size>=16) this.#fileLists.delete(this.#fileLists.keys().next().value)
+        this.#fileLists.set(id,list)
+      }
+      partial ||= list.partial
+      for (const path of list.files) {
+        const key = path.normalize().toLowerCase()
+        if (!key.includes(query)) continue
+        const name = basename(key)
+        const rank = name===query ? 0 : name.startsWith(query) ? 1 : name.includes(query) ? 2 : 3
+        matches.push({index,path,rank})
+      }
+    }
+    matches.sort((a,b)=>a.rank-b.rank || a.path.length-b.path.length || a.index-b.index || a.path.localeCompare(b.path))
+    const items = []
+    const roots = await Promise.all(ids.map(id=>this.resolve(id)))
+    for (const {index,path} of matches) {
+      signal.throwIfAborted()
+      const file = join(roots[index].path,path)
+      const stat = await lstat(file).catch(()=>null)
+      if (!stat?.isFile() || stat.nlink!==1 || await realpath(file).catch(()=>null)!==file) continue
+      items.push({index,path})
+      if (items.length===30) break
+    }
+    return {items,partial}
   }
 }

@@ -9,12 +9,23 @@ import { setupComposer } from './composer.js'
 import { setupSettings } from './settings.js'
 import { setupChoices } from './choices.js'
 import { setupTemplates } from './templates.js'
+import { handoffDue, limits } from './rules.js'
 
 const jobs = new Map()
 const drafts = new Map()
 let current = newChat(), chats = [], profiles = [], toastTimer
 let listedProfile, listing, cursor, searching, selected
 const handle = ({id,profile}) => ({id,profile})
+
+function promptText(text,images) {
+  return text.trim() || (images?.length ? '请分析上传的图片。' : '')
+}
+
+function canSendImages(chat) {
+  if (chat.preparing) { toast('请等待图片处理完成。'); return false }
+  if (chat.draftImages?.length>limits.images) { toast('每次最多发送 4 张图片。'); return false }
+  return true
+}
 
 function toast(text) {
   clearTimeout(toastTimer)
@@ -52,7 +63,7 @@ async function loadHistory(more = false) {
     if (!more && !query) {
       const ids = new Set(result.items.map(item=>item.id))
       chats = chats.filter(c=>c.profile !== profile || !c.stored || jobs.has(c.id) || c===current
-        || drafts.has(c.id) || ids.has(c.id))
+        || drafts.has(c.id) || c.draftImages?.length || c.preparing || ids.has(c.id))
     }
     for (const item of result.items) {
       const prior = existing.get(item.id)
@@ -180,7 +191,7 @@ function renderHistory() {
 function renderSession() {
   const job = jobs.get(current.id)
   const stats = current.stats
-  const forceDue=stats?.force && stats.calls>=stats.force
+  const forceDue=handoffDue(current)
   $('title').disabled = !current.messages.length || !!job || !!current.loading
   $('title').setAttribute('aria-label',($('title').disabled?'':'重命名对话 · ')+$('title').textContent)
   $('projectCrumb').disabled=!!job
@@ -211,19 +222,21 @@ function renderSession() {
     const row = el('div')
     const remove = el('button','link-btn','移除')
     remove.onclick = ()=>control('remove',{itemId:item.id})
-    const label = el('span','', (i+1)+'. '+item.text)
+    const label = el('span','', (i+1)+'. '+(item.images?.length?'['+item.images.length+' 张图片] ':'')+item.text)
     label.title = item.text
     const edit=el('button','link-btn','取回')
     edit.title='移出队列并放回输入框'
     const owner=current
     edit.onclick=async ()=>{
       const value=owner===current ? composer.text : drafts.get(owner.id)
+      if ((owner.draftImages?.length || 0)+(item.images?.length || 0)>limits.images) return toast('取回后图片会超过 4 张，请先移除图片。')
       if ((value?.length || 0)+item.text.length+(value?2:0)>$('prompt').maxLength) return toast('草稿过长，请先保存当前输入。')
       if (!await control('remove',{itemId:item.id})) return
       const draft=owner===current ? composer.text : drafts.get(owner.id)
       const text=[draft,item.text].filter(Boolean).join('\n\n')
       drafts.set(owner.id,text)
-      if (owner===current) { composer.setText(text); composer.focus() }
+      if (item.images) owner.draftImages=[...(owner.draftImages || []),...item.images]
+      if (owner===current) { composer.setText(text); composer.showImages(); composer.focus() }
     }
     row.append(label,edit,remove)
     return row
@@ -241,7 +254,9 @@ async function control(action,values={}) {
   if (!job || job.stopping || (job.sending && action !== 'stop')) return
   const message = action==='steer' || action==='queue'
   const text = composer.text
-  if (message && !text.trim()) return composer.focus()
+  const images=owner.draftImages?.length ? owner.draftImages : undefined
+  const prompt=promptText(text,images)
+  if (message && (!canSendImages(owner) || !prompt)) return composer.focus()
   if (action === 'stop') {
     job.stopping = true
     job.status = '正在停止任务…'
@@ -250,11 +265,14 @@ async function control(action,values={}) {
   try {
     job.sending = true
     composer.updateSend()
-    await api('control',{...ticket(job),action,...values,...(message && {text:text.trim()})})
-    if (message && owner === current && text===composer.text) {
-      composer.setText('')
-      drafts.delete(owner.id)
-      composer.focus()
+    await api('control',{...ticket(job),action,...values,...(message && {text:prompt,images})})
+    if (message) {
+      if (images && owner.draftImages===images) owner.draftImages=undefined
+      if (owner===current) {
+        if (text===composer.text) { composer.setText(''); drafts.delete(owner.id) }
+        composer.showImages()
+        composer.focus()
+      } else if (drafts.get(owner.id)===text) drafts.delete(owner.id)
     }
     return true
   } catch (e) {
@@ -296,7 +314,7 @@ function rememberDraft() {
   else drafts.delete(current.id)
   if (current.messages.length) return
   chats = chats.filter(c => c !== current)
-  if (value.trim()) {
+  if (value.trim() || current.draftImages?.length || current.preparing) {
     current.updated = Date.now()
     chats.unshift(current)
   }
@@ -394,8 +412,8 @@ async function send(retry = false) {
   if (chat.stale) return openChat(chat)
   if (!projects.has(chat.project)) return projects.open(chat)
   if (!profiles.includes(chat.profile)) return toast('请先选择可用的 CLI 配置。')
-  const prompt = composer.text.trim()
-  if (!retry && !prompt) return
+  const prompt = promptText(composer.text,chat.draftImages)
+  if (!retry && (!prompt || !canSendImages(chat))) return
   if (chat.confirmProvider) {
     return confirmAction('继续 CLI 会话', '历史消息将随问题发往 '+chat.confirmProvider+'。请核对当前连接。',async()=>{
       if (current !== chat) return
@@ -415,6 +433,7 @@ async function send(retry = false) {
   const turn = beginTurn(chat, prompt, retry)
   jobs.set(chat.id, turn)
   if (!retry) {
+    chat.draftImages=undefined
     composer.setText('')
     drafts.delete(chat.id)
   }
@@ -442,6 +461,7 @@ async function monitor(chat,turn) {
   jobs.delete(chat.id)
   if (turn.unsent?.length) {
     const draft = [...turn.unsent,current === chat ? composer.text : drafts.get(chat.id)].filter(Boolean).join('\n\n')
+    if (turn.unsentImages) chat.draftImages=[...turn.unsentImages,...(chat.draftImages || [])]
     drafts.set(chat.id,draft)
     if (current === chat) composer.setText(draft)
     toast('未发送的排队消息已放回草稿。')
@@ -457,7 +477,9 @@ async function monitor(chat,turn) {
     return
   }
   if (chat.stale && current === chat && !composer.text) {
-    composer.setText(turn.request.prompt)
+    const user=chat.messages.at(-2)
+    chat.draftImages=[...(user.images || []),...(chat.draftImages || [])]
+    composer.setText(user.text)
     toast('会话已有更新，问题已放回输入框。请重新打开对话。')
   }
   if (turn.projectExpired) {
@@ -506,6 +528,8 @@ const messages = setupMessages(action => {
   }
   if ((current.native && (last?.started || last?.stopped)) || last?.steps?.length) {
     return confirmAction('重新执行原任务？','会再次发送原问题。已执行的操作不会撤销。',()=>{
+      current.draftImages=current.messages.at(-2).images
+      composer.showImages()
       composer.setText(current.messages.at(-2).text)
       return send()
     },undefined,'重新执行')

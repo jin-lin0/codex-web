@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
-import { chatId, check } from './validation.js'
+import { chatId, check, validateImages } from './validation.js'
 
 // Keep the Web chat -> CLI thread mapping beside the owning profile. The
 // browser can only address a Web chat, never supply a CLI ID or rollout path.
@@ -119,6 +119,7 @@ export async function supplements(home, record) {
   if (!record?.hasText) return []
   const blocks = await readJson(home,record.id,'web-messages')
   check(Array.isArray(blocks), '找不到仅聊天记录。', 409)
+  for (const block of blocks) for (const message of block.messages) validateImages(message.images)
   return blocks
 }
 
@@ -145,16 +146,18 @@ export async function bindThread(home, id, session) {
     record.handoffNotes = {...record.handoffNotes,[threadId]:{label,fallback}}
   }
   if (session.activeTurn) record.turnId = session.activeTurn
+  if (session.hasImages) record.nativeImages = true
   delete record.pending
   await writeIndex(home,record)
   session.record = record
 }
 
-export async function saveThread(home, id, session, prompt) {
+export async function saveThread(home, id, session, prompt, images) {
   const {revision, route, mode, additional, threadId, turnId, projectRef} = session
   const record = {...session.record, id, revision, route, mode, additional, project:projectRef, updated:Date.now()}
   record.stats = session.stats
   if (session.project) {
+    if (session.hasImages) record.nativeImages = true
     Object.assign(record,{threadId,turnId,agents:session.policy.allowAgents,nativeApproval:session.project.nativeApproval})
     record.sensitiveFiles=session.project.sensitiveFiles
     record.browserEnabled=session.project.browserTool
@@ -173,7 +176,9 @@ export async function saveThread(home, id, session, prompt) {
     const blocks = await supplements(home,record)
     const after = record.turnId ?? null
     if (blocks.at(-1)?.after !== after) blocks.push({after,messages:[]})
-    blocks.at(-1).messages.push({role:'user',text:prompt,...(session.rotated && {handoff:true,handoffNote:session.handoffNote})},session.answer)
+    const pictures = [...(images || []),...session.steerImages]
+    blocks.at(-1).messages.push({role:'user',text:prompt,...(pictures.length && {images:pictures}),
+      ...(session.rotated && {handoff:true,handoffNote:session.handoffNote})},session.answer)
     if (session.shortContext) record.shortText = true
     if (!record.threadId) record.preview ??= prompt.slice(0,80)
     record.pending = true

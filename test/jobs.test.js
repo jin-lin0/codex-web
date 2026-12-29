@@ -5,6 +5,7 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fixture, client, toolAction, replyText } from './fixture.js'
 import { readEvents } from '../public/api.js'
+import { handoffDue } from '../public/rules.js'
 import { handoff } from '../src/policy.js'
 import { goalReminder } from '../src/goal.js'
 import { Approvals } from '../src/approvals.js'
@@ -250,6 +251,91 @@ test('目标到第 99 次时等待工具收尾，无标记也能交接，恢复�
   assert.equal(before.stopped,undefined)
   assert.equal(before.steps.at(-1).status,'completed')
   assert.equal(opened.messages.at(-2).handoff,true)
+})
+
+const capped = {status:400,type:'error',error:{code:'invalid_request_error',type:'invalid_request_error',
+  message:'本会话累计调用已达 100 次上限，请新开会话继续（前面已合格记录不受影响）',detail:'private-relay-detail'}}
+
+test('服务商先于本地估算报单会话上限时，目标保存已完成步骤并交接，仍受原续做预算限制',async t=>{
+  const {app,api,send,index,key}=await setup(t,{
+    failure:({n})=>n===2 && capped,
+    respond:e=>e.n===1 ? toolAction(e,'exec_command',{cmd:'pwd',login:false}) : replyText(e,'已核对工作区。\n【目标完成】')
+  })
+  const {profile}=key
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  const {events,done}=await send('核对未完成的目标',{goalLimit:1})
+  const next=events.filter(e=>e.type==='next')
+  assert.equal(next.length,1)
+  assert.equal(next[0].end.stats.sessionLimit,100)
+  assert.equal(next[0].end.stats.calls,1)
+  assert.equal(next[0].goalStep,'handoff')
+  assert.equal(next[0].end.stored,true)
+  assert.deepEqual(done.stats.goal,{state:'complete',used:1,limit:1})
+  assert.equal(done.stats.segment,2)
+  assert.equal(done.stats.sessionLimit,undefined)
+  assert.equal(app.requests.length,3)
+  assert.match(app.requests[2].text,/历史摘要/)
+  assert.match(app.requests[2].text,/核对未完成的目标/)
+  assert.match(app.requests[2].text,/避免重复执行/)
+  const saved=await index()
+  assert.equal(saved.previous.length,1)
+  const chat=await api('openChat',key)
+  assert.equal(chat.messages[1].steps[0].status,'completed')
+  assert.equal(chat.messages[1].sessionLimit,100)
+  assert.equal(chat.messages[1].goalState,'handoff')
+  assert.equal(chat.messages[1].stopped,undefined)
+  assert.equal(chat.messages[2].handoff,true)
+  assert.doesNotMatch(JSON.stringify({events,chat,saved}),/private-relay-detail/)
+})
+
+test('普通任务仅提示单会话上限，下次发送再交接，关闭自动交接的目标也不重发',async t=>{
+  const {app,api,post,body,key,send}=await setup(t,{
+    failure:({n})=>n!==2 && capped,respond:e=>replyText(e,'已完成')
+  })
+  const {profile}=key
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  const events=await Array.fromAsync(readEvents((await post('ask',body)).body))
+  assert.equal(events.at(-1).code,'sessionCallLimit')
+  assert.match(events.at(-1).message,/100 次调用上限/)
+  assert.doesNotMatch(JSON.stringify(events),/private-relay-detail/)
+  assert.equal(app.requests.length,1)
+  const chat=await api('openChat',key)
+  assert.match(chat.messages.at(-1).error,/100 次调用上限/)
+  assert.equal(handoffDue(chat),true)
+  Object.assign(body,{revision:chat.revision,route:chat.route})
+  assert.equal((await send('手动继续')).done.stats.segment,2)
+  const settings=await api('policy',{profile})
+  await api('policy',{profile,version:settings.version,policy})
+  const stopped=await Array.fromAsync(readEvents((await post('ask',{...body,goalLimit:2})).body))
+  assert.equal(stopped.at(-1).code,'sessionCallLimit')
+  assert.equal(app.requests.length,3)
+})
+
+test('新线程首个请求再次达到同一上限时停止，不耗尽整个目标预算',async t=>{
+  const {app,api,post,body,key,index}=await setup(t,{failure:()=>capped})
+  const {profile}=key
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  const events=await Array.fromAsync(readEvents((await post('ask',{...body,goalLimit:5})).body))
+  assert.equal(events.at(-1).code,'sessionCallLimit')
+  assert.equal(events.filter(e=>e.type==='next').length,1)
+  assert.equal(app.requests.length,2)
+  assert.equal((await index()).previous.length,1)
+})
+
+test('剩余目标次数为零时，服务商的单会话上限不会触发额外请求',async t=>{
+  const {app,api,send,key}=await setup(t,{
+    failure:({n})=>n===2 && capped,respond:e=>replyText(e,'第一步完成。\n【目标继续】')
+  })
+  const {profile}=key
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  const {done}=await send('检查进度',{goalLimit:1})
+  assert.deepEqual(done.stats.goal,{state:'limit',used:1,limit:1})
+  assert.equal(done.stats.sessionLimit,100)
+  assert.equal(app.requests.length,2)
 })
 
 test('目标前 74 次沿用原线程，75 次首次提醒，模型明确继续才提前交接',async t=>{

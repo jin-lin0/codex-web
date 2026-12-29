@@ -2,7 +2,8 @@ import { $, el, icon, avatar, profileOption } from './render.js'
 import { strength, optionScope } from './settings.js'
 import { api } from './api.js'
 import { modelPicker, resetModelLists } from './models.js'
-import { effortText, modelName, limits, providerNote, defaultMode, permissionModes } from './rules.js'
+import { setupAttachments } from './attachments.js'
+import { effortText, modelName, limits, providerNote, defaultMode, handoffDue, permissionModes } from './rules.js'
 
 const modeOptions = {
   chat: ['chat','不使用文件和终端工具'],
@@ -16,6 +17,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   box.maxLength = limits.prompt
   let chat, busy, available, menu, activeJob
   let target, loading, applying = false, defaults = {}
+  const attachments=setupAttachments({updateSend,resize,toast})
   const persistOptions = $('persistOptions')
   const goal=$('goal')
   const goalLimit=$('goalLimit')
@@ -61,17 +63,21 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   }
   function updateSend() {
     const empty=!box.value.trim()
+    const count=chat?.draftImages?.length || 0
+    const blocked=!!chat?.preparing || count>limits.images || (empty && !count)
     $('draftTemplate').hidden=empty
-    $('send').disabled = busy ? !!activeJob.stopping : applying || !available || empty
-    $('steer').disabled = empty || !activeJob?.started || activeJob.sending || activeJob.stopping
-    $('enqueue').disabled = empty || !activeJob?.request.runId || activeJob.sending || activeJob.stopping
+    $('send').disabled = busy ? !!activeJob.stopping : applying || !available || blocked
+    $('steer').disabled = blocked || !activeJob?.started || activeJob.sending || activeJob.stopping
+    $('enqueue').disabled = blocked || !activeJob?.request.runId || activeJob.sending || activeJob.stopping
   }
   function setText(value) {
+    attachments.hide()
     box.value = value
     resize()
     updateSend()
   }
   function closeMenus() {
+    attachments.hide()
     if (!menu) return
     if (menu.panel === $('preferences')) models.cancel()
     menu.panel.hidden = true
@@ -218,7 +224,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     let protection='命中敏感文件规则时自动拒绝。'
     if (!defaults.policy?.sensitiveFiles) protection='当前服务尚未加载敏感文件策略。'
     else if (defaults.policy.sensitiveFiles==='ask' && chat.project) {
-      const switching=chat.handoff || (chat.stats?.force && chat.stats.calls>=chat.stats.force)
+      const switching=chat.handoff || handoffDue(chat)
       protection=chat.native && !chat.sensitiveTool && !switching
         ? '当前线程仍会直接拒绝敏感文件。交接到新线程后启用逐次审批。'
         : '项目敏感文件逐次审批，账号凭证保持隔离。'
@@ -359,7 +365,8 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   }
   box.oninput = () => { resize(); updateSend() }
   box.onkeydown = e => {
-    if (busy && !e.shiftKey && !e.isComposing && e.keyCode!==229 && box.value.trim() && !menu
+    if (attachments.keydown(e)) return
+    if (busy && !e.shiftKey && !e.isComposing && e.keyCode!==229 && (box.value.trim() || chat.draftImages?.length) && !menu
       && (e.key==='Enter' || e.key==='Tab')) {
       e.preventDefault()
       return follow(e.key==='Enter'?'steer':'queue')
@@ -370,7 +377,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     }
   }
   document.addEventListener('pointerdown', e => {
-    if (!e.target.closest('.popover,#picker,#tune,#mode,#useTemplate')) closeMenus()
+    if (!e.target.closest('.popover,#picker,#tune,#mode,#useTemplate,#mentionFile')) closeMenus()
   })
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && menu) {
@@ -379,7 +386,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     }
   })
   document.addEventListener('focusin', e => {
-    if (!e.target.closest('.popover,#picker,#tune,#mode,#useTemplate')) closeMenus()
+    if (!e.target.closest('.popover,#picker,#tune,#mode,#useTemplate,#mentionFile')) closeMenus()
   })
   window.addEventListener('resize', () => { resize(); placeMenu() })
   window.visualViewport?.addEventListener('resize', placeMenu)
@@ -387,7 +394,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   $('conversation').addEventListener('scroll', placeMenu)
 
   return {
-    closeMenus, setText, reloadDefaults, confirmEnhanced, updateSend,
+    closeMenus, setText, reloadDefaults, confirmEnhanced, updateSend, showImages:attachments.showImages,
     get text() { return box.value },
     focus: () => box.focus(),
     render(current, profiles, projects, job) {
@@ -409,6 +416,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       $('send').title = busy ? '停止生成' : '发送 (Enter)'
       $('send').setAttribute('aria-label', busy ? '停止生成' : '发送')
       const projectId = linked && mode !== 'chat' ? chat.project?.id : undefined
+      attachments.render(chat,projectId ? chat.project : null)
       if (target?.profile !== (valid ? chat.profile : undefined) || target?.projectId !== projectId) {
         target = valid ? { profile:chat.profile, projectId } : null
         reloadDefaults()
@@ -434,8 +442,8 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       if (chat.profile) picker.append(avatar(chat.profile, profiles))
       picker.append(el('span', '', chat.profile || '选择配置'), icon('chevron'))
       box.placeholder = busy ? '补充要求或排队发送…' : !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
-        : chat.messages.length ? '继续提问…' : mode === 'chat' ? '输入问题，或粘贴代码…'
-          : chat.project ? '描述想做的改动…' : '描述任务…'
+        : projectId ? '输入问题，按 @ 引用项目文件…' : chat.messages.length ? '继续提问…'
+          : mode === 'chat' ? '输入问题，或粘贴代码、图片…' : '描述任务…'
       updateSend()
       resize()
       placeMenu()

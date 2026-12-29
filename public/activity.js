@@ -1,4 +1,4 @@
-import { el, icon, button, copyButton } from './render.js'
+import { el, icon, button, copyButton, enlarge } from './render.js'
 import { defaultOpen } from './storage.js'
 import { api } from './api.js'
 
@@ -18,32 +18,6 @@ function fileRow(file) {
   return row
 }
 
-function enlarge(image) {
-  const modal=el('dialog','screenshot-dialog')
-  modal.setAttribute('aria-label','浏览器截图')
-  const bar=el('div','dialog-title')
-  const close=button('x','关闭',()=>modal.close())
-  close.className='icon-btn'
-  const download=el('a','outline','下载截图')
-  download.href=image.src
-  download.download='preview.jpg'
-  bar.append(el('h2','','浏览器截图'),download,close)
-  const picture=image.cloneNode()
-  picture.onclick=()=>modal.classList.toggle('original')
-  modal.append(bar,picture)
-  modal.onclose=()=>{
-    modal.remove()
-    const trigger=image.closest('.preview-zoom')
-    if (trigger?.isConnected) {
-      trigger.focus({preventScroll:true})
-      trigger.scrollIntoView({block:'nearest'})
-    }
-  }
-  document.body.append(modal)
-  modal.showModal()
-  close.focus()
-}
-
 function browserResult(content,{output,screenshot}) {
   let result
   try { result=JSON.parse(output) } catch {}
@@ -59,7 +33,11 @@ function browserResult(content,{output,screenshot}) {
     zoom.setAttribute('aria-label',zoom.title)
     zoom.append(image)
     zoom.onclick=()=>enlarge(image)
-    content.append(zoom)
+    const quote=button('plus','引用这张截图',()=> {
+      quote.dispatchEvent(new CustomEvent('attach-screenshot',{bubbles:true,detail:screenshot}))
+    },'引用截图')
+    quote.className='link-btn quote-image'
+    content.append(zoom,quote)
   }
   if (!result?.graphics || !Array.isArray(result.viewport)) {
     content.append(el('p','error',output || '没有可显示的验证结果。'))

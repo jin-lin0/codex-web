@@ -68,9 +68,42 @@ export function chatId(id) {
   check(typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id), '对话标识无效。')
 }
 
+// Only inline raster data produced by the composer. Never forward arbitrary
+// URLs, local paths, provider file IDs or client-supplied RPC objects.
+export function validImage(url) {
+  if (typeof url !== 'string' || url.length > 4*Math.ceil(limits.imageBytes/3)+23) return false
+  const prefix = /^data:image\/(png|jpeg);base64,/.exec(url)
+  if (!prefix) return false
+  const data = url.slice(prefix[0].length)
+  const bytes = Buffer.from(data,'base64')
+  if (bytes.length < 32 || bytes.length > limits.imageBytes || bytes.toString('base64') !== data) return false
+  if (prefix[1] === 'jpeg') return bytes.readUInt16BE() === 0xffd8 && bytes[2] === 0xff && bytes.readUInt16BE(bytes.length-2) === 0xffd9
+  return bytes.subarray(0,16).toString('hex') === '89504e470d0a1a0a0000000d49484452'
+    && bytes.subarray(-12).toString('hex') === '0000000049454e44ae426082'
+}
+
+export function validateImages(images) {
+  if (images === undefined) return
+  check(Array.isArray(images) && images.length > 0 && images.length <= limits.images && images.every(validImage),
+    '图片无效。每次最多发送 4 张处理后的 PNG 或 JPEG，每张不超过 2 MiB。')
+}
+
+export function validateProjectIds(input) {
+  if (input.projectId !== undefined) {
+    check(typeof input.projectId === 'string' && /^[a-f0-9]{64}$/.test(input.projectId), '项目标识无效。')
+  }
+  const ids = input.additionalProjectIds
+  if (ids !== undefined) {
+    check(input.projectId && Array.isArray(ids) && ids.length <= 15
+      && ids.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id))
+      && new Set([input.projectId, ...ids]).size === ids.length + 1, '附加目录无效或重复，最多选择 16 个工作目录。')
+  }
+}
+
 export function validateChat(input, max = limits.prompt) {
-  fields(input, ['id', 'profile', 'prompt', 'effort', 'model', 'route', 'revision', 'projectId',
+  fields(input, ['id', 'profile', 'prompt', 'images', 'effort', 'model', 'route', 'revision', 'projectId',
     'additionalProjectIds', 'mode', 'enhancedRoute','handoff','runId','goalLimit'])
+  validateImages(input.images)
   if (input.goalLimit !== undefined) {
     check(Number.isSafeInteger(input.goalLimit) && input.goalLimit>=1 && input.goalLimit<=100,'目标续做上限应为 1 到 100 次。')
     check(input.mode ? input.mode!=='chat' : !!input.projectId,'目标模式需要启用工具。')
@@ -85,15 +118,7 @@ export function validateChat(input, max = limits.prompt) {
     check(typeof input.enhancedRoute === 'string' && /^[a-f0-9]{64}$/.test(input.enhancedRoute),
       '请先核对增强访问使用的服务商。')
   } else check(input.enhancedRoute === undefined)
-  if (input.projectId !== undefined) {
-    check(typeof input.projectId === 'string' && /^[a-f0-9]{64}$/.test(input.projectId), '项目标识无效。')
-  }
-  const ids = input.additionalProjectIds
-  if (ids !== undefined) {
-    check(input.projectId && Array.isArray(ids) && ids.length <= 15
-      && ids.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id))
-      && new Set([input.projectId, ...ids]).size === ids.length + 1, '附加目录无效或重复，最多选择 16 个工作目录。')
-  }
+  validateProjectIds(input)
   chatId(input.id)
   check(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= max,
     '请输入问题，单条上限为 ' + max.toLocaleString('en-US') + ' 个字符。')
@@ -103,13 +128,48 @@ export function validateChat(input, max = limits.prompt) {
   check(typeof input.route === 'string' && input.route.length <= 266)
 }
 
-export function turnFailure(info) {
-  const status = info && typeof info === 'object' ? Object.values(info)[0]?.httpStatusCode : null
+function httpStatus(info) {
+  return info && typeof info === 'object' ? Object.values(info)[0]?.httpStatusCode : null
+}
+
+// Some relays report a per-thread cap inside a JSON string classified as
+// "other". Only project the number from a known error, never the raw message.
+function sessionCallLimit({codexErrorInfo:info, message}) {
+  if (info != null && info !== 'other' && info !== 'badRequest' && httpStatus(info) !== 400) return
+  if (typeof message !== 'string' || message.length > 8192) return
+  message = message.trim()
+  if (message.startsWith('{')) {
+    let body
+    try { body = JSON.parse(message) } catch { return }
+    if (body.status != null && body.status !== 400) return
+    const error = body.error
+    if (typeof error?.message !== 'string') return
+    if ([error.code,error.type].some(value=>value != null && value !== 'invalid_request_error')) return
+    message = error.message.trim()
+  }
+  const match = /^本会话累计调用已达到?\s*([1-9]\d{0,5})\s*次上限(?:[，,。]\s*请新开会话继续)?(?:[（(][^()（）\n]*[）)])?[。.]?$/.exec(message)
+  if (match) return Number(match[1])
+}
+
+export function turnError(error, images = false) {
+  const limit = sessionCallLimit(error ?? {})
+  if (limit) {
+    const failure = new WebError('当前会话已达 ' + limit + ' 次调用上限，请交接到新线程或新建对话继续。',502,'sessionCallLimit')
+    failure.sessionLimit = limit
+    return failure
+  }
+  return new WebError(turnFailure(error?.codexErrorInfo, images), 502)
+}
+
+export function turnFailure(info, images = false) {
+  const status = httpStatus(info)
   if (info === 'unauthorized' || [401,403].includes(status)) return '中转站拒绝了认证，请在本机检查该配置的登录状态或权限。'
   if (status === 429 || info === 'rateLimitExceeded') return '请求过于频繁，请稍后重试或切换配置。'
   if (info === 'modelNotFound' || status === 404) return '模型或服务地址不可用，请检查配置。'
   if (info === 'contextWindowExceeded') return '对话超出模型上下文限制，请新建对话。'
-  if (info === 'badRequest' || status === 400) return '服务不接受当前参数，请检查模型和推理强度。'
+  if (info === 'badRequest' || status === 400) return images
+    ? '服务拒绝了带图请求，请检查模型是否支持图片输入及服务商的大小限制。'
+    : '服务不接受当前参数，请检查模型和推理强度。'
   if (typeof info === 'string' && /LimitExceeded|BudgetExceeded/.test(info)) return '当前配置的用量已达上限。'
   if (status >= 500 || info === 'serverOverloaded') return '中转服务暂不可用，请稍后重试。'
   return 'Codex 未完成回答，请检查中转站连接、配置和可用额度。'

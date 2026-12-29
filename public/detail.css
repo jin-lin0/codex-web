@@ -800,3 +800,45 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #templateShelf { display:none }
   #conversation.empty #useTemplate { display:inline-flex!important }
 }
+
+/* Composer images and project file completion */
+#addImage .icon { width:19px; height:19px }
+#mentionFile { font-size:19px; font-weight:500; line-height:1 }
+#mentionFile[aria-expanded=true], .composer.dragging { background:var(--accentSoft); border-color:var(--accent); color:var(--accentText) }
+#imageTray, .message-images { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0 5px 12px }
+#imageTray small { margin-left:4px; font-size:12px }
+.image-tile { position:relative }
+.image-thumb { display:block; cursor:zoom-in; border-radius:11px; overflow:hidden; border:1px solid var(--border); background:var(--side) }
+.image-thumb img { display:block; width:62px; height:62px; object-fit:contain }
+.image-tile > button:last-child { position:absolute; top:-6px; right:-6px; width:20px; height:20px; border:2px solid var(--surface); border-radius:50%; color:var(--on-strong); background:var(--strong) }
+.image-tile > button:last-child:hover { background:var(--bad) }
+.image-tile .icon { width:12px; height:12px; stroke-width:2.5 }
+.message-images { justify-content:flex-end; gap:6px; margin:0 0 6px; max-width:86% }
+.message-images img { width:clamp(80px,16vw,146px); height:clamp(70px,13vw,118px); object-fit:contain }
+.message-images .image-thumb:only-child img { width:auto; height:auto; max-width:min(60vw,330px); max-height:220px }
+.quote-image { margin:6px 0 }
+#filePicker { display:flex; flex-direction:column; gap:4px; padding:6px; border-radius:14px }
+#filePicker .field-head { margin:5px 9px; gap:8px; flex-wrap:wrap }
+#filePicker h3 { font-size:13px; margin:0 }
+#fileHint { font-size:12px; color:var(--muted) }
+#fileMatches { overflow-y:auto; overscroll-behavior:contain; min-height:0 }
+#fileMatches button { width:100%; gap:9px; padding:9px; text-align:left; font-size:13px; justify-content:flex-start }
+#fileMatches [aria-selected=true] { color:var(--accentText); background:var(--accentSoft) }
+#fileMatches bdi, #fileMatches small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#fileMatches small { max-width:52%; font-size:12px; color:var(--muted); margin-left:auto; direction:rtl }
+.toolbar { container-type:inline-size }
+@container (max-width:630px) {
+  .toolbar #project { flex-shrink:1 }
+  .toolbar .divider, .toolbar #goal span { display:none }
+  .toolbar :is(#addImage,#mentionFile,#useTemplate) { width:30px }
+}
+@container (max-width:510px) {
+  .toolbar #project, .toolbar #mode, .toolbar #tune { gap:4px; padding-inline:5px; font-size:12px }
+  .toolbar #mode .icon:first-child { display:none }
+}
+@media (max-width:590px) {
+  .toolbar #tune, .toolbar:has(#goal:not([hidden])) #tune { flex:1; max-width:unset; justify-content:flex-end }
+  #imageTray { gap:8px; margin:0 2px 8px }
+  .image-thumb img { width:51px; height:51px }
+  .image-tile > button:last-child { width:22px; height:22px }
+}

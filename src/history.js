@@ -4,8 +4,9 @@ import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { handoffHeader, readPolicy, redact } from './policy.js'
 import { goalAnswer, goalReminder } from './goal.js'
+import { limits } from '../public/rules.js'
 import { projectActivity } from './activity.js'
-import { check, fields, chatId, profileName } from './validation.js'
+import { check, fields, chatId, profileName, validImage, turnError } from './validation.js'
 import { providerData } from './profiles.js'
 import { checkThreadPath, indexes, readThread, removeThread, supplements, writeIndex } from './threads.js'
 
@@ -57,8 +58,8 @@ export async function nativeHandoff(thread) {
 
 // Only project the same public text and summaries as the live event stream.
 // Never pass through raw tool parameters, output, patches or hidden instructions.
-function messagesFor(turn, cwd, capture, goal) {
-  const users = [], replies = [], steps = []
+function messagesFor(turn, cwd, capture, goal, includeImages) {
+  const users = [], replies = [], steps = [], images = []
   const observe = projectActivity([cwd], e => { steps[e.index] = e.step },capture)
   for (const item of turn.items) {
     if (item.type === 'userMessage') {
@@ -66,28 +67,41 @@ function messagesFor(turn, cwd, capture, goal) {
         // CLI records turn/steer as a user message, including our own reminder.
         if (goal && users.length && part.type==='text' && part.text===goalReminder) continue
         if (part.type === 'text' && typeof part.text === 'string') users.push(part.text)
-        if (part.type === 'image' || part.type === 'localImage') users.push('[图片]')
+        if (part.type === 'image' && includeImages && images.length<limits.images && validImage(part.url)) images.push(part.url)
+        else if (part.type === 'image' || part.type === 'localImage') users.push('[图片]')
       }
     }
     if (item.type === 'agentMessage' && item.text) replies.push(item.text)
     observe('item/completed',{item})
   }
-  if (!users.length) return []
+  if (!users.length && !images.length) return []
   if (goal && replies.length) replies[replies.length-1]=goalAnswer(replies.at(-1)).text
   const answer = {role:'assistant',text:replies.join('\n\n')}
   if (goal) {
     answer.text=answer.text.trimEnd()
     answer.goalState=goal.state
   }
+  if (turn.status==='failed') {
+    const failure=turnError(turn.error)
+    if (failure.sessionLimit) {
+      if (goal?.state==='handoff') answer.sessionLimit=failure.sessionLimit
+      else answer.error=failure.message
+    }
+  }
   if (turn.items.some(item=>item.type==='contextCompaction')) answer.compacted = true
   if (steps.length) answer.steps = steps
   if (goal?.state!=='handoff' && (turn.status !== 'completed' || (!answer.text && !goal))) answer.stopped = true
   const user={role:'user',text:users.join('\n')}
+  if (images.length) user.images=images
   if (goal?.step) user.goalStep=goal.step
   return [user,answer]
 }
 
-async function transcript(rpc, thread, blocks, previous = [], omitTurn, record, capture, includeNotes = !!capture) {
+async function transcript(rpc, thread, blocks, previous, record, options) {
+  const {omitTurn,capture,includeNotes=!!capture,restoreImages}=options
+  // Keep the CLI's lightweight pages for previews, summaries and conversations
+  // that never received image input from this app.
+  const includeImages = !!record?.nativeImages && (!!capture || restoreImages)
   const notes=record?.handoffNotes || {}
   const messages = []
   const extra = new Map(blocks.map(b => [b.after,b.messages]))
@@ -102,11 +116,11 @@ async function transcript(rpc, thread, blocks, previous = [], omitTurn, record, 
     last = undefined
     do {
       const page = await rpc.call('thread/turns/list',{
-        threadId:segment.id, cursor, limit:50, sortDirection:'asc', itemsView:'full',deferImages:true
+        threadId:segment.id, cursor, limit:includeImages ? 10 : 50, sortDirection:'asc', itemsView:'full',deferImages:!includeImages
       },'读取原生会话失败。')
       for (const turn of page.data) {
         if (turn.id === omitTurn) continue
-        const items = messagesFor(turn, segment.cwd,capture,record?.goalTurns?.[turn.id])
+        const items = messagesFor(turn, segment.cwd,capture,record?.goalTurns?.[turn.id],includeImages)
         if (!items.length && messages.length && turn.items.some(item=>item.type==='contextCompaction')) {
           messages.at(-1).compacted = true
         }
@@ -175,12 +189,12 @@ async function changeHistory(action,rpc,home,record,thread,archived) {
   if (deleting && record) await removeThread(home,record.id)
 }
 
-export async function priorMessages(rpc,home,record,omitTurn,capture) {
+export async function priorMessages(rpc,home,record,options={}) {
   const blocks = await supplements(home,record)
   if (!record?.threadId) return blocks.flatMap(b=>b.messages)
   const thread = await readNative(rpc,home,record.threadId)
-  const {messages,last} = await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider),omitTurn,record,capture)
-  if (!omitTurn) check(last?.id === record.turnId,'原生会话已有更新，请重新打开。',409,'historyChanged')
+  const {messages,last} = await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider),record,options)
+  if (!options.omitTurn) check(last?.id === record.turnId,'原生会话已有更新，请重新打开。',409,'historyChanged')
   return messages
 }
 
@@ -189,15 +203,15 @@ function completedMessages(messages) {
   for (let i = 1; i < messages.length; i += 2) {
     const user = messages[i-1], answer = messages[i]
     if (answer.error || answer.stopped || !answer.text) continue
-    result.push({role:'user', text:user.text}, {role:'assistant', text:answer.text})
+    result.push({role:'user', text:user.text,images:user.images}, {role:'assistant', text:answer.text})
   }
   return result
 }
 
-// A cold text-only thread must receive only the visible question/answer
+// A cold tool-free thread must receive only the visible question/answer
 // pairs, even when the user switched to it from a tool-enabled thread.
 export async function textHistory(rpc,home,record) {
-  return completedMessages(await priorMessages(rpc,home,record))
+  return completedMessages(await priorMessages(rpc,home,record,{restoreImages:true}))
 }
 
 const sourceKinds = ['cli','vscode','appServer','exec']
@@ -292,7 +306,7 @@ export class History {
     const preview = action === 'previewChat'
     const {messages,last} = thread
       ? await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider,archived),
-          undefined,record,preview ? undefined : capture,true)
+          record,{capture:preview ? undefined : capture,includeNotes:true})
       : {messages:blocks.flatMap(b=>b.messages)}
     if (preview) return {messages:messages.map(({role,text,handoff,handoffNote,stopped,goalStep,goalState})=>({role,text,handoff,handoffNote,stopped,goalStep,goalState}))}
     const chat = {...summarize(record,thread,profile),messages,model:'',effort:'',

@@ -1,6 +1,16 @@
 import { check, endpoint, fields, modelName, WebError } from './validation.js'
 import { managed, savedKey, validateKey } from './credentials.js'
 
+// Custom gateways can serve IDs outside the CLI catalog. Only an explicit
+// negative declaration for the selected model should block an upload.
+export async function checkImageModel(rpc, provider, model) {
+  const result = await rpc.call('model/list',{modelProvider:provider,limit:100,includeHidden:true}).catch(()=>null)
+  const info = result?.data?.find(item=>(item.model || item.id)===model)
+  const modes = info?.inputModalities
+  check(!Array.isArray(modes) || !modes.length || modes.includes('image'),
+    '当前模型不支持图片输入，请切换模型或移除图片。')
+}
+
 export function confirmedUrl(input, provider) {
   const url = input.url === undefined ? provider?.url : endpoint(input.url)
   check(url && new URL(url).host === input.confirmHost, '请核对并确认 API 主机。')

@@ -1,9 +1,12 @@
 // Shared by browser controls and server validation. The server always validates again.
-export const limits = Object.freeze({ prompt: 64000 })
+export const limits = Object.freeze({ prompt: 64000, images: 4, imageBytes: 2 * 1024 * 1024 })
 export const permissionModes = Object.freeze({
   chat: '仅聊天', workspace: '工作区模式', ask: '按需审批', enhanced: '增强访问'
 })
 export function defaultMode(project) { return project ? 'workspace' : 'chat' }
+export function handoffDue({stats,mode,project}) {
+  return !!stats?.force && (stats.calls>=stats.force || (!!stats.sessionLimit && (mode || defaultMode(project))!=='chat'))
+}
 export function profileName(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,200}$/.test(value)
 }

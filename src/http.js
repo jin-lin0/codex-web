@@ -13,31 +13,34 @@ const assets = new Map([['/', ['index.html', 'text/html']]])
 for (const [type, files] of [
   ['text/css', ['styles.css', 'detail.css']],
   ['text/javascript', ['app.js', 'api.js', 'chat.js', 'composer.js', 'sidebar.js', 'projects.js',
-    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'history.js', 'choices.js', 'rules.js']],
+    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'history.js', 'choices.js', 'rules.js', 'attachments.js']],
   ['image/svg+xml', ['icon.svg', 'desk.svg']]
 ]) {
   for (const file of files) assets.set('/' + file, [file, type])
 }
 const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
-const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'approval', 'testBrowser', ...historyRoutes])
+const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'approval', 'testBrowser', ...historyRoutes])
 
 function json(res, value, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
   res.end(JSON.stringify(value))
 }
 
-async function readJson(req) {
+async function readJson(req, allowImages) {
   const chunks = []
   let length = 0
-  const max = 1024 * 1024
+  const max = (allowImages ? 12 : 1) * 1024 * 1024
   check(Number(req.headers['content-length'] ?? 0) <= max, '请求过大，无法加载完整内容。', 413)
   for await (const chunk of req) {
     length += chunk.length
     check(length <= max, '请求过大，无法加载完整内容。', 413)
     chunks.push(chunk)
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) }
+  let result
+  try { result = JSON.parse(Buffer.concat(chunks).toString('utf8')) }
   catch { throw new WebError('无效的请求。') }
+  check(length <= 1024*1024 || Array.isArray(result?.images), '请求过大，无法加载完整内容。', 413)
+  return result
 }
 
 export async function start({ port = 48621, env, choose, openEditor } = {}) {
@@ -83,7 +86,7 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
       check(req.headers['content-type']?.split(';')[0] === 'application/json', '需要 JSON 请求。', 415)
       const action = req.url.slice(5)
       check(routes.has(action), '不支持此操作。', 404)
-      const body = await readJson(req)
+      const body = await readJson(req, action==='ask' || action==='control')
       check(body && typeof body === 'object' && !Array.isArray(body))
       if (historyRoutes.has(action)) {
         return json(res,await desk.history(action,body,control.signal,id=>jobs.active(id)))
@@ -111,6 +114,7 @@ export async function start({ port = 48621, env, choose, openEditor } = {}) {
           fields(body, [])
           return json(res, await desk.projects())
         case 'workspace': return json(res, await desk.workspace(body,control.signal))
+        case 'projectFiles': return json(res, await desk.projectFiles(body,control.signal))
         case 'project':
           return json(res, await desk.selectProject(body, control.signal))
         case 'approval':

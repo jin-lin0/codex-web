@@ -109,7 +109,7 @@
           <form class="composer" id="composer">
             <div id="goalOptions" hidden>
               <b>本次目标</b>
-              <label>最多自动续做 <input type="number" id="goalLimit" min="1" max="100" required disabled value="12"> 次</label>
+              <label>最多自动续做 <input type="number" id="goalLimit" min="1" max="100" required disabled value="100"> 次</label>
             </div>
             <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
             <div id="imageTray" aria-label="待发送图片" hidden></div>
@@ -348,6 +348,13 @@
             </div>
             <p class="muted" id="sensitiveHint" hidden>重启本机服务后可设置敏感文件策略。</p>
             <label class="switch-row">允许子代理<input type="checkbox" role="switch" name="allowAgents"></label>
+            <div class="option-row">
+              <span>原生联网搜索</span>
+              <div class="segments" role="group" aria-label="原生联网搜索">
+                <label><input type="radio" name="webSearch" value="disabled" checked><span>关闭</span></label>
+                <label><input type="radio" name="webSearch" value="cli"><span>跟随 CLI</span></label>
+              </div>
+            </div>
             <label class="switch-row">允许 CLI 应用和插件<input type="checkbox" role="switch" name="disableApps" data-invert></label>
             <label class="switch-row">允许 CLI 配置的 MCP 服务<input type="checkbox" role="switch" name="disableMcp" data-invert></label>
           </fieldset>
@@ -375,6 +382,8 @@
           <label>初始约定<textarea name="initial" rows="3" maxlength="8000" placeholder="新线程的工作要求（可选）"></textarea></label>
           <details class="policy-more">
             <summary>高级选项<i data-icon="chevron"></i></summary>
+            <label class="switch-row">工具模式下的钩子跟随 CLI<input type="checkbox" role="switch" name="allowHooks" aria-describedby="hooksHint"></label>
+            <p class="muted" id="hooksHint">钩子可自动执行本机命令，仅在信任配置和项目时开启。</p>
             <div class="cols">
               <label title="0 表示回答结束后立即释放">进程保留时间（秒）<input name="keepAlive" type="number" min="0" max="600" required></label>
               <label>单条字符上限<input name="promptLimit" type="number" min="1000" max="256000" required></label>
@@ -510,9 +519,17 @@
           <p class="muted" id="defaultGoalHint">新建或从侧栏打开对话时，为下一条工具模式消息预选目标。发送前可关闭。</p>
           <div class="option-row" id="defaultLimitRow" hidden>
             <span><i data-icon="refresh"></i><label for="defaultGoalLimit">最多自动续做</label></span>
-            <div class="start-limit"><input type="number" id="defaultGoalLimit" value="12" min="1" max="100" required disabled aria-describedby="defaultLimitError">次</div>
+            <div class="start-limit"><input type="number" id="defaultGoalLimit" value="100" min="1" max="100" required disabled aria-describedby="defaultLimitError">次</div>
           </div>
           <p id="defaultLimitError" class="error" role="alert" hidden>请输入 1 到 100 之间的整数。</p>
+        </div>
+        <div class="row-group" id="taskOptions">
+          <div class="option-row">
+            <span><i data-icon="terminal"></i><label for="maxTasks">同时运行的任务上限</label></span>
+            <div class="start-limit"><input type="number" id="maxTasks" min="1" required disabled aria-describedby="taskHint">个</div>
+          </div>
+          <p class="muted" id="taskHint">本机所有配置和设备共用。调低上限不会中断已开始的任务。</p>
+          <p id="taskError" class="error" role="alert" hidden></p>
         </div>
         <div class="row-group">
           <div class="option-row"><span id="themeLabel"><i data-icon="sun"></i>外观</span>

@@ -218,7 +218,9 @@ function renderSession() {
   $('usageLabel').hidden=pending
   $('handoffPending').hidden=$('summaryShortcut').hidden=!pending
   $('sessionBar').classList.toggle('scheduled',pending)
-  $('usageLabel').title = '按 CLI 用量通知估算，终端操作和部分重试可能未计入。'
+  const context = stats?.contextWindow && stats.contextTokens!=null
+    ? '上下文 '+stats.contextTokens.toLocaleString()+' / '+stats.contextWindow.toLocaleString()+' tokens（最近一次用量 / CLI 报告的窗口）\n' : ''
+  $('usageLabel').title = context+'按 CLI 用量通知估算，终端操作和部分重试可能未计入。'
   $('handoff').hidden = !!job || !current.stored || !!current.readOnly || !!forceDue
   $('handoff').textContent = pending ? '撤销' : '交接到新线程'
   $('handoff').title = pending ? '撤销本次交接' : '下一条消息用摘要开启新线程'

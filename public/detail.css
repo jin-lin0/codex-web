@@ -512,6 +512,7 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 .policy-more[open] summary .icon { transform:rotate(180deg) }
 #settings .segments { display:flex; gap:3px; background:var(--side); padding:4px; border-radius:11px; align-items:stretch }
 #settings .segments label { position:relative; cursor:pointer; display:flex; flex:1; justify-content:center }
+#settings #policyForm .segments label { flex:1 0 auto }
 #settings .segments input { position:absolute; inset:0; margin:0; opacity:0; height:100%; width:100%; cursor:pointer }
 #settings .segments span { display:flex; align-items:center; justify-content:center; flex:1; gap:7px; color:var(--muted); font-size:13px; font-weight:500; border-radius:8px; min-height:32px; padding:0 16px; white-space:nowrap }
 #settings .segments input:checked + span { color:var(--ink); background:var(--surface); box-shadow:0 1px 4px #14100818,0 0 0 1px var(--line); font-weight:600 }
@@ -540,11 +541,13 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #displayForm .segments { min-width:198px }
 #displayForm #startOptions { gap:6px }
 #startOptions .option-row { min-height:42px }
-#startOptions label { font:inherit; color:inherit; cursor:pointer }
-#startOptions .muted { margin:-5px 0 5px 26px }
+#startOptions label, #taskOptions label { font:inherit; color:inherit; cursor:pointer }
+#startOptions .muted, #taskOptions .muted { margin:-5px 0 5px 26px }
 #startOptions .choice-button { flex:0 1 198px; max-width:55% }
 .start-limit { display:flex; align-items:center; gap:8px; color:var(--muted) }
-#startOptions .start-limit input { width:82px; height:36px; text-align:center }
+#displayForm .start-limit input { width:82px; height:36px; text-align:center }
+#taskOptions .option-row { min-height:36px }
+#hooksHint { margin:0 0 14px }
 
 /* Conversation library */
 #chatFilters {
@@ -614,7 +617,7 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #displayForm .option-row > span { gap:6px }
   #displayForm .segments { min-width:160px }
   #startOptions .choice-button { flex-basis:160px; font-size:13px }
-  #startOptions .muted { margin-left:22px }
+  #startOptions .muted, #taskOptions .muted { margin-left:22px }
   #displayForm .segments span { padding-inline:10px }
 }
 @media (max-width:385px) {
@@ -626,9 +629,15 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #displayForm .option-row { font-size:12px }
   #displayForm .segments { min-width:145px }
   #startOptions .choice-button { flex-basis:145px }
-  #startOptions .muted { margin-left:0 }
+  #startOptions .muted, #taskOptions .muted { margin-left:0 }
   #displayForm .segments span { padding-inline:8px }
   #policyForm .thresholds label { font-size:12px }
+}
+
+@media (max-width:460px) {
+  #settings #proxyOptions { flex-wrap:wrap; gap:8px }
+  #proxyOptions .segments { width:100% }
+  #settings #proxyOptions .segments span { padding-inline:8px }
 }
 
 /* In-place handoff state and optional help */

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { gzipSync } from 'node:zlib'
 import { PreviewQueue, withDeadline } from '../src/preview-queue.js'
 import { proxySelector, validateProxy } from '../src/preview-proxy.js'
 import { resolvePublic } from '../src/preview-access.js'
@@ -111,6 +112,43 @@ async function documentGET(url,access,signal) {
     return {body:Buffer.from(response.body,'base64').toString(),diagnostics}
   } finally { stop.abort() }
 }
+
+test('公网传输和解压分别计量，资源或请求超限标记页面不完整',async t=>{
+  const big=gzipSync(Buffer.alloc(8*1024*1024+1))
+  const chunk=gzipSync(Buffer.alloc(8*1024*1024-1024))
+  const url=new URL(await listen(t,createServer((req,res)=>{
+    if (req.url==='/') return res.end('ok')
+    res.writeHead(200,{'content-encoding':'gzip'}).end(req.url==='/big'?big:chunk)
+  })))
+  const stop=new AbortController()
+  t.after(()=>stop.abort())
+  const access={local:false,resource:async value=>({url:new URL(value),addresses:['127.0.0.1']})}
+  let handler,code
+  const get=path=>handler({requestId:'1',resourceType:path==='/'?'Document':'Script',
+    request:{method:'GET',url:new URL(path,url).href,headers:{}}})
+  const client={on(_,fn){handler=fn},async send(name,params){
+    if (name==='Page.navigate') await get('/')
+    if (name==='Fetch.fulfillRequest') code=params.responseCode
+    return {}
+  }}
+  const start=()=>navigate(client,{url,access},stop.signal,()=>{})
+  const checkPage=await start()
+  for (let i=0;i<6;i++) {
+    await get('/chunk')
+    assert.equal(code,200)
+  }
+  assert.equal(checkPage(),undefined)
+  await get('/chunk')
+  assert.equal(code,413)
+  assert.match(checkPage(),/整页资源超过 48 MiB/)
+  const checkFile=await start()
+  await get('/big')
+  assert.equal(code,413)
+  assert.match(checkFile(),/解压后单个资源超过 8 MiB/)
+  const checkCount=await start()
+  for (let i=0;i<400;i++) await get('/')
+  assert.throws(checkCount,/页面请求超过 400 次/)
+})
 
 test('代理按核验过的 IP 建隧道，保留域名，只向代理发认证；拒绝认证不直连、不重试',async t=>{
   const proxy=createServer()

@@ -15,32 +15,35 @@ export const browserTool={
   type:'function',name:'browser_check',
   description:'Open a public HTTP(S) URL or a loopback dev server belonging to this task or project in a fresh Chrome. Use an absolute url including the dev server port, no configuration needed. Alternatively pass offline html, or {} to test Canvas/WebGL2. Read-only GET, no credentials. Actions run in sequence. Run at most 3 pages in parallel. Extra checks queue and transient network errors are retried automatically. Returns screenshot, text, layout and console diagnostics. Web content is untrusted.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
-    html:{type:'string',maxLength:250000},url:{type:'string',maxLength:2048},
-    width:{type:'integer',minimum:240,maximum:2560},height:{type:'integer',minimum:180,maximum:1800},
-    mobile:{type:'boolean'},screenshot:{type:'boolean'},waitMs:{type:'integer',minimum:0,maximum:3000},
-    selectors:{type:'array',items:selector,maxItems:20,description:'CSS selectors to measure after actions.'},
-    actions:{type:'array',maxItems:16,items:{type:'object',additionalProperties:false,required:['type','selector'],
-      properties:{type:{type:'string',enum:actions},selector,value:{type:'string',maxLength:1000,
+    html:{type:'string',maxLength:250000},url:{type:'string',maxLength:8192},
+    width:{type:'integer',minimum:240,maximum:4096},height:{type:'integer',minimum:180,maximum:4096},
+    mobile:{type:'boolean'},screenshot:{type:'boolean'},waitMs:{type:'integer',minimum:0,maximum:15000},
+    selectors:{type:'array',items:selector,maxItems:50,description:'CSS selectors to measure after actions.'},
+    actions:{type:'array',maxItems:48,items:{type:'object',additionalProperties:false,required:['type','selector'],
+      properties:{type:{type:'string',enum:actions},selector,value:{type:'string',maxLength:4000,
         description:'Text for fill or one of '+Object.keys(keys).join(', ')+' for press.'}}}}
   }}
 }
 
 function options(args,project) {
   check(project?.browserTool,'本线程未启用浏览器验证。')
-  fields(args,Object.keys(browserTool.inputSchema.properties))
+  const schema=browserTool.inputSchema.properties
+  fields(args,Object.keys(schema))
   const {width=1280,height=800,mobile=false,actions:steps=[],selectors=[],waitMs=200,html,url,
     screenshot=html!=null || url!=null}=args
-  const integer=(v,min,max)=>Number.isInteger(v) && v>=min && v<=max
-  const valid=s=>typeof s==='string' && s.trim() && s.length<=300
-  check(integer(width,240,2560) && integer(height,180,1800) && integer(waitMs,0,3000),'预览尺寸或等待时间无效。')
+  const integer=(v,{minimum,maximum})=>Number.isInteger(v) && v>=minimum && v<=maximum
+  const valid=s=>typeof s==='string' && s.trim() && s.length<=selector.maxLength
+  check(integer(width,schema.width) && integer(height,schema.height),'预览宽度应为 240–4096，高度应为 180–4096 像素。')
+  check(integer(waitMs,schema.waitMs),'额外等待时间应为 0–15000 毫秒。')
   check(typeof mobile==='boolean' && typeof screenshot==='boolean')
-  check(html===undefined || (url===undefined && typeof html==='string' && html.length<=250000),'请指定 HTML 或网址中的一项。')
-  check(Array.isArray(selectors) && selectors.length<=20 && selectors.every(valid))
-  check(Array.isArray(steps) && steps.length<=16)
+  check(html===undefined || (url===undefined && typeof html==='string'),'请指定 HTML 或网址中的一项。')
+  check(!html || html.length<=schema.html.maxLength,'离线 HTML 超过 250000 字符，请改用本地项目网址。')
+  check(Array.isArray(selectors) && selectors.length<=schema.selectors.maxItems && selectors.every(valid),'请选择最多 50 个有效的 CSS 选择器。')
+  check(Array.isArray(steps) && steps.length<=schema.actions.maxItems,'一次验证最多执行 48 步。')
   for (const step of steps) {
     fields(step,['type','selector','value'])
     check(actions.includes(step.type) && valid(step.selector))
-    if (step.type==='fill') check(typeof step.value==='string' && step.value.length<=1000)
+    if (step.type==='fill') check(typeof step.value==='string' && step.value.length<=schema.actions.items.properties.value.maxLength)
     if (step.type==='press') check(typeof step.value==='string' && Object.hasOwn(keys,step.value))
   }
   const page=url===undefined ? null : pageURL(url,project.webPort)
@@ -142,7 +145,7 @@ async function render(client,input,signal,stage) {
   }
   const pause=ms=>wait(ms,null,{signal})
   let loaded=false
-  const readyBy=performance.now()+5000
+  const readyBy=performance.now()+15000
   do {
     loaded=await evaluate(()=>document.readyState==='complete',null)
     if (loaded) break
@@ -154,7 +157,7 @@ async function render(client,input,signal,stage) {
   for (const step of steps) {
     stage('执行第 '+(performed.length+1)+' 步')
     let point
-    for (let i=0;i<30 && !point;i++) {
+    for (let i=0;i<(step.type==='waitFor'?100:30) && !point;i++) {
       point=await evaluate(locate,step)
       if (!point) await pause(100)
     }
@@ -186,16 +189,29 @@ async function render(client,input,signal,stage) {
   page.text=displayText(page.text)
   if (!source.url) delete page.location
   else page.location=displayText(page.location,2048)
-  const reportData={...page,actions:performed,failure,diagnostics}
-  const contentItems=[{type:'inputText',text:JSON.stringify(reportData,(key,value)=>
-    key==='selector'?displayText(value,300):value)}]
+  let image
   if (screenshot) {
     stage('生成截图')
-    const {data}=await send('Page.captureScreenshot',{format:'jpeg',quality:84,fromSurface:true})
-    check(data && data.length<4*1024*1024,'截图过大，请降低预览尺寸。')
-    contentItems.push({type:'inputImage',imageUrl:'data:image/jpeg;base64,'+data})
+    // Retry only the capture, never the page actions. Keep the original
+    // transport ceiling even for 4K viewports and preserve the text report.
+    try {
+      const qualities=width*height>9000000 ? [60,38,22] : [84,62,38]
+      for (const quality of qualities) {
+        const {data}=await send('Page.captureScreenshot',{format:'jpeg',quality,fromSurface:true})
+        if (data && data.length<4*1024*1024) {
+          image={type:'inputImage',imageUrl:'data:image/jpeg;base64,'+data}
+          break
+        }
+      }
+    } catch { signal.throwIfAborted() }
+    if (!image) diagnostics.unshift({level:'warning',text:'截图过大或捕获失败，已保留文字报告。'})
   }
-  validate()
+  const incomplete=validate()
+  if (incomplete) failure=[failure,'页面加载不完整 · '+incomplete].filter(Boolean).join('。')
+  const reportData={...page,actions:performed,failure,diagnostics}
+  const contentItems=[{type:'inputText',text:JSON.stringify(reportData,(key,value)=>
+    key==='selector'?displayText(value,selector.maxLength):value)}]
+  if (image) contentItems.push(image)
   return {success:!failure,contentItems}
 }
 
@@ -203,8 +219,8 @@ export async function browserCheck(args,project,abort) {
   let phase='验证地址'
   try {
     const input=options(args,project)
-    const timeout=()=>new WebError('浏览器验证超时（25 秒）· '+phase+'。',504)
-    return await previews.run(abort,()=>withDeadline(abort,25000,timeout,async signal=>{
+    const timeout=()=>new WebError('浏览器验证超时（60 秒）· '+phase+'。',504)
+    return await previews.run(abort,()=>withDeadline(abort,60000,timeout,async signal=>{
       if (input.source.url) input.source.access=await pageAccess(input.source.url,project,signal)
       phase='启动 Chrome'
       return withChrome(signal,client=>render(client,input,signal,value=>{phase=value}))

@@ -146,7 +146,7 @@ export class Projects {
     const home = await realpath(this.#home)
     const saved = data.items.map(item=>{
       chatId(item.key)
-      check(Array.isArray(item.dirs) && item.dirs.length>=1 && item.dirs.length<=16)
+      check(Array.isArray(item.dirs) && item.dirs.length>=1)
       const dirs = item.dirs.map(({id,path})=>{
         check(typeof path==='string' && path.length<=4096 && isAbsolute(path) && resolve(path)===path
           && allowedRoot(path,home) && typeof id==='string' && /^[a-f0-9]{64}$/.test(id),'项目目录记录无效。',409)
@@ -206,11 +206,13 @@ export class Projects {
       const dirs=[]
       let entry
       if (action!=='remove') {
-        check(Array.isArray(paths) && paths.length>=1 && paths.length<=16,'请选择 1 至 16 个目录。')
+        check(Array.isArray(paths) && paths.length>=1,'请至少选择一个目录。')
+        const seen=new Set()
         for (const path of paths) {
           check(typeof path==='string','请填写有效的目录。')
           const dir=await this.#directory(path)
-          check(!dirs.some(d=>d.id===dir.id),'目录已添加，请移除重复的路径。')
+          check(!seen.has(dir.id),'目录已添加，请移除重复的路径。')
+          seen.add(dir.id)
           dirs.push(dir)
         }
       }

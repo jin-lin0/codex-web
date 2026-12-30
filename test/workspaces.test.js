@@ -29,6 +29,23 @@ async function ask(post,body) {
   return ready
 }
 
+test('超过十六个工作目录仍能保存、重启、引用文件并交给工具线程',async t=>{
+  const {app,home,api}=await setup(t)
+  const paths=Array.from({length:18},(_,n)=>join(home,'workspace-'+n))
+  await Promise.all(paths.map(path=>mkdir(path)))
+  await writeFile(join(paths.at(-1),'final.txt'),'fixture')
+  const saved=await api('workspace',{action:'save',version:'',paths})
+  await app.restart()
+  const next=await client(app)
+  assert.deepEqual((await next.api('projects')).workspaces[0].dirs,saved.dirs)
+  const body=question(saved.dirs)
+  const {projectId,additionalProjectIds}=body
+  const files=await next.api('projectFiles',{projectId,additionalProjectIds,query:'final.txt'})
+  assert.deepEqual(files.items,[{index:17,path:'final.txt'}])
+  const ready=await ask(next.post,body)
+  assert.equal(ready.project.extra.length,17)
+})
+
 test('保存的多目录项目跨重启恢复，已有对话沿用线程，项目内新对话相互独立',async t=>{
   const {app,home,paths,api,post}=await setup(t)
   const {version}=await api('projects')

@@ -21,7 +21,8 @@ export function chromePath() {
 function connection(child,signal) {
   const pending=new Map()
   const disconnected=new WebError('浏览器连接已关闭。')
-  let buffer='',counter=0,closed=false
+  const fragments=[]
+  let length=0,counter=0,closed=false
   const events=new Map()
   function close(reason) {
     closed=true
@@ -34,11 +35,16 @@ function connection(child,signal) {
   child.stdio[4].setEncoding('utf8')
   child.stdio[4].on('data',chunk=>{
     if (closed) return
-    const parts=(buffer+chunk).split('\0')
-    buffer=parts.pop()
-    if (buffer.length>16*1024*1024) return close(new WebError('浏览器返回的数据过大。'))
-    for (const raw of parts) {
-      if (!raw) continue
+    // A 4K screenshot arrives in many pipe reads. Scan each fragment once
+    // and join only when the CDP frame is complete.
+    const parts=chunk.split('\0')
+    for (const [index,part] of parts.entries()) {
+      length+=part.length
+      if (length>16*1024*1024) return close(new WebError('浏览器返回的数据过大。'))
+      if (part) fragments.push(part)
+      if (index===parts.length-1 || !length) continue
+      const raw=fragments.join('')
+      fragments.length=length=0
       try {
         const message=JSON.parse(raw)
         const request=pending.get(message.id)
@@ -49,7 +55,7 @@ function connection(child,signal) {
         } else if (message.sessionId===client.sessionId) {
           events.get(message.method)?.(message.params)
         }
-      } catch { close(disconnected) }
+      } catch { return close(disconnected) }
     }
   })
   child.once('exit',()=>close(disconnected))

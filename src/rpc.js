@@ -231,8 +231,11 @@ export class CodexRpc {
     check(profileName(profile))
     this.#disableMcp = policy.disableMcp
     // Profile-local credentials are loaded by Codex after codex-profile selects CODEX_HOME.
-    const args = ['cli', profile, 'app-server', '--stdio',
-      '--disable', 'hooks', '-c', 'web_search="disabled"']
+    const args = ['cli', profile, 'app-server', '--stdio']
+    // Only interactive tool threads may inherit these capabilities. Never
+    // enable them implicitly for history, settings, summaries or text chat.
+    if (!project || !policy.allowHooks) args.push('--disable', 'hooks')
+    if (!project || policy.webSearch!=='cli') args.push('-c', 'web_search="disabled"')
     if (!project || !policy.allowAgents) args.push('--disable', 'multi_agent', '--disable', 'multi_agent_v2')
     if (policy.disableApps) args.push('--disable', 'apps', '--disable', 'plugins')
     if (this.#disableMcp) args.push('--disable', 'skill_mcp_dependency_install')

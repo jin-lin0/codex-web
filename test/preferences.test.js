@@ -15,7 +15,7 @@ test('默认跟随项目，不读取无效的权限、目标开关或续做次�
   for (const data of [null,'{',JSON.stringify({mode:['enhanced'],goal:'true',limit:101}),
     JSON.stringify({mode:'constructor',goal:1,limit:1.2})]) {
     values.set('new-chat',data)
-    assert.deepEqual(startPreferences(),{mode:'auto',goal:false,limit:12})
+    assert.deepEqual(startPreferences(),{mode:'auto',goal:false,limit:100})
     assert.equal(beginTurn(newChat(),'问题').request.mode,'chat')
     assert.equal(beginTurn(newChat('demo',{id:'project'}),'问题').request.mode,'workspace')
   }

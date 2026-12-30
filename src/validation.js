@@ -94,9 +94,9 @@ export function validateProjectIds(input) {
   }
   const ids = input.additionalProjectIds
   if (ids !== undefined) {
-    check(input.projectId && Array.isArray(ids) && ids.length <= 15
+    check(input.projectId && Array.isArray(ids)
       && ids.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id))
-      && new Set([input.projectId, ...ids]).size === ids.length + 1, '附加目录无效或重复，最多选择 16 个工作目录。')
+      && new Set([input.projectId, ...ids]).size === ids.length + 1, '附加目录无效或重复。')
   }
 }
 

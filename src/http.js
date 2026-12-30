@@ -10,7 +10,7 @@ import { browserCheck } from './browser.js'
 import { check, WebError, publicError, fields, chatId } from './validation.js'
 
 const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
-const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'reveal', 'approval', 'testBrowser', ...historyRoutes])
+const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'taskSettings', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'reveal', 'approval', 'testBrowser', ...historyRoutes])
 
 function json(res, value, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -39,6 +39,8 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
   const cwd = await mkdtemp(join(tmpdir(), 'codex-web-'))
   const desk = new Desk({cwd, env, choose, openEditor, openFinder,webPort:()=>server.address()?.port})
   const jobs = new Jobs(desk)
+  // Keep the default if preferences are inaccessible. The panel reports read errors.
+  await desk.taskSettings({}).catch(()=>{})
   const shutdown=new AbortController()
   const checks=new Set()
   const server = createServer(async (req, res) => {
@@ -101,6 +103,7 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
         case 'detail': return json(res,desk.details.read(body))
         case 'summary': return json(res,await desk.summary(body))
         case 'policy': return json(res,await desk.policy(body))
+        case 'taskSettings': return json(res,await desk.taskSettings(body))
         case 'control': return json(res,await jobs.control(body))
         case 'running': return json(res,jobs.list(body))
         case 'watch':

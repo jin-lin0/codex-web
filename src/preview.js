@@ -10,21 +10,32 @@ import { previewAgents } from './preview-proxy.js'
 import { withDeadline } from './preview-queue.js'
 
 const formats=new Map([['gzip',promisify(gunzip)],['br',promisify(brotliDecompress)],['deflate',promisify(inflate)]])
-const limit=8*1024*1024
+const MiB=1024*1024
+// Only an ownership-checked loopback page receives the larger build budget.
+// Browser network permissions, outgoing headers and model payloads are separate.
+const projectBudget={resource:64,page:256,requests:2400}
+const publicBudget={resource:8,page:48,requests:400}
 const redirects=new Set([301,302,303,307,308])
 
-function charge(quota,bytes) {
-  quota.bytes+=bytes
-  check(quota.bytes<=48*1024*1024,'页面资源过大。')
+function withinLimit(ok,message) {
+  if (!ok) throw new WebError(message,413,'previewLimit')
+}
+
+function charge(quota,kind,bytes) {
+  quota[kind]+=bytes
+  withinLimit(quota[kind]<=quota.budget.page*MiB,'整页资源超过 '+quota.budget.page+' MiB（'+
+    (kind==='wire'?'传输':'解压后')+'）。')
 }
 
 async function readResponse(res,quota) {
+  const limit=quota.budget.resource*MiB
+  const oversized='单个资源超过 '+quota.budget.resource+' MiB。'
   const chunks=[]
   let size=0
   for await (const chunk of res) {
-    charge(quota,chunk.length)
+    charge(quota,'wire',chunk.length)
     size+=chunk.length
-    check(size<=limit,'资源过大。')
+    withinLimit(size<=limit,oversized)
     chunks.push(chunk)
   }
   let body=Buffer.concat(chunks)
@@ -32,9 +43,14 @@ async function readResponse(res,quota) {
   if (encoding && encoding!=='identity') {
     const decode=formats.get(encoding)
     check(decode,'不支持的响应压缩格式。')
-    body=await decode(body,{maxOutputLength:limit})
-    charge(quota,body.length)
+    try { body=await decode(body,{maxOutputLength:limit}) }
+    catch (error) {
+      if (error.code==='ERR_BUFFER_TOO_LARGE') throw new WebError('解压后'+oversized,413,'previewLimit')
+      throw error
+    }
   }
+  // Compressed bytes and decoded bytes each have their own page ceiling.
+  charge(quota,'decoded',body.length)
   const headers=[]
   for (const name of ['content-security-policy','access-control-allow-origin','cross-origin-resource-policy','x-content-type-options']) {
     if (res.headers[name]) headers.push({name,value:res.headers[name]})
@@ -119,13 +135,14 @@ async function readPage(request,resourceType,signal,quota,access,report) {
     let result
     try {
       const input={headers:request.headers,resourceType}
-      result=await withDeadline(signal,7000,timeout,child=>fetchResource(input,resource,address,child,quota,proxy))
+      result=await withDeadline(signal,15000,timeout,child=>fetchResource(input,resource,address,child,quota,proxy))
     } catch (error) {
       signal.throwIfAborted()
+      if (error.code==='previewLimit') throw error
       const reason=networkMessage(error)
       const retry=transient.has(error.code) || transientStatus.has(error.httpStatus)
       const delay=Math.max(200*2**(attempt-1),retryDelay(error.retryAfter))
-      if (!retry || attempt>=limit || delay>2000 || quota.retries>=12 || quota.requests>=400) {
+      if (!retry || attempt>=limit || delay>2000 || quota.retries>=12 || quota.requests>=quota.budget.requests) {
         throw new WebError(label+' · 已尝试 '+attempt+' 次 · '+reason)
       }
       quota.retries++
@@ -162,14 +179,16 @@ function csp(access) {
 export async function navigate(client,source,signal,report) {
   const {send,on}=client
   const {html,url,access}=source
-  const quota={bytes:0,requests:0,redirects:0,retries:0,agent:previewAgents(signal)}
+  const budget=access?.local ? projectBudget : publicBudget
+  const quota={budget,wire:0,decoded:0,requests:0,redirects:0,retries:0,agent:previewAgents(signal)}
   const entry=url?.href || 'https://preview.invalid/'
   const policy=csp(access)
-  let failure
+  let failure,incomplete
   async function respond({requestId,request,resourceType}) {
     let response
     try {
-      check(++quota.requests<=400 && request.method==='GET')
+      withinLimit(++quota.requests<=budget.requests,'页面请求超过 '+budget.requests+' 次。')
+      check(request.method==='GET','浏览器验证仅允许 GET 请求。')
       if (url) response=await readPage(request,resourceType,signal,quota,access,report)
       else {
         check(request.url===entry && resourceType==='Document')
@@ -184,7 +203,9 @@ export async function navigate(client,source,signal,report) {
       if (signal.aborted) return
       if (resourceType==='Document') failure=networkMessage(error)
       else report('warning',resourceType+' · '+networkMessage(error))
-      response={code:403,body:Buffer.alloc(0),mime:'text/plain'}
+      const limited=error.code==='previewLimit'
+      if (limited) incomplete ??= resourceType+' · '+error.message
+      response={code:limited?413:403,body:Buffer.alloc(0),mime:'text/plain'}
     }
     await send('Fetch.fulfillRequest',{requestId,responseCode:response.code,
       responseHeaders:[...(response.headers||[]),{name:'Content-Type',value:response.mime},{name:'Content-Security-Policy',value:policy},
@@ -195,5 +216,8 @@ export async function navigate(client,source,signal,report) {
   await send('Fetch.enable',{patterns:[{urlPattern:'*'}]})
   const result=await send('Page.navigate',{url:entry})
   check(!result.errorText && !failure,failure || '浏览器未能打开页面。')
-  return ()=>check(!failure,failure)
+  return ()=>{
+    check(!failure,failure)
+    return incomplete
+  }
 }

@@ -10,7 +10,13 @@ const actions = { read: '读取文件', listFiles: '浏览目录', search: '搜�
 function browserFailure(item) {
   const text=item.contentItems?.find(part=>part.type==='inputText')?.text
   if (!text) return '未收到结果'
-  if (text.startsWith('{')) return '页面操作失败'
+  if (text.startsWith('{')) {
+    try {
+      if (JSON.parse(text).failure?.includes('页面加载不完整')) return '资源超限'
+    } catch {}
+    return '页面操作失败'
+  }
+  if (text.includes('MiB') || text.includes('页面请求超过')) return '资源超限'
   if (text.includes('排队超时')) return '排队超时'
   if (text.includes('已停止')) return '已停止'
   if (text.includes('DNS')) return 'DNS 解析失败'

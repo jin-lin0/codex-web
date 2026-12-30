@@ -150,7 +150,7 @@ export class Jobs {
     validateChat(body,256000)
     check(profileName(body.profile))
     check(!this.#active.has(body.id),'此对话已有进行中的任务，请刷新查看。',409,'running')
-    check(this.#active.size < 6,'同时进行的对话过多，请稍后重试。',429)
+    check(this.#active.size < this.desk.maxTasks,'已达到本机同时运行的任务上限（'+this.desk.maxTasks+' 个），可在偏好设置中调整。',429)
     const job = new Job(body)
     job.since = Date.now()
     const done = Promise.withResolvers()

@@ -28,12 +28,15 @@ export function strength(select, value) {
 let pageScope
 export function optionScope() { return pageScope ?? (pref.get('option-scope') === 'chat' ? 'chat' : 'profile') }
 
-function setupDisplayPanel(startChanged) {
+function setupDisplayPanel(startChanged,lock) {
   const form=$('displayForm')
   const status=$('displayStatus')
   const scope=form.elements.modelScope
   const save=$('saveDisplay')
   const mode=$('defaultMode'), goal=$('defaultGoal'), limit=$('defaultGoalLimit')
+  const tasks=$('maxTasks'), taskError=$('taskError')
+  let maxTasks, loadingTasks
+  const tasksChanged=()=>!tasks.disabled && tasks.valueAsNumber!==maxTasks
   const modeHints={
     auto:'有项目时使用工作区模式，未选项目时仅聊天。',
     chat:'不使用工具。切换到工具模式后才可开启目标。',
@@ -55,13 +58,13 @@ function setupDisplayPanel(startChanged) {
     const start=startPreferences()
     $('defaultModeHint').textContent=modeHints[mode.value]
     limit.disabled=$('defaultLimitRow').hidden=!goal.checked
-    const dirty=scope.value!==optionScope() || form.elements.themeChoice.value!==(pref.get('theme') || 'system')
+    const dirty=tasksChanged() || scope.value!==optionScope() || form.elements.themeChoice.value!==(pref.get('theme') || 'system')
       || Object.entries(values()).some(([key,value])=>saved[key]!==value)
       || Object.entries(startValues(start)).some(([key,value])=>start[key]!==value)
     $('openDisplay').classList.toggle('dirty',dirty)
     const invalid=goal.checked && !limit.validity.valid
     $('defaultLimitError').hidden=!invalid
-    save.disabled=!dirty || invalid
+    save.disabled=!dirty || invalid || !tasks.validity.valid
     status.textContent=''
   }
   function choose(value) {
@@ -70,11 +73,29 @@ function setupDisplayPanel(startChanged) {
   }
   form.onchange=changed
   limit.oninput=changed
+  tasks.oninput=()=>{
+    taskError.hidden=tasks.validity.valid
+    taskError.textContent=tasks.validity.valid?'':'请输入正整数。'
+    changed()
+  }
   $('expandDetails').onclick=()=>choose('open')
   $('foldDetails').onclick=()=>choose('closed')
-  form.onsubmit=event=>{
+  form.onsubmit=async event=>{
     event.preventDefault()
     if (save.disabled) return
+    if (tasksChanged()) {
+      lock(true)
+      try {
+        const result=await api('taskSettings',{maxTasks:tasks.valueAsNumber,previous:maxTasks})
+        maxTasks=result.maxTasks
+        taskError.hidden=true
+      } catch (e) {
+        taskError.textContent=e.message
+        taskError.hidden=false
+        tasks.focus()
+        return
+      } finally { lock(false) }
+    }
     setTheme(form.elements.themeChoice.value)
     pref.set('option-scope',scope.value)
     pageScope=pref.get('option-scope')===scope.value ? undefined : scope.value
@@ -87,6 +108,19 @@ function setupDisplayPanel(startChanged) {
     status.textContent=stored?'已保存':'仅在当前页面生效'
   }
   return ()=>{
+    loadingTasks?.abort()
+    const request=loadingTasks=new AbortController()
+    tasks.disabled=taskError.hidden=true
+    tasks.value=''
+    api('taskSettings',{},request.signal).then(result=>{
+      if (request.signal.aborted) return
+      tasks.value=maxTasks=result.maxTasks
+      tasks.disabled=false
+    }).catch(e=>{
+      if (request.signal.aborted) return
+      taskError.textContent=e.message
+      taskError.hidden=false
+    })
     const start=startPreferences()
     mode.value=start.mode
     syncChoice(mode)
@@ -421,7 +455,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
   const orientation=()=>navigation.setAttribute('aria-orientation',narrow.matches?'horizontal':'vertical')
   narrow.addEventListener('change',orientation)
   orientation()
-  const display=setupDisplayPanel(startChanged)
+  const display=setupDisplayPanel(startChanged,lock)
   const summary=setupSummaryPanel(lock)
   const history=setupHistoryPanel(lock,historyActions)
   const strategy=setupPolicyPanel(lock,(profile,policy)=>{ if (profile===active) reloadDefaults(policy) })
@@ -442,7 +476,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
     const account=tab===$('openAccount')
     const policy=tab===$('openPolicy')
     $('settingsTitle').textContent=account&&creating?'新建配置':tab.textContent.trim()
-    $('settingsScope').textContent=tab===$('openDisplay') || tab===$('openTemplates') ? '此浏览器' : tab===$('openSummary')?'所有配置':''
+    $('settingsScope').textContent=tab===$('openTemplates') ? '此浏览器' : tab===$('openSummary')?'所有配置':''
     reload.hidden=!account || creating
     if (account || policy) {
       const scroll=$(policy?'policyScroll':'configScroll')

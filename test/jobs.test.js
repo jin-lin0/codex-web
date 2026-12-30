@@ -31,6 +31,51 @@ async function setup(t,options={}) {
   return {app,post,api,body,key,job,home,index,send}
 }
 
+test('并发任务共享本机设置，重启生效，调低时已接收的任务不中断',async t=>{
+  const {app,api,post,body}=await setup(t)
+  assert.deepEqual(await api('taskSettings'),{maxTasks:6})
+  for (const maxTasks of [0,-1,1.5,'8']) {
+    assert.equal((await post('taskSettings',{maxTasks,previous:6})).status,400)
+  }
+  await api('taskSettings',{maxTasks:1,previous:6})
+  assert.equal((await post('taskSettings',{maxTasks:3,previous:6})).status,409)
+  await app.restart()
+  const next=await client(app)
+  const other={...body,id:randomUUID(),runId:randomUUID(),profile:'ocean'}
+  const first=await next.post('ask',body)
+  assert.equal((await next.post('ask',other)).status,429)
+  await next.api('taskSettings',{maxTasks:8,previous:1})
+  const second=await next.post('ask',other)
+  assert.equal(second.status,200)
+  await next.api('taskSettings',{maxTasks:1,previous:8})
+  assert.equal((await next.post('ask',{...body,id:randomUUID()})).status,429)
+  for (const stream of [first,second]) {
+    const end=(await Array.fromAsync(readEvents(stream.body))).at(-1)
+    assert.equal(end.type,'done')
+    assert.equal(end.interrupted,false)
+  }
+})
+
+test('原生联网搜索默认关闭，工具模式可跟随 CLI，仅聊天不继承',async t=>{
+  const {app,api,post,send,home}=await setup(t)
+  const file=join(home,'config.toml')
+  const config='web_search = "live"\n'+await readFile(file,'utf8')
+  await writeFile(file,config)
+  const profile='demo'
+  const {policy,version}=await api('policy',{profile})
+  assert.equal(policy.webSearch,'disabled')
+  assert.equal(policy.allowHooks,false)
+  assert.equal((await post('policy',{profile,version,policy:{...policy,webSearch:'unknown'}})).status,400)
+  await send('搜索策略一')
+  assert.ok(!app.requests.at(-1).tools.includes('web_search'))
+  await api('policy',{profile,version,policy:{...policy,webSearch:'cli'}})
+  await send('搜索策略二')
+  assert.ok(app.requests.at(-1).tools.includes('web_search'))
+  await send('仅聊天',{mode:'chat'})
+  assert.ok(!app.requests.at(-1).tools.includes('web_search'))
+  assert.equal(await readFile(file,'utf8'),config)
+})
+
 test('首轮原生中断前已经建立索引，继续时仍为同一线程',async t=>{
   const {api,post,body,job,index,send,key} = await setup(t)
   const stream = await post('ask',body)

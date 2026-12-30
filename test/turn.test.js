@@ -22,6 +22,25 @@ function turn(calls=98) {
   return {session,events,requests,controller,ids,emit,start,output,complete,result}
 }
 
+test('上下文使用最近一次用量和 CLI 实际报告的窗口，不使用累计用量或固定窗口',async()=>{
+  const {session,emit,complete,result}=turn(0)
+  const usage=(last,window)=>emit('thread/tokenUsage/updated',{tokenUsage:{
+    last:{totalTokens:last},total:{totalTokens:600000},modelContextWindow:window}})
+  usage(129201,258400)
+  assert.equal(session.stats.context,51)
+  assert.equal(session.stats.contextTokens,129201)
+  assert.equal(session.stats.contextWindow,258400)
+  usage(120,undefined)
+  assert.equal(session.stats.context,undefined)
+  assert.equal(session.stats.contextWindow,undefined)
+  usage(256000,128000)
+  emit('item/completed',{item:{type:'agentMessage',id:'answer',text:'完成。'}})
+  complete('completed')
+  await result
+  assert.equal(session.stats.context,100)
+  assert.equal(session.stats.contextWindow,128000)
+})
+
 test('已输出本地地址的多个预览服务不阻塞强制交接，仍需等待浏览器、写入和审批',async()=>{
   const {session,requests,events,ids,emit,start,output,complete,result}=turn()
   start('vite','ls -d node_modules; pnpm preview --host 127.0.0.1 --port 4308')

@@ -20,6 +20,8 @@ function defaults(profile) {
     disableApps: false,
     disableMcp: false,
     allowAgents: false,
+    webSearch: "disabled",
+    allowHooks: false,
     keepAlive: 0,
     promptLimit: 64000,
     background: true,
@@ -39,6 +41,7 @@ function validate(profile, input) {
       check(Number.isSafeInteger(policy[key]), "请输入整数。");
   }
   const { prepare, force, initial, keepAlive, promptLimit } = policy;
+  check(["disabled","cli"].includes(policy.webSearch), "请选择有效的联网搜索策略。");
   check(["deny","ask"].includes(policy.sensitiveFiles), "请选择有效的敏感文件策略。");
   validateProxy(policy);
   check(

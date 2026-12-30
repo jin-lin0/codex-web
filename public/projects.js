@@ -43,7 +43,7 @@ export function setupProjects({select,create,refresh,confirmAction,toast}) {
   function update() {
     const dirs = fields()
     apply.disabled = !!request || dirs.some(field => !field.value.trim())
-    $('addDir').disabled = !!request || dirs.length >= 16
+    $('addDir').disabled = !!request
     for (const [i,field] of dirs.entries()) {
       const heading = field.parentElement.previousElementSibling
       const value = field.value.trim()

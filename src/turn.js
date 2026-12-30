@@ -117,8 +117,14 @@ function executeTurn(session, prompt, options, emit, started, browser) {
           stats.totalTokens += delta
         }
       }
-      if (Number.isSafeInteger(last) && usage?.modelContextWindow > 0) {
-        stats.context = Math.min(100,Math.ceil(last / usage.modelContextWindow * 100))
+      if (Number.isSafeInteger(last) && last>=0 && Number.isSafeInteger(usage.modelContextWindow) && usage.modelContextWindow>0) {
+        stats.contextTokens = last
+        stats.contextWindow = usage.modelContextWindow
+        stats.context = Math.min(100,Math.ceil(last / stats.contextWindow * 100))
+      } else if (usage) {
+        delete stats.contextTokens
+        delete stats.contextWindow
+        delete stats.context
       }
       emit({type:'usage',stats:{...stats}})
       if (policy.auto && !notified && stats.calls >= policy.prepare) {

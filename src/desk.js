@@ -8,7 +8,8 @@ import { confirmedUrl, previewModels, checkImageModel } from './models.js'
 import { saveSummarySettings, summarySettings, summarize } from './summary.js'
 import { readPolicy, savePolicy, shouldRotate } from './policy.js'
 import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
-import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, saveChanges, supplements } from './threads.js'
+import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, saveChanges, supplements, readLocal, writeLocal } from './threads.js'
+import { settingsFile } from './settings-file.js'
 import { FileChanges } from './changes.js'
 import { conversationRoute, History, readNative, textHistory, priorMessages } from './history.js'
 import { Details } from './details.js'
@@ -18,7 +19,7 @@ import { showInFinder } from './finder.js'
 import { defaultMode, providerNote, relayHandoff, isElevatedMode, permissionModes } from '../public/rules.js'
 import { check, fields, chatId, profileName, settingsChanges, validateChat, validateProjectIds, WebError, publicError } from './validation.js'
 
-const maxLive = 6
+const defaultMaxTasks = 6
 const idleMs = 20 * 60 * 1000
 const routeNotice = '配置、项目、服务商、地址或 API Key 已改变。为保护历史消息，请新建对话。'
 
@@ -35,6 +36,8 @@ export class Desk {
   #summaries = new Map()
   #stopped = false
   #savingSummary = false
+  #savingTasks = false
+  #maxTasks = defaultMaxTasks
 
   constructor(options) {
     this.#options = { ...options, env: cliEnvironment(options.env) }
@@ -42,6 +45,37 @@ export class Desk {
   }
 
   projects() { return this.#projects.list() }
+
+  get maxTasks() { return this.#maxTasks }
+
+  async taskSettings(body) {
+    fields(body,['maxTasks','previous'])
+    const save=Object.hasOwn(body,'maxTasks')
+    check(!this.#savingTasks,'正在保存任务设置。',409)
+    this.#savingTasks=true
+    try {
+      const file=await settingsFile(this.#options.env.HOME,'tasks.json',save)
+      const current=(file && (await readLocal(file))?.maxTasks) ?? defaultMaxTasks
+      const maxTasks=save ? body.maxTasks : current
+      check(Number.isSafeInteger(maxTasks) && maxTasks>0,'同时运行的任务数须为正整数。')
+      if (save) {
+        check(body.previous===current,'任务设置已更新，请重新打开设置后再保存。',409)
+        await writeLocal(file,{maxTasks})
+      }
+      this.#maxTasks=maxTasks
+      this.#trimIdle()
+      return {maxTasks}
+    } finally { this.#savingTasks=false }
+  }
+
+  // Jobs owns admission. A lower limit must not interrupt an admitted
+  // goal, even when its next turn needs a fresh CLI process.
+  #trimIdle(reserve=0) {
+    const excess=this.#sessions.size+reserve-this.#maxTasks
+    if (excess<=0) return
+    const idle=[...this.#sessions].filter(([,s])=>!s.busy).sort((a,b)=>a[1].last-b[1].last)
+    for (const [id] of idle.slice(0,excess)) this.forget(id)
+  }
 
   projectFiles(body, signal) { return this.#projects.files(body,signal) }
 
@@ -351,11 +385,7 @@ export class Desk {
     }
     const fresh = !session
     if (fresh) {
-      if (this.#sessions.size >= maxLive) {
-        const idle = [...this.#sessions].filter(([,s]) => !s.busy).sort((a, b) => a[1].last - b[1].last)
-        check(idle.length, '同时进行的对话过多，请稍后重试。', 429)
-        this.forget(idle[0][0])
-      }
+      this.#trimIdle(1)
       session = { rpc: new CodexRpc(profile, this.#options, project, true,policy), policy,policyVersion,projectId, additional, project, profile,
         stamp, revision, mode, projectRef:workspace?.ref ?? null, confirmedRoute }
       this.#sessions.set(id, session)
@@ -533,6 +563,7 @@ export class Desk {
         session.busy = false
         session.timer = setTimeout(stop, project ? policy.keepAlive*1000 : idleMs).unref()
         rpc.onClose = stop
+        this.#trimIdle()
       }
       emit({ type: 'done', usage, stats, continueTask:session.continueTask,interrupted:session.interrupted,revision: session.revision, stored, native:!!session.record?.threadId })
     } catch (error) {

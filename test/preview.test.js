@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { link, mkdir, readdir, realpath, rename, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import { readEvents } from '../public/api.js'
 import { fixture, client, toolAction } from './fixture.js'
@@ -13,6 +14,47 @@ import { chromePath } from '../src/chrome.js'
 import { browserCheck } from '../src/browser.js'
 
 const chromium={skip:!chromePath() && '需要安装 Chrome 或设置 CHROME_PATH',timeout:45000}
+
+test('已核实的本地项目可加载解压后超过 8 MiB 的脚本，返回报告不含请求凭证',chromium,async t=>{
+  const bundle=gzipSync(Buffer.from('document.body.innerText="loaded"'.padEnd(8*1024*1024+1)))
+  const headers=[]
+  const server=createServer((req,res)=>{
+    headers.push(req.headers)
+    if (req.url==='/bundle.js') {
+      return res.writeHead(200,{'content-type':'text/javascript','content-encoding':'gzip'}).end(bundle)
+    }
+    res.writeHead(200,{'content-type':'text/html','set-cookie':'session=private-cookie'})
+      .end('<!doctype html><link rel="icon" href="data:,"><body>pending<script src="/bundle.js"></script>')
+  })
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(()=>new Promise(resolve=>server.close(resolve)))
+  const url='http://127.0.0.1:'+server.address().port+'/'
+  const result=await browserCheck({url,screenshot:false},{browserTool:true,cliPid:process.pid},new AbortController().signal)
+  assert.equal(result.success,true)
+  assert.equal(JSON.parse(result.contentItems[0].text).text,'loaded')
+  assert.ok(headers.every(h=>!h.cookie && !h.authorization))
+  assert.doesNotMatch(JSON.stringify(result),/private-cookie/)
+})
+
+test('4K 高细节画面自动降低截图质量并保留布局，页面操作只执行一次',chromium,async()=>{
+  const html=`<!doctype html><style>*{margin:0}</style><button onclick="this.innerText=+this.innerText+1">0</button>
+    <canvas width="3840" height="2100"></canvas><script>
+    const c=document.querySelector("canvas").getContext("2d"), data=c.createImageData(3840,2100)
+    let x=123
+    const a=new Uint32Array(data.data.buffer)
+    for(let i=0;i<a.length;i++){x^=x<<13;x^=x>>>17;x^=x<<5; a[i]=x|0xff000000}
+    c.putImageData(data,0,0)</script>`
+  const result=await browserCheck({html,width:3840,height:2160,actions:[{type:'click',selector:'button'}],
+    selectors:Array(21).fill('canvas')},{browserTool:true},new AbortController().signal)
+  assert.ok(result.success,result.contentItems[0].text)
+  const report=JSON.parse(result.contentItems[0].text)
+  assert.deepEqual(report.viewport,[3840,2160])
+  assert.equal(report.elements.length,21)
+  assert.equal(report.text.trim(),'1')
+  const image=result.contentItems[1].imageUrl
+  assert.ok(image.startsWith('data:image/jpeg;base64,') && image.split(',')[1].length<4*1024*1024)
+})
 
 test('同一批六个真实浏览器验证在三个空位上排队完成',chromium,async()=>{
   const stop=new AbortController()
@@ -160,8 +202,8 @@ test('移除手填站点后兼容旧策略，阻止不相关服务、敏感路�
   assert.equal(Object.hasOwn(policy,'browserOrigin'),false)
   assert.equal((await post('policy',{profile,version,policy:{...policy,browserOrigin:app.url}})).status,400)
   assert.equal((await post('testBrowser',{url:app.url})).status,400)
-  for (const args of [{url:app.address},{width:4000},{method:'Page.navigate'},{html:'x',url:origin},
-    {actions:[{type:'eval',selector:'body'}]},{actions:[{type:'fill',selector:'input',value:'a'.repeat(1001)}]}]) {
+  for (const args of [{url:app.address},{width:4097},{height:4097},{waitMs:15001},{method:'Page.navigate'},{html:'x',url:origin},
+    {html:'a'.repeat(250001)},{actions:[{type:'eval',selector:'body'}]},{actions:[{type:'fill',selector:'input',value:'a'.repeat(4001)}]}]) {
     assert.equal((await browserCheck(args,{browserTool:true},new AbortController().signal)).success,false)
   }
 })

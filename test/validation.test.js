@@ -42,6 +42,8 @@ test('原始 CLI 失败内容不会返回网页', () => {
 
 test('单会话调用上限仅提取次数，不能把其他额度、鉴权或参数错误当成交接信号',()=>{
   const text='本会话累计调用已达 100 次上限，请新开会话继续（private-test-detail）'
+  const rounds='当前会话已达到 80 轮上限，请新开会话继续（private-test-detail）'
+  assert.deepEqual(relayHandoff(turnError({message:rounds})),{sessionLimit:80})
   const message=JSON.stringify({status:400,error:{code:'invalid_request_error',message:text}})
   for (const error of [{message,codexErrorInfo:'other'},{message:text,codexErrorInfo:'badRequest'},
     {message,codexErrorInfo:{httpConnectionFailed:{httpStatusCode:400}}}]) {
@@ -51,6 +53,8 @@ test('单会话调用上限仅提取次数，不能把其他额度、鉴权或�
     assert.doesNotMatch(publicError(failure),/private-test-detail|图片/)
   }
   for (const error of [{message:'今日累计调用已达 100 次上限'},{message:'账户可用额度不足'},{message:'{'+text},
+    {message:'当前账户已达 100 轮上限'},{message:'今日已达 100 轮上限'},{message:'当前会话已达 0 轮上限'},
+    {message:rounds,codexErrorInfo:'rateLimitExceeded'},{message:JSON.stringify({status:429,error:{message:rounds}})},
     {message,codexErrorInfo:'rateLimitExceeded'},{message,codexErrorInfo:'unauthorized'},
     {message:JSON.stringify({status:429,error:{message:text}})},
     {message:JSON.stringify({error:{code:'insufficient_quota',message:text}})},

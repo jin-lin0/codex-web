@@ -70,6 +70,25 @@ test('构建、测试和后续有其他操作的命令即使打印本机网址�
   await result
 })
 
+test('第 99 次调用仍在等待前台测试，服务商确认已达 100 轮上限后交接',async()=>{
+  const {session,requests,start,emit,complete,result}=turn(98)
+  start('tests','pnpm test')
+  emit('item/completed',{item:{type:'agentMessage',id:'progress',phase:'commentary',text:'检查结束后单独复跑。'}})
+  for (const calls of [99,100]) {
+    emit('thread/tokenUsage/updated',{tokenUsage:{}})
+    await settle()
+    assert.equal(session.stats.calls,calls)
+  }
+  assert.deepEqual(requests,['turn/start'])
+  const error={codexErrorInfo:'other',message:'当前会话已达 100 轮上限，请新开会话继续'}
+  emit('error',{willRetry:false,error})
+  assert.ok(!session.forced)
+  complete('failed',error)
+  await result
+  assert.equal(session.forced,true)
+  assert.equal(session.stats.sessionLimit,100)
+})
+
 test('只有已确认失败的轮次可以按会话上限交接，重试、断连和手动停止都不会续做',async()=>{
   const error={codexErrorInfo:'other',message:'本会话累计调用已达 100 次上限，请新开会话继续'}
   const retry=turn(1)

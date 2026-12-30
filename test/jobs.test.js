@@ -339,9 +339,12 @@ test('普通工具对话恢复旧版压缩失败记录后下次发送交接，�
   assert.equal(app.requests.length,3)
 })
 
-test('服务商先于本地估算报单会话上限时，目标保存已完成步骤并交接，仍受原续做预算限制',async t=>{
+for (const [unit,message] of [
+  ['调用次数',capped.error.message],
+  ['轮数','当前会话已达 100 轮上限，请新开会话继续（前面已完成对话不受影响）']
+]) test(`服务商先于本地估算报单会话${unit}上限时，目标保存已完成步骤并交接，仍受原续做预算限制`,async t=>{
   const {app,api,send,index,key}=await setup(t,{
-    failure:({n})=>n===2 && capped,
+    failure:({n})=>n===2 && {...capped,error:{...capped.error,message}},
     respond:e=>e.n===1 ? toolAction(e,'exec_command',{cmd:'pwd',login:false}) : replyText(e,'已核对工作区。\n【目标完成】')
   })
   const {profile}=key

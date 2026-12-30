@@ -158,6 +158,7 @@ function relayMessage({codexErrorInfo:info, message}) {
 export function turnError(error, images = false) {
   const message = relayMessage(error ?? {})
   const match = message?.match(/^本会话累计调用已达到?\s*([1-9]\d{0,5})\s*次上限$/)
+    ?? message?.match(/^当前会话已达到?\s*([1-9]\d{0,5})\s*轮上限$/)
   if (match) {
     const limit = Number(match[1])
     const failure = new WebError('当前会话已达 ' + limit + ' 次调用上限，请交接到新线程或新建对话继续。',502,'sessionCallLimit')

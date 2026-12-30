@@ -4,14 +4,14 @@ import { api } from './api.js'
 import { modelPicker, resetModelLists } from './models.js'
 import { setupAttachments } from './attachments.js'
 import { startPreferences } from './storage.js'
-import { effortText, modelName, limits, providerNote, defaultMode, handoffDue, permissionModes, requiresConfirmation } from './rules.js'
+import { effortText, modelName, limits, providerNote, defaultMode, handoffDue, permissionModes, isElevatedMode } from './rules.js'
 
 const modeOptions = {
   chat: ['chat','不使用文件和终端工具'],
   workspace: ['folder','读写项目、执行命令'],
   ask: ['shield','额外目录需授权'],
   enhanced: ['search','自动读写主目录、执行命令和联网'],
-  full: ['alert','完全访问文件和网络，命令无需审批']
+  full: ['alert','可联网、读写和删除敏感文件，命令无需审批']
 }
 
 // iOS moves the visual viewport above the keyboard. Android can resize the
@@ -87,7 +87,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   const box = $('prompt')
   box.maxLength = limits.prompt
   let chat, busy, available, menu, activeJob
-  let target, loading, applying = false, defaults = {}
+  let target, loading, defaultsReady, applying = false, defaults = {}
   const attachments=setupAttachments({updateSend,resize,toast})
   const closeTools=mobileInput(box,resize)
   const persistOptions = $('persistOptions')
@@ -194,7 +194,11 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     $('tune').querySelector('span').textContent = label || (loading ? '读取模型…' : '模型设置')
     $('tune').title = label || defaults.error || '模型和推理强度'
   }
-  async function reloadDefaults(force = false) {
+  function reloadDefaults(force = false) {
+    defaultsReady=loadDefaults(force)
+    return defaultsReady
+  }
+  async function loadDefaults(force) {
     loading?.abort()
     defaults = {}
     box.maxLength = limits.prompt
@@ -209,7 +213,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       const policy = await policyRequest
       if (loading === pending) {
         box.maxLength = policy?.promptLimit || limits.prompt
-        if (policy?.workspaceOnly && !busy && (chat.mode==='ask' || requiresConfirmation(chat.mode))) {
+        if (policy?.workspaceOnly && !busy && (chat.mode==='ask' || isElevatedMode(chat.mode))) {
           if (confirm.open) confirm.close()
           changeMode(undefined)
           toast('此配置仅允许工作区模式和仅聊天。')
@@ -281,7 +285,6 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   }
   $('choices').onkeydown = $('modePanel').onkeydown = $('templateMenu').onkeydown = navigateMenu
   const confirm = $('confirmEnhanced')
-  const enhancedNote = $('enhancedNote').textContent
   const allow = $('allowEnhanced')
   const retry = $('retryEnhanced')
   $('cancelEnhanced').onclick = () => confirm.close()
@@ -303,9 +306,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
         ? '当前线程仍会直接拒绝敏感文件。交接到新线程后启用逐次审批。'
         : '项目敏感文件逐次审批，账号凭证保持隔离。'
     }
-    if (confirm.dataset.mode==='full') protection='增强访问的敏感文件保护在此模式下不生效。仅对可信任务启用，切换模式后已执行的操作无法撤销。'
-      +(chat.project?'文件变更会对比工作目录，目录外操作可能漏记。':'未选择工作目录，只能记录补丁和部分命令明确涉及的文件。')
-    $('enhancedProtection').textContent=loading && confirm.dataset.mode!=='full' ? '' : protection
+    $('enhancedProtection').textContent=loading ? '' : protection
     $('enhancedTarget').textContent = loading ? '正在核对服务商…'
       : ready ? [chat.profile, provider.name, providerNote(provider)].join(' · ')
         : defaults.policy?.workspaceOnly ? '此配置仅允许工作区模式和仅聊天。' : defaults.error || '无法核对服务商，请检查当前配置。'
@@ -318,29 +319,35 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
     closeMenus()
     if (busy || applying) return
     if (mode === 'workspace' && !chat.project) return chooseProject('workspace')
-    if (!requiresConfirmation(mode)) return changeMode(mode)
-    confirmMode(mode)
+    if (mode==='enhanced') return confirmEnhanced()
+    changeMode(mode)
   }
-  function confirmMode(mode,onConfirmed) {
+  // Pin the provider before the first full-access send, without a second prompt.
+  async function bindFullRoute(send) {
+    const owner=chat, scope=target, draft=box.value, images=chat.draftImages
+    if (!defaults.connection?.route) await (loading ? defaultsReady : reloadDefaults(true))
+    if (owner!==chat || scope!==target || chat.mode!=='full' || busy || applying || loading ||
+        !available || draft!==box.value || images!==chat.draftImages || chat.preparing) return
+    if (defaults.policy?.workspaceOnly) return toast('此配置仅允许工作区模式和仅聊天。')
+    if (defaults.code==='projectExpired') return chooseProject()
+    if (!defaults.connection?.route) return toast(defaults.error || '无法核对服务商，请检查当前配置。')
+    chat.confirmation={mode:'full',route:defaults.connection.route}
+    return send()
+  }
+  function confirmEnhanced(onConfirmed) {
     if (busy || applying || confirm.open) return
     if (!target) return $('picker').click()
     if (!available) return chooseProject()
     const owner = chat
     const profile = chat.profile
-    const full=mode==='full'
-    confirm.dataset.mode=mode
-    $('enhancedTitle').replaceChildren(icon(full?'alert':'shield'),'启用'+permissionModes[mode]+'？')
-    $('enhancedNote').textContent=full
-      ? '命令将以当前系统账号直接运行，无需逐条审批。可联网、读写或删除账号有权访问的所有文件，包括密钥和凭证。内容可能发送给下方服务商。'
-      : enhancedNote
-    allow.textContent = onConfirmed ? '确认并发送' : '启用'+permissionModes[mode]
+    allow.textContent = onConfirmed ? '确认并发送' : '启用增强访问'
     // A failed lookup must not leave the dialog stuck on a stale error.
     if (!loading && !defaults.connection?.route) reloadDefaults(true)
     updateConfirmation()
     allow.onclick = () => {
       if (owner !== chat || profile !== chat.profile || busy || !available || loading || !defaults.connection?.route) return
       confirm.close()
-      changeMode(mode, defaults.connection.route)
+      changeMode('enhanced', defaults.connection.route)
       onConfirmed?.()
     }
     confirm.showModal()
@@ -354,7 +361,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   function renderMode(mode) {
     const control = $('mode')
     const indicator = $('compactPermission')
-    indicator.hidden = !requiresConfirmation(mode)
+    indicator.hidden = !isElevatedMode(mode)
     if (!indicator.hidden) {
       indicator.dataset.mode=mode
       indicator.title=permissionModes[mode]+' · 展开工具查看权限'
@@ -485,7 +492,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   $('conversation').addEventListener('scroll', placeMenu)
 
   return {
-    closeMenus, setText, reloadDefaults, confirmMode, updateSend, showImages:attachments.showImages,
+    closeMenus, setText, reloadDefaults, bindFullRoute, confirmEnhanced, updateSend, showImages:attachments.showImages,
     get text() { return box.value },
     focus: () => box.focus(),
     render(current, profiles, projects, job) {
@@ -497,7 +504,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       const valid = profiles.includes(chat.profile)
       const linked = projects.has(chat.project)
       // A new draft may reuse the previous profile's already loaded policy.
-      if (!busy && target?.profile===chat.profile && defaults.policy?.workspaceOnly && (chat.mode==='ask' || requiresConfirmation(chat.mode))) {
+      if (!busy && target?.profile===chat.profile && defaults.policy?.workspaceOnly && (chat.mode==='ask' || isElevatedMode(chat.mode))) {
         chat.mode=undefined
         chat.confirmation=undefined
       }

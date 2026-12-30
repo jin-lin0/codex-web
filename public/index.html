@@ -183,7 +183,10 @@
       <div id="changeKinds" role="group" aria-label="按操作筛选"></div>
     </div>
     <div id="changeList" tabindex="0" aria-label="本会话的变更记录"></div>
-    <div class="change-footer"><p id="changeCoverage"></p><p id="changeStatus" role="status"></p></div>
+    <div class="change-footer">
+      <button type="button" class="link-btn" id="changeOutputs" aria-controls="changeList" hidden></button>
+      <p id="changeCoverage"></p><p id="changeStatus" role="status"></p>
+    </div>
   </dialog>
 
   <dialog id="confirmEnhanced" aria-labelledby="enhancedTitle" aria-describedby="enhancedNote">

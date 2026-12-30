@@ -36,7 +36,7 @@ test('目标只预选新对话首轮，临时调整不改变下一次新建的�
   assert.equal(other.confirmation,undefined)
 })
 
-test('无沙箱只预选模式，确认仅限当前对话和模式，不持久化',t=>{
+test('无沙箱只绑定当前对话的服务商，不复用增强访问的绑定或持久化',t=>{
   const values=storage(t)
   saveStartPreferences({mode:'full',goal:false,limit:12})
   const chat=newChat('demo')

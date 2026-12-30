@@ -1,15 +1,16 @@
 import { $, button, el, copyButton } from './render.js'
 import { api } from './api.js'
+import { isBuildOutput } from './rules.js'
 
 const names={all:'全部',add:'新增',update:'修改',delete:'删除',move:'移动'}
 const sources={patch:'CLI 补丁',command:'命令路径对比',directory:'目录对比'}
 
 // Older transcripts have patch summaries only. A saved round also covers
 // command writes and paths beyond the execution log's 12-file preview.
-function collect(chat) {
+function collect(chat,showOutputs=false) {
   const files=[]
   let full=false, partial=false, hidden=false, unmounted=false
-  let round=0
+  let round=0,outputs=0
   for (const message of chat.messages) {
     if (message.role!=='assistant') continue
     round++
@@ -19,7 +20,14 @@ function collect(chat) {
       partial ||= changes.partial
       hidden ||= changes.hidden
       unmounted ||= changes.unmounted
-      for (const f of changes.files) files.push({...f,round,at:changes.at})
+      for (const f of changes.files) {
+        // Keep explicit patches and moves across the build directory boundary.
+        if (f.source!=='patch' && isBuildOutput(f.path) && (!f.to || isBuildOutput(f.to))) {
+          outputs++
+          if (!showOutputs) continue
+        }
+        files.push({...f,round,at:changes.at})
+      }
     } else {
       for (const step of message.steps || []) {
         if (step.kind!=='patch' || step.status!=='completed') continue
@@ -36,13 +44,14 @@ function collect(chat) {
   if (unmounted) note.push('部分轮次未挂载项目，未做目录对比。')
   if (partial) note.push('部分记录不完整。')
   if (hidden) note.push('部分路径已隐藏。')
-  return {files:files.reverse(),note:note.join('')}
+  return {files:files.reverse(),outputs,count:files.length-(showOutputs?outputs:0),note:note.join('')}
 }
 
 export function setupChanges(current,toast) {
   const trigger=$('showFiles'), dialog=$('changesDialog'), list=$('changeList')
   const filters=$('changeKinds'), search=$('changeSearch'), status=$('changeStatus')
-  let kind='all', data, limit
+  const toggle=$('changeOutputs')
+  let kind='all', data, limit, showOutputs=false
   async function reveal(link,path,project,feedback) {
     if (link.disabled) return
     link.disabled=true
@@ -70,6 +79,9 @@ export function setupChanges(current,toast) {
       b.textContent=names[key]+' '+(key==='all'?matching.length:matching.filter(f=>f.kind===key).length)
     }
     const shown=matching.filter(f=>kind==='all' || f.kind===kind)
+    toggle.hidden=!data.outputs
+    toggle.textContent=(showOutputs?'隐藏':'显示')+'历史构建产物（'+data.outputs+'）'
+    toggle.setAttribute('aria-expanded',String(showOutputs))
     const nodes=document.createDocumentFragment()
     let prior
     for (const f of shown.slice(0,limit)) {
@@ -92,7 +104,8 @@ export function setupChanges(current,toast) {
       }
       nodes.append(row)
     }
-    if (!shown.length) nodes.append(el('p','change-empty',data.files.length?'没有匹配的记录':'本会话暂无可显示的文件变更'))
+    if (!shown.length) nodes.append(el('p','change-empty',data.files.length?'没有匹配的记录':
+      data.outputs?'仅有已隐藏的构建产物':'本会话暂无可显示的文件变更'))
     if (shown.length>limit) {
       const more=el('button','link-btn','显示更多记录')
       more.onclick=()=>{limit+=100; render(false)}
@@ -108,7 +121,13 @@ export function setupChanges(current,toast) {
     filters.append(option)
   }
   search.oninput=()=>render()
+  toggle.onclick=()=>{
+    showOutputs=!showOutputs
+    data=collect(current(),showOutputs)
+    render()
+  }
   trigger.onclick=()=>{
+    showOutputs=false
     data=collect(current())
     search.value=status.textContent=''
     kind='all'
@@ -120,8 +139,8 @@ export function setupChanges(current,toast) {
     const chat=current()
     trigger.hidden=!chat.messages.length || !(chat.native || chat.messages.some(m=>m.changes || m.steps?.length))
     if (trigger.hidden) return
-    data=collect(chat)
-    const count=data.files.length
+    data=collect(chat,dialog.open && showOutputs)
+    const count=data.count
     const badge=trigger.querySelector('b')
     badge.hidden=!count
     badge.textContent=count>99?'99+':String(count)

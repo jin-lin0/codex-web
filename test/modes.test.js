@@ -51,7 +51,7 @@ async function conversation(t) {
   return { home, ask, grant, command, outputs, body, post, api, actions, address:app.address }
 }
 
-test('无沙箱需单独确认，允许联网和读写模拟敏感文件，切回增强访问立即收回权限', {timeout:45000}, async t=>{
+test('无沙箱校验独立的服务商路由，允许联网和读写模拟敏感文件，切回增强访问立即收回权限', {timeout:45000}, async t=>{
   const {home,body,post,api,command,ask,outputs,address}=await conversation(t)
   const project=join(home,'project')
   await mkdir(project)

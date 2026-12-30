@@ -1,4 +1,4 @@
-import { effortText, limits, modelName, relayUrl, permissionModes, requiresConfirmation } from '../public/rules.js'
+import { effortText, limits, modelName, relayUrl, permissionModes, isElevatedMode } from '../public/rules.js'
 export { modelName }
 export { profileName } from '../public/rules.js'
 
@@ -116,7 +116,7 @@ export function validateChat(input, max = limits.prompt) {
   }
   if (input.mode!=='enhanced') check(input.enhancedRoute===undefined)
   if (input.mode!=='full') check(input.fullRoute===undefined)
-  if (requiresConfirmation(input.mode)) {
+  if (isElevatedMode(input.mode)) {
     const route=input.fullRoute ?? input.enhancedRoute
     check(typeof route==='string' && /^[a-f0-9]{64}$/.test(route),
       '请先核对'+permissionModes[input.mode]+'使用的服务商。')

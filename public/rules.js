@@ -3,8 +3,12 @@ export const limits = Object.freeze({ prompt: 64000, images: 4, imageBytes: 2 * 
 export const permissionModes = Object.freeze({
   chat: '仅聊天', workspace: '工作区模式', ask: '按需审批', enhanced: '增强访问', full: '无沙箱'
 })
-export function requiresConfirmation(mode) { return mode==='enhanced' || mode==='full' }
+export function isElevatedMode(mode) { return mode==='enhanced' || mode==='full' }
 export function defaultMode(project) { return project ? 'workspace' : 'chat' }
+// Match directory components only. A file named "build" is often a script.
+export function isBuildOutput(path) {
+  return /(?:^|\/)(?:dist|build|coverage)\//i.test(path)
+}
 // Only carry the reason that belongs to the native thread, never the raw error.
 export function relayHandoff(source) {
   if (source?.compactionUnsupported) return {compactionUnsupported:true}

@@ -40,7 +40,7 @@ function setupDisplayPanel(startChanged) {
     workspace:'发送前需要选择工作目录。',
     ask:'可使用工具，需要额外权限时会向你申请。',
     enhanced:'可读写主目录并联网。新建或重新打开对话后，首次发送前需确认服务商。',
-    full:'无沙箱限制，命令无需审批，可访问敏感文件。新建或重新打开对话后，首次发送前需确认。'
+    full:'发送时直接启用无沙箱，可联网、访问敏感文件和删除文件，命令无需审批。'
   }
   showValue(mode,'auto',{auto:'跟随项目',...permissionModes})
   function startValues(saved) {

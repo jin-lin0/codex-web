@@ -10,7 +10,7 @@ import { setupComposer } from './composer.js'
 import { setupSettings } from './settings.js'
 import { setupChoices } from './choices.js'
 import { setupTemplates } from './templates.js'
-import { handoffDue, limits, requiresConfirmation } from './rules.js'
+import { handoffDue, limits } from './rules.js'
 
 const jobs = new Map()
 const drafts = new Map()
@@ -438,11 +438,10 @@ async function send(retry = false) {
       await send(retry)
     },undefined,'确认并发送')
   }
-  if (requiresConfirmation(chat.mode) && chat.confirmation?.mode!==chat.mode) {
-    return composer.confirmMode(chat.mode,() => send(retry))
-  }
   if (chat.loading) return
   if (chat.goalLimit && !$('goalLimit').reportValidity()) return
+  if (chat.mode==='full' && chat.confirmation?.mode!=='full') return composer.bindFullRoute(()=>send(retry))
+  if (chat.mode==='enhanced' && chat.confirmation?.mode!=='enhanced') return composer.confirmEnhanced(()=>send(retry))
   const turn = beginTurn(chat, prompt, retry)
   jobs.set(chat.id, turn)
   if (!retry) {

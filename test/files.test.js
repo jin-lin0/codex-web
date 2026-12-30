@@ -71,6 +71,34 @@ test('目录对比能发现脚本间接写入，目录被替换时不会把整�
   assert.deepEqual(result.files,[])
 })
 
+test('自动对比跳过各层构建目录，保留同名文件、相似路径和明确的 CLI 补丁',async t=>{
+  const app=await fixture()
+  t.after(()=>app.close())
+  const {api}=await client(app)
+  const home=await realpath(app.home),path=join(home,'demo')
+  for (const dir of ['dist','packages/app/BUILD','coverage','src','dist-tools']) {
+    await mkdir(join(path,dir),{recursive:true})
+  }
+  await writeFile(join(path,'dist/old.js'),'old')
+  const {project}=await api('project',{path})
+  const reports=[]
+  const tracker=new FileChanges({mode:'full',home,path,paths:[path],ids:[project.id]},e=>reports.push(e.changes))
+  await tracker.start()
+  const item={id:'build',type:'commandExecution',command:'tool dist/new.js packages/app/BUILD/app.js coverage/report.xml src/build'}
+  tracker.observe('item/started',item)
+  await unlink(join(path,'dist/old.js'))
+  for (const file of ['dist/new.js','packages/app/BUILD/app.js','coverage/report.xml','src/build','dist-tools/config.js']) {
+    await writeFile(join(path,file),'output')
+  }
+  tracker.observe('item/completed',item)
+  tracker.observe('item/completed',{type:'fileChange',status:'completed',changes:[{kind:{type:'add'},path:'dist/manual.js'}]})
+  await tracker.finish()
+  assert.deepEqual(reports.at(-1).files.map(f=>f.source+' '+f.path).sort(),
+    ['command src/build','directory dist-tools/config.js','patch dist/manual.js'])
+  assert.equal(reports.at(-1).partial,false)
+  assert.doesNotMatch(JSON.stringify(reports),/old\.js|new\.js|app\.js|report\.xml/)
+})
+
 test('无沙箱的命令改动按对话和轮次保存，跨交接、重开和重启，删除会清理记录',async t=>{
   const commands=[]
   const app=await fixture({respond:e=>{
@@ -104,12 +132,12 @@ test('无沙箱的命令改动按对话和轮次保存，跨交接、重开和�
   const files=report.files.map(f=>f.kind+' '+f.path).sort()
   assert.deepEqual(files,['add [1] demo/new.txt','add [2] extra/other.txt','delete [1] demo/remove.txt','move [1] demo/rename.txt','update [1] demo/old.txt'].sort(),JSON.stringify(report))
   assert.doesNotMatch(JSON.stringify(report),/secret|\.env|manual|desk-fixture/)
-  commands.push('rm new.txt')
+  commands.push('rm new.txt; mkdir -p "'+other+'/dist"; echo output > "'+other+'/dist/app.js"')
   body.handoff=true
   assert.equal((await send(body)).files[0].kind,'delete')
   const log=join(home,'.codex-demo','web-changes',key.id+'.json')
   assert.equal((await stat(log)).mode&0o777,0o600)
-  assert.doesNotMatch(await readFile(log,'utf8'),/secret|\.env|echo|manual/)
+  assert.doesNotMatch(await readFile(log,'utf8'),/secret|\.env|echo|manual|dist\/app\.js/)
   await app.restart()
   const fresh=await client(app)
   const chat=await fresh.api('openChat',key)

@@ -2,6 +2,7 @@ import { lstat, opendir, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { isCurrentProject, projectPath } from './projects.js'
 import { localPath, visiblePath } from './finder.js'
+import { isBuildOutput } from '../public/rules.js'
 
 // Compare metadata, never file contents. A directory comparison can also see
 // another writer; keep it distinguishable from a completed CLI patch.
@@ -30,6 +31,7 @@ async function snapshot(project) {
         for await (const entry of await opendir(dir,{bufferSize:128})) {
           if (++count>maxEntries) { partial=true; break }
           if (skipped.test(entry.name) || entry.isSymbolicLink()) continue
+          if (entry.isDirectory() && isBuildOutput(entry.name+'/')) continue
           const file=join(dir,entry.name)
           if (!visiblePath(file,project)) continue
           if (entry.isDirectory()) dirs.push(file)
@@ -60,7 +62,8 @@ function candidates(text,cwd,project) {
     value=value.replace(/^(?:~|\$HOME|\$\{HOME\})\//,project.home+'/')
     if (!isAbsolute(value) && !value.includes('/') && !value.includes('.')) continue
     const file=localPath(resolve(cwd,value))
-    if (projectPath(project.paths,file)?.split(sep).some(part=>skipped.test(part))) continue
+    const local=projectPath(project.paths,file)
+    if (isBuildOutput(local ?? file) || local?.split(sep).some(part=>skipped.test(part))) continue
     if (visiblePath(file,project)) paths.add(file)
     if (paths.size>=64) break
   }

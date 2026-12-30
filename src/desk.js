@@ -15,7 +15,7 @@ import { Details } from './details.js'
 import { proxySelector } from './preview-proxy.js'
 import { Projects } from './projects.js'
 import { showInFinder } from './finder.js'
-import { defaultMode, providerNote, relayHandoff, requiresConfirmation, permissionModes } from '../public/rules.js'
+import { defaultMode, providerNote, relayHandoff, isElevatedMode, permissionModes } from '../public/rules.js'
 import { check, fields, chatId, profileName, settingsChanges, validateChat, validateProjectIds, WebError, publicError } from './validation.js'
 
 const maxLive = 6
@@ -323,7 +323,7 @@ export class Desk {
     validateChat(body,policy.promptLimit)
     onPolicy(policy)
     if (project) {
-      project.nativeApproval = !requiresConfirmation(mode) && !!project.paths.length && !policy.workspaceOnly
+      project.nativeApproval = !isElevatedMode(mode) && !!project.paths.length && !policy.workspaceOnly
       project.sensitiveFiles = mode==='enhanced' ? policy.sensitiveFiles : 'deny'
     }
     check(!policy.workspaceOnly || ['workspace','chat'].includes(mode),'此配置只允许工作区模式或仅聊天。',409)
@@ -395,8 +395,8 @@ export class Desk {
         const { providers, defaultProvider } = await providerData(rpc)
         const provider = providers.find(item => item.id === defaultProvider)
         check(provider, '当前配置没有可用的默认服务商。', 502)
-        if (requiresConfirmation(mode) && confirmedRoute !== provider.route) {
-          throw new WebError(permissionModes[mode]+'的服务商或凭证已变化，请刷新配置后重新确认。', 409, 'routeChanged')
+        if (isElevatedMode(mode) && confirmedRoute !== provider.route) {
+          throw new WebError(permissionModes[mode]+'的服务商或凭证已变化，请刷新配置后重试。', 409, 'routeChanged')
         }
         if (managed(provider.envKey)) check(matchesKey(profile, provider),
           'API Key 与当前配置或地址不匹配，请在配置管理中重新设置。', 409)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { appendFile, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
 import { projectAction, fixture, replyText, toolAction } from './fixture.js'
 
@@ -211,12 +211,9 @@ try {
   await press('#cancelEnhanced')
   assert.equal(await mode(),'ask')
   await chooseMode('full')
-  await until('document.querySelector("#confirmEnhanced").open && !document.querySelector("#allowEnhanced").disabled')
-  assert.match(await evaluate('document.querySelector("#enhancedNote").textContent'),/密钥和凭证/)
-  await fits('#confirmEnhanced','#cancelEnhanced','#allowEnhanced')
-  await capture('full-access')
-  await press('#allowEnhanced')
+  assert.equal(await evaluate('document.querySelector("#confirmEnhanced").open'),false)
   assert.equal(await mode(),'full')
+  assert.equal(app.requests.length,0)
   await size(390,844)
   await press('#prompt')
   await size(390,380)
@@ -616,6 +613,7 @@ try {
   assert.equal(located[1],await realpath(chosen+'/src/示例 文件.js'))
   await press('#showFiles')
   await until('document.querySelector("#changesDialog").open')
+  assert.equal(await evaluate('document.querySelector("#changeOutputs").hidden'),true)
   assert.equal(await evaluate('document.querySelectorAll(".change-row").length'),2)
   await capture('changes')
   await press('#changeKinds [data-kind=add]')
@@ -691,10 +689,35 @@ try {
   await until('document.querySelector("#project span").textContent==="示例项目 Demo +1"')
   assert.equal(await evaluate('document.querySelector("#prompt").value'),'追问草稿')
   assert.equal(await evaluate('document.querySelectorAll(".assistant").length'),1)
+  // Reopen a legacy change log with generated files alongside an explicit patch.
+  const changeDir=app.home+'/.codex-demo/web-changes/'
+  const changeFile=changeDir+(await readdir(changeDir)).find(name=>name.endsWith('.json'))
+  const changeLog=JSON.parse(await readFile(changeFile,'utf8'))
+  Object.values(changeLog)[0].files.push(
+    {kind:'add',path:'dist/generated.js',source:'directory'},
+    {kind:'update',path:'lib/coverage/index.html',source:'command'},
+    {kind:'update',path:'dist/manual.js',source:'patch'})
+  await writeFile(changeFile,JSON.stringify(changeLog))
   await cdp('Page.reload')
   await until('document.querySelector(".history-row .history-project")?.textContent==="demo · 示例项目 Demo +1" && document.querySelectorAll("#profileList .option").length===4')
   await press('.history-row button')
   await until('document.querySelector("#project span").textContent==="示例项目 Demo +1"')
+  await until('document.querySelector("#showFiles b").textContent==="3"')
+  await press('#showFiles')
+  assert.match(await evaluate('document.querySelector("#changeList").innerText'),/dist\/manual\.js/)
+  assert.equal(await evaluate('document.querySelectorAll(".change-row").length'),3)
+  await size(320,568)
+  await fits('#changeOutputs','#changeList')
+  await press('#changeOutputs')
+  assert.equal(await evaluate('document.querySelectorAll(".change-row").length'),5)
+  await set('#changeSearch','generated')
+  assert.equal(await evaluate('document.querySelectorAll(".change-row").length'),1)
+  await capture('changes-outputs-mobile')
+  await press('#changeOutputs')
+  assert.equal(await evaluate('document.querySelectorAll(".change-row").length'),0)
+  await press('#changesDialog .close')
+  await size(1440,900)
+  assert.deepEqual(JSON.parse(await readFile(changeFile,'utf8')),changeLog)
   await set('#prompt','追问草稿')
   await press('#project')
   assert.match(await evaluate('document.querySelector("#additionalDirs input").value'), /另一目录$/)
@@ -1194,7 +1217,7 @@ try {
   await until('document.querySelectorAll("#projectGroups .project-group:first-child .history-row").length===2')
   assert.equal(await evaluate('document.querySelector("#projectGroups .project-chats").hidden'),true)
   await press(folderSelector+' .project-toggle')
-  // Reopen an existing workspace turn with explicit defaults, without granting access.
+  // Reopen a workspace with full access selected and send directly.
   const setProjectDefaults=async value=>{
     await press('#manage')
     await press('#openDisplay')
@@ -1211,12 +1234,13 @@ try {
   assert.equal(await mode(),'full')
   assert.equal(await evaluate('document.querySelector("#goal").getAttribute("aria-pressed")'),'true')
   const beforeReopen=app.requests.length
+  actions.push({reply:'项目任务完成。\n【目标完成】'})
   await set('#prompt','继续已保存的项目任务')
   await press('#send')
-  await until('document.querySelector("#confirmEnhanced").open && document.querySelector("#confirmEnhanced").dataset.mode==="full"')
-  await press('#cancelEnhanced')
-  assert.equal(app.requests.length,beforeReopen)
-  await set('#prompt','')
+  assert.equal(await evaluate('document.querySelector("#confirmEnhanced").open'),false)
+  await until('!document.querySelector("#send.stop") && document.querySelector("#messages .goal-result.complete")')
+  assert.equal(app.requests.length,beforeReopen+1)
+  assert.equal(await mode(),'full')
   await setProjectDefaults('auto')
   await press(folderSelector+' .history-row button')
   await until('document.querySelector("#mode").dataset.mode==="workspace" && document.querySelector("#goal").getAttribute("aria-pressed")==="false"')
@@ -1520,10 +1544,28 @@ try {
   await chooseDefault('full')
   await saveDefaults()
   assert.equal(await mode(),'full')
+  // A failed provider lookup must keep the draft and never send blindly.
+  await evaluate(`window.realFetch=window.fetch
+    window.fetch=(url,options)=>url==='/api/settings'
+      ? Promise.resolve(Response.json({error:'无法核对测试服务商'},{status:503})) : window.realFetch(url,options)`)
+  await press('#picker')
+  await press('#refresh')
+  await until('document.querySelector("#tune").title==="无法核对测试服务商"')
+  await press('#picker')
   await press('#send')
-  await until('document.querySelector("#confirmEnhanced").open && document.querySelector("#enhancedTitle").textContent.includes("无沙箱")')
-  await press('#cancelEnhanced')
+  await until('document.querySelector("#toast").textContent==="无法核对测试服务商"')
+  assert.equal(await evaluate('document.querySelector("#prompt").value'),'保留草稿')
+  assert.equal(await evaluate('document.querySelector("#confirmEnhanced").open'),false)
   assert.equal(app.requests.length,beforeConfirmation)
+  await evaluate('window.fetch=window.realFetch')
+  actions.push({reply:'无需弹窗。\n【目标完成】'})
+  await press('#send')
+  assert.equal(await evaluate('document.querySelector("#confirmEnhanced").open'),false)
+  await until('!document.querySelector("#send.stop") && document.querySelector("#messages .goal-result.complete")')
+  assert.equal(app.requests.length,beforeConfirmation+1)
+  assert.match(app.requests.at(-1).text,/保留草稿/)
+  await press('#newChat')
+  await set('#prompt','保留草稿')
   await chooseDefault('workspace')
   await saveDefaults()
   await press('#send')

@@ -291,9 +291,8 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #mode { flex-shrink: 0 }
 #mode .icon:first-child { width: 16px; height: 16px }
 #mode[data-mode=enhanced] { color: var(--accentText); background: var(--accentSoft) }
-#mode[data-mode=full], .mode-option[data-mode=full]:enabled, #confirmEnhanced[data-mode=full] h2 { color: var(--bad) }
+#mode[data-mode=full], .mode-option[data-mode=full]:enabled { color: var(--bad) }
 #mode[data-mode=full] { background: color-mix(in srgb, var(--bad) 10%, transparent) }
-#confirmEnhanced[data-mode=full] #allowEnhanced:enabled { background: var(--bad); color:var(--bg) }
 #modePanel { width: min(322px,calc(100vw - 20px)); gap: 4px; padding: 6px }
 #modeTitle { margin: 5px 10px; color: var(--muted); font-size: 12px; font-weight: 500 }
 .mode-option {

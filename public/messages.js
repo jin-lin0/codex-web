@@ -257,6 +257,15 @@ export function setupMessages(retry, saveAsTemplate, fork, loadOlder) {
   }
   return {
     render,prepend,
+    // Keep the live answer and pending approvals mounted across a steer.
+    insertInput(chat) {
+      if (!stream) return
+      for (const item of chat.messages.slice(list.childElementCount-1,-1)) {
+        stream.node.before(historyNode(item,chat))
+      }
+      stream.update()
+      if (follow) toBottom()
+    },
     refresh() {
       if (frame || !stream) return
       frame = requestAnimationFrame(() => {

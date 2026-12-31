@@ -1,5 +1,5 @@
 import { api, readEvents } from './api.js'
-import { defaultMode, relayHandoff } from './rules.js'
+import { defaultMode, relayHandoff, splitReply } from './rules.js'
 import { startPreferences } from './storage.js'
 
 export function projectRef(project) {
@@ -29,15 +29,27 @@ export function nameOf(chat) {
     || (chat.draftImages?.length || chat.preparing ? '图片草稿' : '新对话')
 }
 
+export function lastTurnStart(messages) {
+  return messages.findLastIndex(m=>m.role==='user' && !m.steer)
+}
+
+// Retrying resends the whole task, including text and images added mid-turn.
+export function lastInput(messages) {
+  const inputs = messages.slice(lastTurnStart(messages)).filter(m=>m.role==='user')
+  const images = inputs.flatMap(m=>m.images || [])
+  return {text:inputs.map(m=>m.text).join('\n'),images:images.length ? images : undefined}
+}
+
 // A job owns the pending turn, never DOM nodes. It can run in a background chat.
 export function beginTurn(chat, prompt, retry = false) {
   let images=chat.draftImages
   if (retry) {
     const last = chat.messages.at(-1)
     if (!last?.error && !last?.stopped) throw new Error('只能重试未完成的回答。')
-    prompt = chat.messages.at(-2).text
-    images = chat.messages.at(-2).images
-    chat.messages.splice(-2)
+    const input = lastInput(chat.messages)
+    prompt = input.text
+    images = input.images
+    chat.messages.splice(lastTurnStart(chat.messages))
   }
   const answer = { role: 'assistant', text: '', stopped: true }
   if (!images?.length) images=undefined
@@ -49,7 +61,7 @@ export function beginTurn(chat, prompt, retry = false) {
   const { id, profile, model, effort, route, revision } = chat
   return {
     goal:goalLimit ? {state:'running',used:0,limit:goalLimit} : undefined,
-    answer, since:chat.updated, queue:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
+    answer, since:chat.updated, queue:[], steers:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
     status: '正在连接 ' + profile + '…',
     request: { id, profile, goalLimit, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode,
       ...(chat.confirmation?.mode===mode && {[mode+'Route']:chat.confirmation.route}), projectId: chat.project?.id,
@@ -87,9 +99,11 @@ function receive(chat, job, data) {
         moreHistory:!!data.moreHistory || revision>0 && !prior.length})
       job.since = data.updated || job.since
       job.request.prompt = prompt
-      job.answer = {role:'assistant',text:'',stopped:true}
+      job.steers = steers
+      const reply = splitReply(data.text || '',steers)
+      job.answer = {role:'assistant',text:reply.text,stopped:true}
       job.goal=data.goal
-      chat.messages = [...prior,{role:'user',text:[prompt,...steers].join('\n'),images:data.images,goalStep:data.goalStep},job.answer]
+      chat.messages = [...prior,{role:'user',text:prompt,images:data.images,goalStep:data.goalStep},...reply.messages,job.answer]
       job.approvals.clear()
       job.queue = queue
       job.started = false
@@ -99,6 +113,7 @@ function receive(chat, job, data) {
       finishSteps(answer)
       finish(chat,job,data.end)
       job.request.prompt = data.prompt
+      job.steers = []
       job.answer = {role:'assistant',text:'',stopped:true}
       job.goal=data.goal
       chat.messages.push({role:'user',text:data.prompt,images:data.images,goalStep:data.goalStep},job.answer)
@@ -113,9 +128,13 @@ function receive(chat, job, data) {
     case 'queue': job.queue = data.queue; break
     case 'changes': answer.changes = data.changes; break
     case 'steered': {
-      const user=chat.messages.at(-2)
-      user.text += '\n'+data.text
-      if (data.images) user.images=(user.images || []).concat(data.images)
+      const offset = data.offset ?? (job.steers.at(-1)?.offset || 0) + answer.text.length
+      job.steers.push({text:data.text,images:data.images,offset})
+      const before = answer.text.trimEnd()
+      if (before) chat.messages.splice(-1,0,{role:'assistant',text:before,interim:true})
+      chat.messages.splice(-1,0,{role:'user',text:data.text,images:data.images,steer:true})
+      answer.text = ''
+      job.replacements++
       job.status='补充已接收，等待当前步骤完成…'
       break
     }
@@ -126,17 +145,30 @@ function receive(chat, job, data) {
       chat.project = data.project ?? chat.project
       chat.stats = data.stats
       chat.handoff = false
-      if (data.rotated) Object.assign(chat.messages.at(-2),{handoff:true,handoffNote:data.handoffNote})
+      if (data.rotated) Object.assign(chat.messages[lastTurnStart(chat.messages)],{handoff:true,handoffNote:data.handoffNote})
       answer.provider = data.providerName || data.provider
       answer.model = data.model
       answer.effort = data.effort
-      job.status = data.rotated ? '已交接至新线程，正在回答…'
+      job.status = answer.text ? '' : data.rotated ? '已交接至新线程，正在回答…'
         : data.restored === 'native' ? '已恢复 Codex 线程，正在回答…'
         : data.resumed ? '已恢复历史问答，正在回答…' : '正在等待回答…'
       break
     case 'warning': job.warning = data.message; break
-    case 'delta': job.status = ''; answer.text += data.text; break
-    case 'replace': job.status = ''; answer.text = data.text; job.replacements++; break
+    case 'delta':
+      job.status = ''
+      answer.text += job.steers.length && !answer.text ? data.text.replace(/^\n\n/,'') : data.text
+      break
+    case 'replace': {
+      const reply = splitReply(data.text,job.steers)
+      if (job.steers.length) {
+        const start = lastTurnStart(chat.messages)+1
+        chat.messages.splice(start,chat.messages.length-start-1,...reply.messages)
+      }
+      job.status = ''
+      answer.text = reply.text
+      job.replacements++
+      break
+    }
     case 'retry': job.status = '连接中断，Codex 正在重试…'; break
     case 'compacted': answer.compacted = true; job.status = 'Codex 已压缩上下文，正在继续…'; break
     case 'activity': job.status = data.status; break

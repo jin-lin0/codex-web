@@ -1,7 +1,7 @@
 import { $, icon, el } from './render.js'
 import { pref, saveOptions, applyOptions, startPreferences } from './storage.js'
 import { api,hasWorkspace,readEvents } from './api.js'
-import { applyChatDefaults, beginTurn, nameOf, newChat, projectRef, runTurn, ticket } from './chat.js'
+import { applyChatDefaults, beginTurn, lastInput, lastTurnStart, nameOf, newChat, projectRef, runTurn, ticket } from './chat.js'
 import { setupSidebar, mobile, hideMobile } from './sidebar.js'
 import { setupMessages } from './messages.js'
 import { setupChanges } from './changes.js'
@@ -159,7 +159,7 @@ async function expandedHistory(c,job,recent,signal) {
     }
   } else data=await api('openChat',{...handle(c),recent},signal)
   if (!data || data.revision!==c.revision) throw new Error('对话刚刚更新，请再试一次。')
-  const added=data.messages.length-(c.messages.length-(job?2:0))
+  const added=data.messages.length-(job ? lastTurnStart(c.messages) : c.messages.length)
   if (added<0 || !added && !data.moreHistory) throw new Error('暂时读不到更早的消息，请稍后重试。')
   return {...data,messages:data.messages.slice(0,added)}
 }
@@ -592,7 +592,9 @@ async function monitor(chat,turn) {
     if (type === 'approval' || type === 'resolved') renderHistory()
     if (current !== chat) return
     if (type==='changes' || type==='ready') renderChanges()
-    if (['next','snapshot','steered'].includes(type) || (type==='ready' && data.rotated)) {
+    if (type==='steered') {
+      messages.insertInput(chat)
+    } else if (['next','snapshot'].includes(type) || (type==='ready' && data.rotated) || (type==='replace' && turn.steers.length)) {
       renderControls()
       messages.render(chat,turn,false,true)
       renderTitle()
@@ -621,7 +623,7 @@ async function monitor(chat,turn) {
     return
   }
   if (chat.stale && current === chat && !composer.text) {
-    const user=chat.messages.at(-2)
+    const user=lastInput(chat.messages)
     chat.draftImages=[...(user.images || []),...(chat.draftImages || [])]
     composer.setText(user.text)
     toast('会话已有更新，问题已放回输入框。请重新打开对话。')
@@ -684,9 +686,10 @@ const messages = setupMessages(action => {
   }
   if ((current.native && (last?.started || last?.stopped)) || last?.steps?.length) {
     return confirmAction('重新执行原任务？','会再次发送原问题。已执行的操作不会撤销。',()=>{
-      current.draftImages=current.messages.at(-2).images
+      const input=lastInput(current.messages)
+      current.draftImages=input.images
       composer.showImages()
-      composer.setText(current.messages.at(-2).text)
+      composer.setText(input.text)
       return send()
     },undefined,'重新执行')
   }

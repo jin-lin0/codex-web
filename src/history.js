@@ -3,7 +3,7 @@ import { basename } from 'node:path'
 import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { handoffHeader, readPolicy, redact, contextDue } from './policy.js'
-import { goalAnswer, goalReminder } from './goal.js'
+import { goalAnswer, goalReminder, handoffReminder } from './goal.js'
 import { displayText } from './details.js'
 import { limits, relayHandoff, isElevatedMode } from '../public/rules.js'
 import { projectActivity } from './activity.js'
@@ -60,22 +60,36 @@ export async function nativeHandoff(thread) {
 // Only project the same public text and summaries as the live event stream.
 // Never pass through raw tool parameters, output, patches or hidden instructions.
 function messagesFor(turn, cwd, capture, goal, includeImages) {
-  const users = [], replies = [], steps = [], images = []
+  const messages = [], replies = [], steps = []
+  let imageCount = 0
   const observe = projectActivity([cwd], e => { steps[e.index] = e.step },capture)
   for (const item of turn.items) {
     if (item.type === 'userMessage') {
+      const parts = [], images = []
       for (const part of item.content) {
         // CLI records turn/steer as a user message, including our own reminder.
-        if (goal && users.length && part.type==='text' && part.text===goalReminder) continue
-        if (part.type === 'text' && typeof part.text === 'string') users.push(part.text)
-        if (part.type === 'image' && includeImages && images.length<limits.images && validImage(part.url)) images.push(part.url)
-        else if (part.type === 'image' || part.type === 'localImage') users.push('[图片]')
+        if (messages.length && part.type==='text' && part.text===(goal ? goalReminder : handoffReminder)) continue
+        if (part.type === 'text' && typeof part.text === 'string') parts.push(part.text)
+        if (part.type === 'image' && includeImages && imageCount<limits.images && validImage(part.url)) {
+          images.push(part.url)
+          imageCount++
+        } else if (part.type === 'image' || part.type === 'localImage') parts.push('[图片]')
+      }
+      if (parts.length || images.length) {
+        const user={role:'user',text:parts.join('\n')}
+        if (images.length) user.images=images
+        if (messages.length) {
+          if (replies.length) messages.push({role:'assistant',text:replies.join('\n\n'),interim:true})
+          replies.length=0
+          user.steer=true
+        } else if (goal?.step) user.goalStep=goal.step
+        messages.push(user)
       }
     }
     if (item.type === 'agentMessage' && item.text) replies.push(item.text)
     observe('item/completed',{item})
   }
-  if (!users.length && !images.length) return []
+  if (!messages.length) return []
   if (goal && replies.length) replies[replies.length-1]=goalAnswer(replies.at(-1)).text
   const answer = {role:'assistant',text:replies.join('\n\n')}
   if (goal) {
@@ -93,10 +107,7 @@ function messagesFor(turn, cwd, capture, goal, includeImages) {
   if (turn.items.some(item=>item.type==='contextCompaction')) answer.compacted = true
   if (steps.length) answer.steps = steps
   if (goal?.state!=='handoff' && (turn.status !== 'completed' || (!answer.text && !goal))) answer.stopped = true
-  const user={role:'user',text:users.join('\n')}
-  if (images.length) user.images=images
-  if (goal?.step) user.goalStep=goal.step
-  return [user,answer]
+  return [...messages,answer]
 }
 
 async function transcript(rpc, thread, blocks, previous, record, options) {
@@ -137,7 +148,7 @@ async function transcript(rpc, thread, blocks, previous, record, options) {
       for (const turn of turns) {
         if (turn.id === omitTurn) continue
         const items = messagesFor(turn, segment.cwd,capture,record?.goalTurns?.[turn.id],includeImages)
-        if (items.length && changes?.[turn.id]) items[1].changes=changes[turn.id]
+        if (items.length && changes?.[turn.id]) items.at(-1).changes=changes[turn.id]
         if (!items.length && messages.length && turn.items.some(item=>item.type==='contextCompaction')) {
           messages.at(-1).compacted = true
         }
@@ -254,18 +265,25 @@ export async function priorMessages(rpc,home,record,options={}) {
   return messages
 }
 
+function endsTurn(message) {
+  return message.role==='assistant' && !message.interim
+}
+
 function completedMessages(messages) {
   const result = []
-  for (let i = 1; i < messages.length; i += 2) {
-    const user = messages[i-1], answer = messages[i]
-    if (answer.error || answer.stopped || !answer.text) continue
-    result.push({role:'user', text:user.text,images:user.images}, {role:'assistant', text:answer.text})
+  let start = 0
+  for (const [i,answer] of messages.entries()) {
+    if (!endsTurn(answer)) continue
+    if (!answer.error && !answer.stopped && answer.text) {
+      for (const {role,text,images} of messages.slice(start,i+1)) result.push({role,text,images})
+    }
+    start=i+1
   }
   return result
 }
 
 // A cold tool-free thread must receive only the visible question/answer
-// pairs, even when the user switched to it from a tool-enabled thread.
+// turns, even when the user switched to it from a tool-enabled thread.
 export async function textHistory(rpc,home,record) {
   return completedMessages(await priorMessages(rpc,home,record,{restoreImages:true}))
 }
@@ -394,13 +412,13 @@ export class History {
       ? await readTranscript(rpc,home,thread,record,blocks,
           {capture:preview ? undefined : capture,includeNotes:true,changes,recent:body.recent},archived)
       : {messages:blocks.flatMap(b=>b.messages)}
-    if (preview) return {messages:messages.map(({role,text,handoff,handoffNote,stopped,goalStep,goalState})=>({role,text,handoff,handoffNote,stopped,goalStep,goalState}))}
+    if (preview) return {messages:messages.map(({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState})=>({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState}))}
     // Older indexes didn't recognize rejected compaction. Recover only from
     // the latest native turn so a past failure cannot rotate a healthy thread.
     const recovered = record && last?.status==='failed' && !relayHandoff(record.stats) && relayHandoff(turnError(last.error))
     if (recovered) record.stats={...record.stats,...recovered}
     const chat = {...summarize(record,thread,profile),messages,model:'',effort:'',
-      revision:record?.revision ?? messages.length/2,route:record?.route,stats:record?.stats}
+      revision:record?.revision ?? messages.filter(endsTurn).length,route:record?.route,stats:record?.stats}
     if (body.recent) Object.assign(chat,{historyCursor,moreHistory:!!historyCursor})
     if (record?.leadTeam) chat.leadTeam=record.leadTeam
     if (chat.stats) {

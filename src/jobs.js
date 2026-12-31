@@ -32,7 +32,7 @@ class Job {
     this.changes = null
     this.text = ''
     this.steers = []
-    this.images = this.body.images || []
+    this.imageCount = this.body.images?.length || 0
     this.started = this.compacted = false
     this.status = this.ready = this.progress = this.usage = null
   }
@@ -51,8 +51,8 @@ class Job {
       case 'approval': this.pending.set(event.requestId,event); break
       case 'resolved': this.pending.delete(event.requestId); break
       case 'steered':
-        this.steers.push(event.text)
-        if (event.images) this.images = this.images.concat(event.images)
+        this.steers.push({text:event.text,images:event.images,offset:event.offset})
+        this.imageCount += event.images?.length || 0
         this.goal?.update(event.text)
         break
     }
@@ -73,9 +73,9 @@ class Job {
     return {unsent:this.queue.map(item=>item.text),unsentImages:images.length ? images : undefined}
   }
   replay(send, prior, page) {
-    send({type:'snapshot',...this.summary(),...page,prompt:this.body.prompt,images:this.images,prior,steers:this.steers,queue:this.queue})
+    send({type:'snapshot',...this.summary(),...page,prompt:this.body.prompt,images:this.body.images,prior,steers:this.steers,text:this.text,queue:this.queue})
     for (const e of [this.status,this.ready,this.started && {type:'started'},...this.steps,this.changes,
-      {type:'replace',text:this.text},this.usage,this.compacted && {type:'compacted'},this.progress,...this.pending.values()]) if (e) send(e)
+      this.usage,this.compacted && {type:'compacted'},this.progress,...this.pending.values()]) if (e) send(e)
   }
   attach(send, signal) {
     this.listeners.add(send)
@@ -212,12 +212,12 @@ export class Jobs {
       } else {
         check(action === 'steer')
         check(!job.steering,'上一条补充仍在发送。',409)
-        check(job.images.length+(images?.length || 0)<=limits.images,'本轮图片已达上限，请排队发送。')
+        check(job.imageCount+(images?.length || 0)<=limits.images,'本轮图片已达上限，请排队发送。')
         const current = job.body
         job.steering=true
         try {
           await this.desk.follow(body.id,action,body)
-          if (current === job.body) job.publish({type:'steered',text,images})
+          if (current === job.body) job.publish({type:'steered',text,images,offset:job.text.length})
         } finally { job.steering=false }
       }
     }
@@ -248,7 +248,7 @@ export class Jobs {
         },policy=>{
           job.policy = policy
           if (!policy.background && !job.listeners.size) job.controller.abort()
-        },job.goal,team)
+        },job.goal,team,job.steers)
         check(end,'任务连接已关闭。',409)
         // A goal may span many CLI threads. Ordinary requests retain the single
         // follow-up guard. Only an explicit Web request can create a goal.

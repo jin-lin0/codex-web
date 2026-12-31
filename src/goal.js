@@ -1,6 +1,7 @@
 import { clip, redact } from './policy.js'
 
 export const goalReminder='本线程接近交接点。请在当前子任务安全结束后简述进度、文件变更、验证结果和剩余工作，不要创建交接文件。按本轮目标约定报告状态。尚有可自行执行的工作时以【目标继续】结尾，由网页交接。'
+export const handoffReminder='本线程接近交接点。请在当前子任务安全结束后简述进度、文件变更、验证结果和剩余工作，不要创建交接文件。若本次任务确实还有待执行的工作且无需用户决定，请在末尾单独写一行【交接后继续】。已完成或需等待用户时不要加此标记。'
 
 // One explicit Web send owns the objective and continuation budget. Never
 // infer a goal from old transcript text or accept its state from the browser.

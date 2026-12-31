@@ -154,8 +154,43 @@ test('即时补充可发送图片，拒绝把图片作为授权信息，持久�
   }
   assert.equal(accepted,true)
   const {messages}=await api('openChat',key)
-  assert.deepEqual(messages[0].images,[png])
-  assert.match(messages[0].text,/追加图片/)
+  assert.deepEqual(messages.filter(m=>m.role==='user'),[
+    {role:'user',text:'停止测试'},
+    {role:'user',text:'追加图片',images:[png],steer:true}
+  ])
+})
+
+test('仅聊天的多次即时补充在重连和重启后各保留一条，续聊时图片和文字只导入一次',async t=>{
+  const sent=[]
+  const app=await fixture({respond:e=>{sent.push(pictures(e.payload))}})
+  t.after(()=>app.close())
+  const {api,post}=await client(app)
+  const key={id:randomUUID(),profile:'demo'}
+  const job={...key,runId:randomUUID()}
+  const body={...key,mode:'chat',route:'',revision:0,model:'',effort:'',prompt:'原问题\n停止测试'}
+  const stream=await post('ask',{...body,...job})
+  for await(const e of readEvents(stream.body)) if(e.type==='delta') break
+  const inputs=[{text:'补充一\n换行',images:[png]},{text:'补充二'}]
+  for (const input of inputs) await api('control',{...job,action:'steer',...input})
+  const events=await Array.fromAsync(readEvents((await post('watch',job)).body))
+  const snapshot=events[0]
+  assert.equal(snapshot.type,'snapshot')
+  assert.equal(snapshot.images,undefined)
+  assert.deepEqual(snapshot.steers.map(({offset,...input})=>input),inputs)
+  assert.ok(snapshot.steers[0].offset>0)
+  assert.equal(events.at(-1).revision,1)
+  await app.restart()
+  const fresh=await client(app)
+  const {messages,revision,route}=await fresh.api('openChat',key)
+  assert.deepEqual(messages.filter(m=>m.role==='user'),[
+    {role:'user',text:body.prompt},...inputs.map(input=>({role:'user',steer:true,...input}))
+  ])
+  assert.equal(messages[1].interim,true)
+  assert.equal(messages.at(-1).role,'assistant')
+  const next=await fresh.post('ask',{...body,revision,route,prompt:'继续'})
+  assert.equal((await Array.fromAsync(readEvents(next.body))).at(-1).type,'done')
+  assert.deepEqual(app.requests.at(-1).text.match(/原问题|补充一|补充二|继续/g),['原问题','补充一','补充二','继续'])
+  assert.deepEqual(sent.at(-1),[png])
 })
 
 test('停止后带图队列原样退回，不能在其他会话的任务列表中取得图片',async t=>{

@@ -296,6 +296,7 @@ export function messageNode(item, profile, retry) {
     node.append(tag)
   }
   if (item.compacted) node.append(el('p','compact-note','Codex 已执行原生上下文压缩，CLI 未返回摘要正文。'))
+  if (item.steer) node.append(el('small','steer-label','补充'))
   if (item.goalStep) {
     const step=el('details','goal-step')
     const title=el('summary')

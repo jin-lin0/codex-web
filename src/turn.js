@@ -1,7 +1,7 @@
 import { WebError, turnError } from './validation.js'
 import { Approvals } from './approvals.js'
 import { projectActivity } from './activity.js'
-import { goalAnswer, goalReminder } from './goal.js'
+import { goalAnswer, goalReminder, handoffReminder } from './goal.js'
 import { browserCheck, browserTool } from './browser.js'
 import { teamToolNames } from './team-tools.js'
 import { shouldRotate, contextDue, prepareDue } from './policy.js'
@@ -187,7 +187,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       session.preparing = true
       // Only steer a working turn. Do not send a stand-alone model request to
       // summarize a finished answer or treat every completion as more work.
-      steerTurn(session,stats.goal ? goalReminder : '本线程接近交接点。请在当前子任务安全结束后简述进度、文件变更、验证结果和剩余工作，不要创建交接文件。若本次任务确实还有待执行的工作且无需用户决定，请在末尾单独写一行【交接后继续】。已完成或需等待用户时不要加此标记。')
+      steerTurn(session,stats.goal ? goalReminder : handoffReminder)
         .then(()=>{ if (!finished) session.prepared = true })
         .catch(()=>{ if (!finished) session.preparing = false })
     }

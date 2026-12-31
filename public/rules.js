@@ -46,3 +46,21 @@ export function relayUrl(value) {
     return url
   } catch { return null }
 }
+
+// The stream reports one cumulative reply per turn. Each accepted steer
+// records how much of that reply had appeared when the user sent it.
+export function splitReply(text, steers) {
+  const messages = []
+  let start = 0
+  for (const steer of steers) {
+    // A running older service sends plain strings without positions.
+    const input = typeof steer === 'string' ? {text:steer,offset:0} : steer
+    const before = text.slice(start,input.offset).trimEnd()
+    if (before) messages.push({role:'assistant',text:before,interim:true})
+    messages.push({role:'user',text:input.text,steer:true,images:input.images})
+    // A new assistant item normally follows the previous one with a blank
+    // line. A separate bubble already supplies that spacing.
+    start = input.offset + (text.startsWith('\n\n',input.offset) ? 2 : 0)
+  }
+  return {messages,text:text.slice(start)}
+}

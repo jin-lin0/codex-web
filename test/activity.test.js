@@ -90,3 +90,33 @@ test('追问只发送新问题，断流会终止执行中状态', async () => {
   assert.equal(bodies[0].route,chat.route)
   assert.doesNotMatch(JSON.stringify(bodies), /omitted|问题|回答|history/)
 })
+
+test('即时补充按发送位置分开显示，重连和替换回复不重复，重试带上本轮所有输入',async()=>{
+  const prior=[{role:'user',text:'上一轮'},{role:'assistant',text:'已完成'}]
+  const prompt='第一行\n第二行'
+  const chat=newChat('demo')
+  chat.messages=[...prior]
+  chat.draftImages=['原图']
+  const job=beginTurn(chat,prompt)
+  const steers=[{text:'调整范围',offset:3,images:['附图']},{text:'保留测试',offset:3}]
+  const expected=['上一轮','已完成',prompt,'进行中','调整范围','保留测试','新答复']
+  const events=[
+    {type:'delta',text:'进行中'},
+    ...steers.map(({text,images})=>({type:'steered',text,images})),
+    {type:'delta',text:'\n\n新答复'},
+    {type:'snapshot',prompt,prior,images:['原图'],steers,text:'进行中\n\n新答复',queue:[]},
+    {type:'replace',text:'进行中\n\n新答复'},
+    {type:'done',revision:2,interrupted:true}
+  ]
+  const views=[]
+  await runTurn(chat,job,type=>{
+    if (type==='steered' || type==='snapshot' || type==='replace' || type==='delta' && job.steers.length) views.push(chat.messages.map(m=>m.text))
+  },async()=>new Response(events.map(e=>JSON.stringify(e)).join('\n')).body)
+  assert.deepEqual(views,[[...expected.slice(0,5),''],[...expected.slice(0,6),''],expected,expected,expected])
+  assert.deepEqual(chat.messages[4].images,['附图'])
+  assert.equal(job.answer.stopped,true)
+  const retry=beginTurn(chat,'',true)
+  assert.equal(retry.request.prompt,prompt+'\n调整范围\n保留测试')
+  assert.deepEqual(retry.request.images,['原图','附图'])
+  assert.deepEqual(chat.messages.map(m=>m.text),['上一轮','已完成',retry.request.prompt,''])
+})

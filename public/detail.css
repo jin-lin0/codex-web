@@ -2,6 +2,7 @@
 .message { min-width:0; margin:0 0 36px; overflow-wrap:anywhere }
 .message:last-child { margin: 0 }
 .user { display: flex; align-items: flex-end; flex-direction: column }
+.steer-label { color:var(--muted); font-size:12px; margin:0 5px 5px 0 }
 .user .body { max-width:min(84%,660px); white-space:pre-wrap; background:var(--side); color:var(--ink); padding:13px 18px; border-radius:20px 20px 6px 20px; font-size:15.5px; line-height:1.7; overflow-wrap:anywhere }
 .msg-meta { white-space:nowrap; font-weight:620; font-size:15px; gap:9px; margin-bottom:13px; color:var(--ink) }
 .msg-meta img { width:24px; height:24px }

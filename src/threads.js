@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { chatId, check, validateImages } from './validation.js'
+import { splitReply } from '../public/rules.js'
 
 // Keep the Web chat -> CLI thread mapping beside the owning profile. The
 // browser can only address a Web chat, never supply a CLI ID or rollout path.
@@ -166,7 +167,7 @@ export async function bindThread(home, id, session) {
   session.record = record
 }
 
-export async function saveThread(home, id, session, prompt, images) {
+export async function saveThread(home, id, session, prompt, images, steers) {
   const {revision, route, mode, additional, threadId, turnId, projectRef} = session
   const record = {...session.record, id, revision, route, mode, additional, project:projectRef, updated:Date.now()}
   record.stats = session.stats
@@ -192,9 +193,9 @@ export async function saveThread(home, id, session, prompt, images) {
     const blocks = await supplements(home,record)
     const after = record.turnId ?? null
     if (blocks.at(-1)?.after !== after) blocks.push({after,messages:[]})
-    const pictures = [...(images || []),...session.steerImages]
-    blocks.at(-1).messages.push({role:'user',text:prompt,...(pictures.length && {images:pictures}),
-      ...(session.rotated && {handoff:true,handoffNote:session.handoffNote})},session.answer)
+    const reply = splitReply(session.answer.text,steers)
+    blocks.at(-1).messages.push({role:'user',text:prompt,images,
+      ...(session.rotated && {handoff:true,handoffNote:session.handoffNote})},...reply.messages,{...session.answer,text:reply.text})
     if (session.shortContext) record.shortText = true
     if (!record.threadId) record.preview ??= prompt.slice(0,80)
     record.pending = true

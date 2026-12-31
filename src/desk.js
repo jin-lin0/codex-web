@@ -194,10 +194,6 @@ export class Desk {
     }
     await steerTurn(session,text,images)
     if (images) session.hasImages=true
-    if (!session.project) {
-      session.steers.push(text)
-      if (images) session.steerImages.push(...images)
-    }
   }
 
   async prior(id,page) {
@@ -359,7 +355,7 @@ export class Desk {
     }
   }
 
-  async ask(body, signal, emit, onPolicy = ()=>{}, goal = null, team = null) {
+  async ask(body, signal, emit, onPolicy = ()=>{}, goal = null, team = null, steers = []) {
     validateChat(body,256000)
     const { profile, id, model, effort, revision, route, projectId, additionalProjectIds: additional = [] } = body
     check(!this.#historyBusy.has(id),'该对话正在使用，请稍后重试。',409)
@@ -431,9 +427,7 @@ export class Desk {
     session.interrupted = session.interrupting = session.forced = false
     session.continueTask = session.preparing = session.prepared = false
     session.capture = this.details.capture(profile,id)
-    session.steers = []
     session.hasImages = !!body.images
-    session.steerImages = []
     session.turnId = session.turnError = null
     session.rotated = !!rotate
     session.handoffNote = null
@@ -597,7 +591,7 @@ export class Desk {
       let stored = false
       try {
         if (persist) {
-          await saveThread(home, id, session, [body.prompt,...session.steers].join('\n'),body.images)
+          await saveThread(home,id,session,body.prompt,body.images,steers)
           stored = true
         } else stored = !!saved
       } catch {

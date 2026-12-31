@@ -572,7 +572,12 @@ test('即时补充使用原生当前轮，配置的保留时间内继续复用�
   body.revision=1
   const next=await send('next')
   assert.equal(next.events[0].fresh,false)
-  assert.match(JSON.stringify((await api('openChat',key)).messages),/additional instruction/)
+  for (const action of ['openChat','previewChat']) {
+    const {messages}=await api(action,key)
+    const inputs=messages.filter(m=>m.role==='user')
+    assert.deepEqual(inputs.map(m=>m.text),['停止测试','additional instruction','next'])
+    assert.equal(inputs[1].steer,true)
+  }
 })
 
 test('真实 CLI 提问可以经网页回答，回复仅用于该问题', async t=>{

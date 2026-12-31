@@ -11,13 +11,18 @@ const userInput = (text, images=[]) => [...images.map(url=>({type:'image',url}))
 
 // Only consider the last command. A build/test that happens to print a URL
 // must still finish, as must any work following a preview in the same shell.
-function startsPreview(item) {
+function previewCommand(item) {
   const command = (item.commandActions?.at(-1)?.command || item.command || '').trim()
   const last = command.split(/;|&&|\n/).at(-1).trim().replace(/\s+/g,' ')
   if (/[|&<>]/.test(last)) return false
   if (/^(?:npm|pnpm|yarn|bun) (?:run )?(?:dev|preview|serve)(?: |$)/.test(last)) return true
   if (/^(?:npx )?vite(?: preview| serve)?(?: -|$)/.test(last)) return true
   if (/^python3? -m http\.server(?: |$)/.test(last)) return true
+  // Accept a simple preview script launch, including a quoted virtualenv
+  // interpreter such as "$P" -u serve.py. Do not classify arbitrary Python
+  // files by a URL in their output or by server code earlier in the shell.
+  const python=last.match(/^(?:["']?(?:[\w./-]+\/)?python(?:3(?:\.\d+)?)?["']?|"?\$(?:P|PY|PYTHON)"?) (?:-u )?["']?((?:[\w./-]+\/)?(?:serve|server|preview)\.py)["']?$/)
+  if (python) return python[1]
   return /^node ["']?[\w$./-]+\.[cm]?js["']?(?: |$)/.test(last)
     && /\bcreateServer\s*\(/.test(command) && /\.listen\s*\(/.test(command)
 }
@@ -90,18 +95,40 @@ function executeTurn(session, prompt, options, emit, started, browser) {
     let notifications = 0, toolBatches = 0
     const activeTools = new Set()
     const previews = new Map()
-    function previewOutput(id, delta) {
-      if (!previews.has(id) || typeof delta !== 'string') return
-      const output = (previews.get(id) + delta).replace(/\x1b\[[0-9;]*m/g,'')
-      if (!/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{2,5}\b|Serving HTTP on \S+ port \d+/.test(output)) {
-        // CLI may split a local URL across output events.
-        previews.set(id,output.slice(-80))
-        return
-      }
+    function previewReady(id) {
       // The CLI still owns the process and shuts it down with the turn.
+      const preview=previews.get(id)
       previews.delete(id)
       activeTools.delete(id)
+      // An already running server hid the start of a browser tool batch.
+      // Count it once, only after the preview is confirmed. meter() still
+      // reconciles this fallback with actual usage notifications.
+      if (preview?.browserBatch) {
+        toolBatches++
+        meter()
+      }
       scheduleHandoff()
+    }
+    function previewOutput(id, delta) {
+      const preview=previews.get(id)
+      if (!preview || typeof delta !== 'string') return
+      const output = (preview.tail + delta).replace(/\x1b\[[0-9;]*m/g,'')
+      if (!/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{2,5}\b|Serving HTTP on \S+ port \d+/.test(output)) {
+        // CLI may split a local URL across output events.
+        preview.tail=output.slice(-80)
+        return
+      }
+      previewReady(id)
+    }
+    function browserProject() {
+      // Some CLI versions buffer output from long-running TTY commands until
+      // exit. Only credit a verified listener to a unique pending launch.
+      const candidates=[...previews].filter(([,p])=>typeof p.script==='string')
+      if (!candidates.length) return session.project
+      return {...session.project,onPreviewScript(script){
+        const matches=candidates.filter(([id,p])=>p.script===script && previews.get(id)===p)
+        if (matches.length===1) previewReady(matches[0][0])
+      }}
     }
     let priorTotal = session.cliTotal
     function meter(usage) {
@@ -230,7 +257,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
           reply({success:false,contentItems:[{type:'inputText',text:'本轮未授权团队调度。'}]})
           return true
         }
-        const pending=name===browserTool.name ? browserCheck(request.params.arguments,session.project,browser.signal)
+        const pending=name===browserTool.name ? browserCheck(request.params.arguments,browserProject(),browser.signal)
           : session.coordinator.call(name,request.params.arguments,browser.signal)
         browser.running.add(pending)
         pending.then(result=>{
@@ -276,9 +303,14 @@ function executeTurn(session, prompt, options, emit, started, browser) {
             // A provider may omit usage on tool-only responses. Use a local
             // estimate for non-overlapping tool batches until usage arrives.
             if (!activeTools.size) toolBatches++
+            else if (preview && activeTools.size===1) {
+              const server=previews.get(activeTools.values().next().value)
+              if (server) server.browserBatch=true
+            }
             activeTools.add(event.item.id)
-            if (tool==='commandExecution' && stats.goal && policy.auto && startsPreview(event.item)) {
-              previews.set(event.item.id,'')
+            const script=tool==='commandExecution' && stats.goal && policy.auto && previewCommand(event.item)
+            if (script) {
+              previews.set(event.item.id,{script,tail:''})
               previewOutput(event.item.id,event.item.aggregatedOutput)
             }
             meter()

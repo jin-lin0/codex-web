@@ -187,6 +187,18 @@ async function localHost(url,project,signal,expected) {
 export async function pageAccess(entry,project,signal) {
   const local=loopback.has(entry.hostname)
   const listener=local ? await localHost(entry,project,signal) : null
+  if (listener && project.cliPid && project.onPreviewScript) {
+    // Browser access may also be allowed by cwd. For handoff, require the
+    // exact listener to be a descendant of this CLI, not another workspace
+    // process. Never return process metadata to the browser or the model.
+    try {
+      if (await owned(listener.owner,{cliPid:project.cliPid},signal)) {
+        const command=await query('/bin/ps',['-ww','-p',String(listener.owner),'-o','command='],signal)
+        const script=command.match(/^(?:\/[^\n]*\/)?python(?:3(?:\.\d+)?)?\s+(?:-u\s+)?([\w./-]+\.py)$/i)?.[1]
+        if (script) project.onPreviewScript(script)
+      }
+    } catch { signal.throwIfAborted() }
+  }
   const cache=new Map()
   let checking
   async function hosts(url) {

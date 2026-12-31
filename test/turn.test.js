@@ -73,9 +73,50 @@ test('已输出本地地址的多个预览服务不阻塞强制交接，仍需�
   assert.equal(session.forced,true)
 })
 
+test('自定义 Python 预览须等地址就绪，且不能跳过同时执行的工作簿验证',async()=>{
+  const {session,start,output,emit,complete,requests,result}=turn()
+  start('preview',`cat > serve.py <<'PY'
+from http.server import ThreadingHTTPServer
+server=ThreadingHTTPServer(('127.0.0.1',0),Report)
+server.serve_forever()
+PY
+"$P" -u serve.py`)
+  await settle()
+  assert.deepEqual(requests,['turn/start'])
+  start('work','python3 -u finishbook.py && python3 -u validatebook.py')
+  output('preview','http://127.0.')
+  output('preview','0.1:41019/')
+  await settle()
+  assert.deepEqual(requests,['turn/start'])
+  emit('item/completed',{item:{type:'commandExecution',id:'work',status:'completed'}})
+  await settle()
+  assert.deepEqual(requests,['turn/start','turn/interrupt'])
+  complete('interrupted')
+  await result
+  assert.equal(session.forced,true)
+})
+
+test('延迟输出地址的服务不能吞掉浏览器批次，也不能在浏览器结束前打断',async()=>{
+  const {session,start,output,emit,complete,requests,result}=turn(97)
+  start('preview','python3 -u serve.py')
+  const item={id:'page',type:'dynamicToolCall',tool:'browser_check'}
+  emit('item/started',{item})
+  output('preview','http://127.0.0.1:5000/')
+  output('preview','http://127.0.0.1:5000/')
+  await settle()
+  assert.equal(session.stats.calls,99)
+  assert.deepEqual(requests,['turn/start','turn/steer'])
+  emit('item/completed',{item})
+  await settle()
+  assert.deepEqual(requests,['turn/start','turn/steer','turn/interrupt'])
+  complete('interrupted')
+  await result
+})
+
 test('构建、测试和后续有其他操作的命令即使打印本机网址也要等待完成',async()=>{
   const {start,output,emit,complete,requests,result}=turn()
-  const commands=['pnpm test','vite build','pnpm dev && npm test','echo pnpm preview','node test.js']
+  const commands=['pnpm test','vite build','pnpm dev && npm test','echo pnpm preview','node test.js',
+    'python3 -u train.py','python3 serve.py && python3 validatebook.py','python3 serve.py | tee serve.log','echo python3 preview.py']
   for (const command of commands) {
     start(command,command)
     output(command,'http://localhost:4308/')

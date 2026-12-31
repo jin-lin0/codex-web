@@ -157,8 +157,12 @@ function relayMessage({codexErrorInfo:info, message}) {
 
 export function turnError(error, images = false) {
   const message = relayMessage(error ?? {})
-  const match = message?.match(/^本会话累计调用已达到?\s*([1-9]\d{0,5})\s*次上限$/)
-    ?? message?.match(/^当前会话已达到?\s*([1-9]\d{0,5})\s*轮上限$/)
+  // Pirten may append several sentences about counting and scoring. Only
+  // ignore them after an explicit, complete instruction to start a new chat.
+  // Keep the actual limit fully anchored and the status/code checks above.
+  const limitMessage = message?.split(/[，,。]\s*请(?:直接)?新开(?:一个)?会话继续[。.]/,1)[0]
+  const match = limitMessage?.match(/^本会话累计调用已达到?\s*([1-9]\d{0,5})\s*次上限$/)
+    ?? limitMessage?.match(/^当前会话已达到?\s*([1-9]\d{0,5})\s*轮上限$/)
   if (match) {
     const limit = Number(match[1])
     const failure = new WebError('当前会话已达 ' + limit + ' 次调用上限，请交接到新线程或新建对话继续。',502,'sessionCallLimit')

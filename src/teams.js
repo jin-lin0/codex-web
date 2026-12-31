@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { profileStamp } from './credentials.js'
 import { displayText } from './details.js'
 import { conversationRoute } from './history.js'
+import { shouldRotate } from './policy.js'
 import { readTeam, readThread, writeTeam } from './threads.js'
 import { chatId, check, fields, publicError, validateChat } from './validation.js'
 import { Coordinator } from './team-tools.js'
@@ -106,10 +107,15 @@ export class Teams {
       const outcome=result && result.at>=(record?.updated || 0) ? result : null
       const state=active ? active.stopping?'stopping':active.waiting?'approval':'running'
         : pending?'queued':outcome?.state || (record?.starting?'interrupted':record?'done':'idle')
+      const stats=active?.stats || record?.stats
+      // A pre-upgrade failed thread may have reached the local threshold
+      // without a parsed provider reason. Never infer a provider verdict.
+      const nextHandoff=!active && !pending && stats?.goal?.state==='error' && policy.auto &&
+        !!(stats.sessionLimit || stats.compactionUnsupported || shouldRotate(policy,stats.nativeCalls))
       return {...member,state,revision:record?.revision ?? 0,stored:!!record,updated:record?.updated,
         assignment:active?.assignment || pending?.assignment,progress:active?.progress || outcome?.progress,
         needsHandoff:!!record?.threadId && !record.teamTools,
-        stats:active?.stats || record?.stats,goal:active?.goal,runId:active?.runId || pending?.body.runId,
+        stats,nextHandoff,goal:active?.goal,runId:active?.runId || pending?.body.runId,
         status:active?.activity || (!active && !pending ? outcome?.message : undefined)}
     }))
     return {...team,members,coordination:this.#runs.get(teamKey(ctx))?.summary(),limit:Math.min(policy.teamLimit || Infinity,this.desk.maxTasks),

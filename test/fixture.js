@@ -24,7 +24,13 @@ export async function fixture({ choose, respond, failure, onRequest, models, env
       return
     }
     const chunks = []
-    for await (const chunk of req) chunks.push(chunk)
+    try {
+      for await (const chunk of req) chunks.push(chunk)
+    } catch (error) {
+      // A stop or handoff can close the CLI while a request is in flight.
+      if (req.aborted && error.code==='ECONNRESET') return
+      throw error
+    }
     const payload = JSON.parse(Buffer.concat(chunks).toString())
     const text = payload.input.filter(item => item.role === 'user').flatMap(item => item.content)
       .map(part => part.text).join('\n')

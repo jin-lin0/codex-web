@@ -65,6 +65,21 @@ test('单会话调用上限仅提取次数，不能把其他额度、鉴权或�
   }
 })
 
+test('轮数上限允许续开指令后的说明变动，仍严格校验首句、状态和错误类型',()=>{
+  const text='当前会话已达 100 轮上限，请新开会话继续。上限按历史助手轮数计算，工具调用也可能增加轮数。本次请求不计分，已有记录仍按会话质量判定。'
+  const wrap=(message,status=400,code='invalid_request_error')=>JSON.stringify({status,type:'error',error:{code,type:code,message}})
+  for (const message of [text,wrap(text),wrap('本会话累计调用已达到 100 次上限，请直接新开一个会话继续。private-note')]) {
+    const failure=turnError({message,codexErrorInfo:'other'})
+    assert.deepEqual(relayHandoff(failure),{sessionLimit:100})
+    assert.doesNotMatch(failure.message,/计分|工作|历史助手|private-note/)
+  }
+  for (const message of [wrap(text,429),wrap(text,403),wrap(text,400,'insufficient_quota'),
+    wrap('今日额度不足。'+text),wrap('当前会话已达 100 轮上限，请检查余额。'),wrap('当前会话已达 100 轮上限，请新开会话继续前先充值。'),
+    wrap('本站不支持上下文压缩，请新开会话继续。其他错误')]) {
+    assert.equal(relayHandoff(turnError({message})),undefined)
+  }
+})
+
 test('仅识别明确拒绝上下文压缩的中转错误，不泄露响应内容或将其他压缩失败当成交接信号',()=>{
   const prefix='Error running remote compact task: '
   const text='本站不支持上下文压缩，请直接新开一个会话继续（private-test-detail）'

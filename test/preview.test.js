@@ -8,12 +8,61 @@ import { once } from 'node:events'
 import { gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import { readEvents } from '../public/api.js'
-import { fixture, client, toolAction } from './fixture.js'
+import { fixture, client, toolAction, replyText } from './fixture.js'
 import { pageURL, pageAccess, publicAddress, publicHosts } from '../src/preview-access.js'
 import { chromePath } from '../src/chrome.js'
 import { browserCheck } from '../src/browser.js'
 
 const chromium={skip:!chromePath() && '需要安装 Chrome 或设置 CHROME_PATH',timeout:45000}
+
+test('Python 预览不输出网址时，真实 CLI 只在浏览器核实服务归属并完成验证后交接',chromium,async t=>{
+  // Do not print a URL: the CLI may deliver the first output only to the
+  // model. The verified listener is the sole readiness signal in this case.
+  const cmd=`export P=python3
+cat > serve.py <<'PY'
+import os,signal
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+signal.alarm(30)
+class Page(BaseHTTPRequestHandler):
+ def do_GET(self):
+  self.send_response(200)
+  self.send_header("Content-Type","text/html")
+  self.end_headers()
+  self.wfile.write(b"<p>fixture</p>")
+server=ThreadingHTTPServer(('127.0.0.1',0),Page)
+print("READY",server.server_port,os.getpid(),flush=True)
+server.serve_forever()
+PY
+"$P" -u serve.py`
+  let port
+  const app=await fixture({respond:e=>{
+    if (e.n===1) return toolAction(e,'exec_command',{cmd,tty:true,login:false,yield_time_ms:3000})
+    if (e.n===2) {
+      const output=e.payload.input.findLast(i=>i.type==='function_call_output')?.output
+      const match=String(output).match(/READY (\d+) (\d+)/)
+      if (!match) return replyText(e,'脚本未就绪。\n【目标受阻】')
+      port=match[1]
+      t.diagnostic('临时预览 PID '+match[2]+' 端口 '+port)
+      return toolAction(e,'browser_check',{url:'http://127.0.0.1:'+port+'/',screenshot:false})
+    }
+    return replyText(e,'已完成。\n【目标完成】')
+  }})
+  t.after(()=>app.close())
+  const {api,post}=await client(app), profile='demo'
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true,prepare:1,force:2}})
+  const fullRoute=(await api('settings',{profile})).providers.find(p=>p.id==='local').route
+  const stream=await post('ask',{id:randomUUID(),profile,mode:'full',fullRoute,model:'',effort:'',
+    revision:0,route:'',prompt:'验证本地网页',goalLimit:1})
+  const events=await Array.fromAsync(readEvents(stream.body))
+  assert.ok(port)
+  const checked=events.findIndex(e=>e.step?.kind==='browser' && e.step.status==='completed')
+  const handoff=events.findIndex(e=>e.type==='activity' && e.status.includes('已达强制交接'))
+  assert.ok(checked>=0 && handoff>checked)
+  assert.equal(events.filter(e=>e.type==='next').length,1)
+  assert.deepEqual(events.at(-1).stats.goal,{state:'complete',used:1,limit:1})
+  assert.match(app.requests.at(-1).text,/网页强制交接/)
+})
 
 test('已核实的本地项目可加载解压后超过 8 MiB 的脚本，返回报告不含请求凭证',chromium,async t=>{
   const bundle=gzipSync(Buffer.from('document.body.innerText="loaded"'.padEnd(8*1024*1024+1)))

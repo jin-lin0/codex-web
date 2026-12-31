@@ -11,7 +11,7 @@ const labels={idle:'待分派',queued:'排队中',running:'执行中',approval:'
   stalled:'进度停滞',limit:'续做达上限',unclear:'待核对',error:'执行出错'}
 const busy=m=>['queued','running','approval','stopping'].includes(m.state)
 const assignable=m=>!busy(m) && !['missing','interrupted'].includes(m.state)
-const resultReady=m=>m.stored && m.state==='done'
+const resultReady=m=>m.stored && m.state==='done' && m.stats?.goal?.state!=='error'
 const leadOf=team=>team.members.find(m=>m.id===team.lead)
 const filters={all:'全部',attention:'待处理',active:'执行中',queued:'排队',draft:'草稿'}
 
@@ -129,7 +129,7 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     const state=m.state==='done' && labels[m.stats?.goal?.state] ? m.stats.goal.state : m.state
     const status=row.querySelector('.member-state')
     status.className='member-state is-'+state
-    status.textContent=labels[state]
+    status.textContent=m.nextHandoff?'中断 · 待交接':labels[state]
     const stats=m.stats || {}
     const parts=[dir?dir.name:'全部目录']
     if (stats.segment>1) parts.push('第 '+stats.segment+' 段')
@@ -146,6 +146,11 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     }
     if (v.team.coordination?.members.includes(m.id)) parts.push('已授权')
     if (m.status) parts.push(m.status)
+    else if (m.nextHandoff) {
+      parts.push(stats.sessionLimit?'服务商单会话上限 '+stats.sessionLimit:
+        stats.compactionUnsupported?'服务商不支持上下文压缩':'已到本地交接阈值')
+      parts.push('下次发送工具任务时交接')
+    }
     if (m.state==='missing') parts.push('请检查归档、目录或绑定')
     const meta=row.querySelector('.team-stats')
     meta.textContent=parts.join('  ·  ')

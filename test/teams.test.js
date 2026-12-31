@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdir,realpath,copyFile,readFile} from 'node:fs/promises'
+import {mkdir,realpath,copyFile,readFile,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {fixture,client,replyText,toolAction} from './fixture.js'
@@ -113,6 +113,7 @@ test('Pirten 团队拒绝重复任务和疑似凭证，首个失败暂停后续�
   assert.equal((await events.next()).value.state,'failed')
   const paused=await load()
   assert.equal(paused.paused,true)
+  assert.equal(paused.members[0].nextHandoff,true)
   assert.equal(paused.members[1].state,'queued')
   assert.equal(app.requests.length,1)
   assert.match(app.requests[0].text,/Never delegate/)
@@ -121,6 +122,31 @@ test('Pirten 团队拒绝重复任务和疑似凭证，首个失败暂停后续�
   assert.equal(rest.at(-1).id,b.id)
   assert.equal(rest.at(-1).state,'done')
   assert.ok(app.requests.slice(1).every(r=>!r.text.includes('实现数据清理')))
+})
+
+test('旧版轮数错误可在打开原对话时恢复原因，团队保护不会自动重试',async t=>{
+  const {app,home,load,add,run,api}=await teamSetup(t,{failure:()=>({status:400,type:'error',
+    error:{code:'invalid_request_error',type:'invalid_request_error',
+      message:'当前会话已达 100 轮上限，请新开会话继续。上限按历史助手轮数计算，工具调用也可能增加轮数。本次请求不计分。'}})},'pirten')
+  const team=await add(await load(),'核验')
+  const stream=await run(team,[[team.members[0],'检查已有工作']],{goalLimit:3})
+  const events=await Array.fromAsync(readEvents(stream.body))
+  assert.equal(events.at(-1).state,'failed')
+  assert.match(events.at(-1).message,/100 次调用上限/)
+  const path=join(home,'.codex-pirten/web-threads',team.lead+'.json')
+  const record=JSON.parse(await readFile(path,'utf8'))
+  delete record.stats.sessionLimit
+  Object.assign(record.stats,{calls:100,nativeCalls:100})
+  record.starting=false
+  await writeFile(path,JSON.stringify(record))
+  const before=(await load()).members[0]
+  assert.equal(before.nextHandoff,true)
+  assert.equal(before.stats.sessionLimit,undefined)
+  const chat=await api('openChat',{profile:'pirten',id:team.lead})
+  assert.equal(chat.stats.sessionLimit,100)
+  assert.equal((await load()).members[0].stats.sessionLimit,100)
+  assert.equal(app.requests.length,1)
+  assert.doesNotMatch(JSON.stringify({events,chat}),/本次请求不计分/)
 })
 
 test('不同项目不共用成员，未开启团队保护的配置可独立安排任务，手动任务不受团队派发上限限制',async t=>{

@@ -650,6 +650,17 @@ export class Desk {
       }
     } else if (action !== 'listChats') chatId(body.id)
     else fields(body,['profile','cursor','query','archived','pinned'])
+    // This read-only projection can share the live RPC, just like watch().
+    // Never resume, close, or update the index of a running conversation.
+    if (action==='earlier') {
+      const session=this.#sessions.get(body.id)
+      if (session?.busy) {
+        check(session.profile===profile && session.activeTurn && session.record,'正在切换任务，请稍后再试。',409)
+        const home=profileHome(profile,this.#options.env)
+        await checkThreadHome(home)
+        return this.#history.action(action,session.rpc,home,body,this.#projects,this.details.capture(profile,body.id))
+      }
+    }
     // Preserve the state at submission, even if a job ends during CLI startup.
     const busyMessage='对话正在使用，请稍后重试。'
     const busy=id=>active(id) || this.#sessions.get(id)?.busy || this.#historyBusy.has(id)
@@ -669,7 +680,7 @@ export class Desk {
       const session = this.#sessions.get(id)
       check(!session || session.profile === profile, '对话与配置不匹配。', 409)
       check(!occupied.has(id) && !busy(id),busyMessage,409)
-      if (session && method !== 'previewChat') this.forget(id)
+      if (session && method !== 'previewChat' && method !== 'earlier') this.forget(id)
       if (id) this.#historyBusy.add(id)
       try {
         const result = await this.#history.action(method,rpc,home,params,this.#projects,this.details.capture(profile,id))

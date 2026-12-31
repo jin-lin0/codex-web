@@ -6,7 +6,9 @@
 #workMenu.attention::after { content:''; position:absolute; top:4px; right:3px; width:6px; height:6px; border-radius:50%; background:var(--accent) }
 #workMenu svg { stroke-width:2.8 }
 #taskCenter { min-width:0 }
-#earlier { display:flex; margin:10px auto 0; color:var(--muted); font-size:13px }
+#earlier { display:flex; margin:14px auto 0; color:var(--text); font-size:13px; border-radius:18px }
+#earlier:not([hidden]) + #messages { padding-top:18px }
+#scroll:focus-visible { outline:2px solid var(--accentLine); outline-offset:-2px }
 .desk-modal[open] { display:flex; flex-direction:column; width:min(600px,94vw); overflow:hidden }
 .desk-modal .dialog-body { overflow:auto; padding-top:10px; min-height:0 }
 .desk-modal .dialog-title { flex:none }

@@ -165,7 +165,7 @@ export function setupWorkspace({chat,composer,jobs,toast,confirm,projects,openCh
       older.disabled=false
       render()
     })
-    if (current.moreHistory && !jobs.has(current.id)) root.insertBefore(older,list)
+    if (current.moreHistory) root.insertBefore(older,list)
     function render() {
       const q=input.value.toLowerCase().trim()
       list.replaceChildren()
@@ -223,6 +223,7 @@ export function setupWorkspace({chat,composer,jobs,toast,confirm,projects,openCh
       root.append(b)
     }
     if (c.messages.length) item('搜索当前对话','search',searchChat)
+    if (c.moreHistory) item('加载完整历史','clock',()=>action(()=>loadOlder(true)))
     if (c.project && projects.has(c.project)) item('项目文件与 Git','folder',()=>browse(c.project))
     if (g) item('项目资料','fileCode',()=>notes({profile:c.profile,key:g.key,signature:g.signature},null,true))
     if (c.messages.length && !jobs.has(c.id) && !c.readOnly && !composer.text && !c.draftImages?.length) item('继续上次任务','restore',()=>action(()=>{
@@ -264,7 +265,6 @@ export function setupWorkspace({chat,composer,jobs,toast,confirm,projects,openCh
   }
   $('taskCenter').onclick=tasks
   $('workMenu').onclick=menu
-  $('earlier').onclick=()=>loadOlder(false)
   document.addEventListener('keydown',e=>{
     if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase()==='f' && !document.querySelector('dialog[open]')) {
       e.preventDefault()

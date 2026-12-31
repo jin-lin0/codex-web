@@ -161,10 +161,10 @@ function streamingMessage(chat, job) {
   return { node, update, steps }
 }
 
-export function setupMessages(retry, saveAsTemplate, fork) {
+export function setupMessages(retry, saveAsTemplate, fork, loadOlder) {
   const scroll = $('scroll')
   const list = $('messages')
-  let follow = true, stream, frame, ticker
+  let follow = true, stream, frame, ticker, lastTop=0
   function timeTask(job) {
     clearInterval(ticker)
     if (!job) return
@@ -180,13 +180,30 @@ export function setupMessages(retry, saveAsTemplate, fork) {
   function toBottom() {
     follow = true
     scroll.scrollTop = scroll.scrollHeight
+    lastTop=scroll.scrollTop
     $('latest').hidden = true
   }
   $('latest').onclick = toBottom
-  scroll.onscroll = () => {
-    follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 80
-    $('latest').hidden = follow || !scroll.clientHeight
+  const earlier=$('earlier')
+  earlier.onclick=()=>loadOlder(false,true)
+  function trackPosition() {
+    lastTop=scroll.scrollTop
+    follow=scroll.scrollHeight-scroll.clientHeight-lastTop<=3
+    $('latest').hidden=follow || !scroll.clientHeight
   }
+  scroll.onscroll=()=>{
+    const upward=scroll.scrollTop<lastTop
+    trackPosition()
+    if (upward && lastTop<=48 && !earlier.hidden && !earlier.disabled) loadOlder()
+  }
+  // A short page may not have enough content to fire a scroll event.
+  scroll.addEventListener('wheel',event=>{
+    if (event.deltaY>=0 || event.ctrlKey || scroll.scrollTop>0 || earlier.hidden || earlier.disabled) return
+    for (let el=event.target;el && el!==scroll;el=el.parentElement) {
+      if (el.scrollTop>0) return
+    }
+    loadOlder()
+  },{passive:true})
   new ResizeObserver(() => {
     const focus=document.activeElement
     if (list.contains(focus) && focus.matches('.preview-zoom')) {
@@ -194,7 +211,31 @@ export function setupMessages(retry, saveAsTemplate, fork) {
     } else if (follow) toBottom()
   }).observe(scroll)
 
-  function render(chat, job, append = false) {
+  function historyNode(message,chat,last=false) {
+    const node=savedMessage(message,chat,last?retry:null)
+    if (message.role==='user' && message.text && !message.goalStep) {
+      node.querySelector('.actions').append(button('list','存为模板',()=>saveAsTemplate(message.text)),
+        button('compare','在新对话编辑并分支',()=>fork(message)))
+    }
+    return node
+  }
+
+  // Keep the live answer, expanded tools and any pending approvals in place.
+  // Measure the same message on both sides of the insertion, including any
+  // size change when the last page removes the load button.
+  function prepend(chat,items,updateHeader) {
+    const anchor=list.firstElementChild
+    const top=anchor?.getBoundingClientRect().top
+    const fragment=document.createDocumentFragment()
+    for (const item of items) fragment.append(historyNode(item,chat))
+    list.prepend(fragment)
+    updateHeader()
+    if (anchor) scroll.scrollTop+=anchor.getBoundingClientRect().top-top
+    trackPosition()
+  }
+
+  function render(chat, job, append = false, preserve = false) {
+    const keepTop=preserve && !follow ? scroll.scrollTop : null
     cancelAnimationFrame(frame)
     frame = null
     stream = null
@@ -206,20 +247,16 @@ export function setupMessages(retry, saveAsTemplate, fork) {
       if (job?.answer === message) {
         stream = streamingMessage(chat, job)
         list.append(stream.node)
-      } else {
-        const last = message === chat.messages.at(-1)
-        const node=savedMessage(message, chat, last ? retry : null)
-        if (message.role==='user' && message.text && !message.goalStep) {
-          node.querySelector('.actions').append(button('list','存为模板',()=>saveAsTemplate(message.text)),
-            button('compare','在新对话编辑并分支',()=>fork(message)))
-        }
-        list.append(node)
-      }
+      } else list.append(historyNode(message,chat,message===chat.messages.at(-1)))
     }
-    toBottom()
+    if (keepTop===null) toBottom()
+    else {
+      scroll.scrollTop=keepTop
+      trackPosition()
+    }
   }
   return {
-    render,
+    render,prepend,
     refresh() {
       if (frame || !stream) return
       frame = requestAnimationFrame(() => {

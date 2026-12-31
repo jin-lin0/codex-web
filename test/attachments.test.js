@@ -177,3 +177,30 @@ test('停止后带图队列原样退回，不能在其他会话的任务列表�
   assert.deepEqual(done.unsent,['待发送'])
   assert.deepEqual(done.unsentImages,[png])
 })
+
+test('单线程按游标加载更早轮次，保留首轮图片，后续追加消息不改变历史边界',async t=>{
+  const app=await fixture({respond:e=>replyText(e,'结果 '+e.n)})
+  t.after(()=>app.close())
+  const {api,post}=await client(app)
+  const key={profile:'demo',id:randomUUID()}
+  const {policy,version}=await api('policy',{profile:key.profile})
+  await api('policy',{profile:key.profile,policy:{...policy,keepAlive:30},version})
+  const body={...key,mode:'ask',route:'',revision:0,model:'',effort:''}
+  async function add(n) {
+    const res=await post('ask',{...body,prompt:'问题 '+n,images:n===1?[png]:undefined})
+    const events=await Array.fromAsync(readEvents(res.body))
+    assert.equal(events.at(-1).type,'done')
+    body.revision=events.at(-1).revision
+    body.route=events.find(e=>e.type==='ready').route
+  }
+  for(let i=1;i<=12;i++) await add(i)
+  const recent=await api('openChat',{...key,recent:1})
+  assert.equal(recent.messages.length,20)
+  assert.equal(recent.messages[0].text,'问题 3')
+  assert.ok(recent.historyCursor.turns)
+  await add(13)
+  const page=await api('earlier',{...key,cursor:recent.historyCursor,recent:1})
+  assert.deepEqual(page.messages.map(m=>m.text),['问题 1','结果 1','问题 2','结果 2'])
+  assert.deepEqual(page.messages[0].images,[png])
+  assert.equal(page.moreHistory,false)
+})

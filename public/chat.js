@@ -83,7 +83,8 @@ function receive(chat, job, data) {
   switch (data.type) {
     case 'snapshot': {
       const {prompt,prior,steers,queue,mode,model,effort,revision,route,project} = data
-      Object.assign(chat,{mode,model,effort,revision,route,project,depth:data.recent,moreHistory:!!data.moreHistory})
+      Object.assign(chat,{mode,model,effort,revision,route,project,depth:data.recent,historyCursor:data.historyCursor,
+        moreHistory:!!data.moreHistory || revision>0 && !prior.length})
       job.since = data.updated || job.since
       job.request.prompt = prompt
       job.answer = {role:'assistant',text:'',stopped:true}

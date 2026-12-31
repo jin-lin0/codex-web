@@ -10,7 +10,7 @@ import { Desk } from './desk.js'
 import { browserCheck } from './browser.js'
 import { check, WebError, publicError, fields, chatId } from './validation.js'
 
-const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
+const historyRoutes = new Set(['listChats','openChat','earlier','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
 const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'taskSettings', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'reveal', 'approval', 'testBrowser', 'team', 'teamRun','tasks','cancelQueued','notes','inspect', ...historyRoutes])
 
 function json(res, value, status = 200) {

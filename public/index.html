@@ -78,7 +78,10 @@
       </header>
       <div id="notice" hidden role="alert"></div>
       <section id="conversation" class="empty">
-        <div class="scroll" id="scroll"><button class="text-btn" id="earlier" hidden>加载更早的消息</button><div id="messages" class="measure"></div></div>
+        <div class="scroll" id="scroll" tabindex="0" aria-label="对话消息">
+          <button type="button" class="outline" id="earlier" aria-controls="messages" hidden>加载更早的消息</button>
+          <div id="messages" class="measure"></div>
+        </div>
         <div id="entry" class="measure">
           <button id="latest" class="icon-btn" aria-label="滚动到底部" data-icon="down" hidden></button>
           <div id="home">

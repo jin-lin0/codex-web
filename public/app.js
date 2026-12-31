@@ -1,6 +1,6 @@
 import { $, icon, el } from './render.js'
 import { pref, saveOptions, applyOptions, startPreferences } from './storage.js'
-import { api,hasWorkspace } from './api.js'
+import { api,hasWorkspace,readEvents } from './api.js'
 import { applyChatDefaults, beginTurn, nameOf, newChat, projectRef, runTurn, ticket } from './chat.js'
 import { setupSidebar, mobile, hideMobile } from './sidebar.js'
 import { setupMessages } from './messages.js'
@@ -127,8 +127,9 @@ async function openChat(chat, { fromSidebar = false } = {}) {
     const data = await api('openChat',{...handle(chat),recent:recent || undefined})
     if (selected !== chat) return
     chat.depth=recent
-    chat.moreHistory=false
     if (jobs.has(chat.id)) return show(chat)
+    chat.historyCursor=data.historyCursor
+    chat.moreHistory=!!data.moreHistory
     const hasDraft = (current===chat ? composer.text : drafts.get(chat.id)) || chat.draftImages?.length || chat.preparing
     const draftMode = chat.mode
     Object.assign(chat,applyOptions(data),{stale:false,readOnly:data.readOnly,confirmProvider:data.confirmProvider})
@@ -146,25 +147,50 @@ async function openChat(chat, { fromSidebar = false } = {}) {
   }
 }
 
-async function loadOlder(all) {
-  const c=current
-  if (c.loading || !c.moreHistory || jobs.has(c.id)) return
-  const scroll=$('scroll')
-  const recent=all?0:Math.min(10000,(c.depth || 1)+Math.max(1,depth()))
-  c.loading=$('earlier').disabled=true
+// An existing service can still be running the previous paging protocol.
+// Read only the first snapshot of a watch and leave the live stream attached.
+async function expandedHistory(c,job,recent,signal) {
+  let data
+  if (job) {
+    const stream=await api('watch',{...ticket(job),recent},signal)
+    for await (const event of readEvents(stream)) {
+      if (event.type==='snapshot') data={...event,messages:event.prior}
+      break
+    }
+  } else data=await api('openChat',{...handle(c),recent},signal)
+  if (!data || data.revision!==c.revision) throw new Error('对话刚刚更新，请再试一次。')
+  const added=data.messages.length-(c.messages.length-(job?2:0))
+  if (added<0 || !added && !data.moreHistory) throw new Error('暂时读不到更早的消息，请稍后重试。')
+  return {...data,messages:data.messages.slice(0,added)}
+}
+
+async function loadOlder(all=false,manual=false) {
+  const c=current,job=jobs.get(c.id)
+  if (c.loading || c.paging || !c.moreHistory) return
+  const controller=c.paging=new AbortController()
+  const previous=c.messages
+  const limit=all?0:depth()
+  const nextDepth=(c.depth || 1)+limit
+  renderSession()
   try {
-    const data=await api('openChat',{...handle(c),recent:recent || undefined})
-    if (current!==c || jobs.has(c.id)) return
-    if (c.revision!==data.revision) return toast('历史已有更新，请重新打开对话。')
-    const bottom=scroll.scrollHeight-scroll.scrollTop
-    c.depth=recent
-    c.moreHistory=!!data.moreHistory
-    c.messages=data.messages
-    renderSession()
-    messages.render(c)
-    scroll.scrollTop=scroll.scrollHeight-bottom
-  } catch(e) {toast(e.message)}
-  finally { c.loading=$('earlier').disabled=false;renderSession() }
+    const page=c.historyCursor
+      ? await api('earlier',{...handle(c),cursor:c.historyCursor,recent:limit || undefined},controller.signal)
+      : await expandedHistory(c,job,limit && nextDepth<=100?nextDepth:undefined,controller.signal)
+    if (controller.signal.aborted || current!==c || c.messages!==previous) return
+    c.depth=nextDepth
+    c.historyCursor=page.historyCursor
+    c.moreHistory=!!page.moreHistory
+    c.messages=[...page.messages,...previous]
+    if (job) job.recent=c.moreHistory && nextDepth<=100?nextDepth:undefined
+    messages.prepend(c,page.messages,renderSession)
+    renderChanges()
+    if (all || manual) toast(c.moreHistory?'已加载更早的消息，向上滚动查看':'已加载完整历史')
+  } catch(e) {
+    if (current===c && !controller.signal.aborted) toast(e.message)
+  } finally {
+    if (c.paging===controller) delete c.paging
+    if (current===c) renderSession()
+  }
 }
 
 function confirmAction(title, description, fn, name, label) {
@@ -246,7 +272,10 @@ function renderHistory() {
 }
 function renderSession() {
   const job = jobs.get(current.id)
-  $('earlier').hidden=!!job || !current.moreHistory
+  const earlier=$('earlier')
+  earlier.hidden=!current.moreHistory
+  earlier.disabled=!!current.paging
+  earlier.textContent=current.paging?'正在加载更早的消息…':'加载更早的消息'
   const stats = current.stats
   const forceDue=handoffDue(current)
   $('title').disabled = !current.messages.length || !!job || !!current.loading
@@ -426,6 +455,7 @@ function show(chat, { discard = false, append = false } = {}) {
     current.teamActive=true
     trackTeam(current.profile)
   }
+  if (switching) current.paging?.abort()
   if (switching && !discard) rememberDraft()
   current = chat
   if (switching) $('home').scrollTop=0
@@ -537,6 +567,7 @@ async function send(retry = false) {
     },undefined,'确认并发送')
   }
   if (chat.loading) return
+  if (chat.paging) return toast('正在读取历史，请稍后发送。')
   if (chat.goalLimit && !$('goalLimit').reportValidity()) return
   if (chat.mode==='full' && chat.confirmation?.mode!=='full') return composer.bindFullRoute(()=>send(retry))
   if (chat.mode==='enhanced' && chat.confirmation?.mode!=='enhanced') return composer.confirmEnhanced(()=>send(retry))
@@ -563,7 +594,7 @@ async function monitor(chat,turn) {
     if (type==='changes' || type==='ready') renderChanges()
     if (['next','snapshot','steered'].includes(type) || (type==='ready' && data.rotated)) {
       renderControls()
-      messages.render(chat,turn)
+      messages.render(chat,turn,false,true)
       renderTitle()
     } else {
       if (['usage','ready','queue','started','status'].includes(type)) renderSession()
@@ -660,7 +691,7 @@ const messages = setupMessages(action => {
     },undefined,'重新执行')
   }
   return send(true)
-}, saveAsTemplate, message=>workspace.fork(message))
+}, saveAsTemplate, message=>workspace.fork(message), loadOlder)
 $('handoff').onclick = () => {
   current.handoff = !current.handoff
   renderSession()

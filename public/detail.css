@@ -157,7 +157,7 @@ fieldset:disabled { opacity: .7 }
 .log-filters button[data-kind=issue] { color:var(--bad) }
 .log-filters button[data-kind=issue][aria-pressed=true] { background:color-mix(in srgb,var(--bad) 10%,var(--surface)) }
 .work-log > .text-btn { width:100%; color:var(--accentText); font-size:12px }
-.work-log ol { list-style:none; margin:0 1px 1px; padding:4px 8px 8px; max-height:min(42dvh,410px); overflow:auto; overscroll-behavior:contain; border-top:1px solid var(--line) }
+.work-log ol { list-style:none; margin:0 1px 1px; padding:4px 8px 8px; max-height:min(42dvh,410px); overflow:auto; border-top:1px solid var(--line) }
 .work-log ol:not(:has(> li:nth-child(7))):has(.tool-detail[open]) { max-height:min(55dvh,520px) }
 .log-step { position:relative; min-width:0 }
 .log-step:not(:last-child)::before { content:""; position:absolute; left:19px; top:31px; bottom:-10px; border-left:1px solid var(--border); pointer-events:none }

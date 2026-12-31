@@ -776,3 +776,49 @@ test('上下文先于调用次数到达阈值，下一次发送时交接，可�
   assert.equal(recent.messages[0].text,'第二次核验')
   assert.equal((await api('openChat',key)).messages.length,4)
 })
+
+test('交接后只读更早的记录，运行中和完成后都能分页，不重发也不修改当前轮次',async t=>{
+  const {api,post,send,key,body,job,app,index}=await setup(t,{respond:e=>{
+    if(e.n===4) return toolAction(e,'request_user_input',{questions:[
+      {header:'Scope',id:'scope',question:'是否继续？',options:[
+        {label:'是',description:'继续'},{label:'否',description:'暂停'}]}
+    ]})
+    return replyText(e,'结果 '+e.n)
+  }})
+  await send('第一段')
+  await send('第二段',{handoff:true})
+  await send('第三段',{handoff:true})
+  const projected=await api('openChat',{...key,recent:1})
+  const earlier=cursor=>api('earlier',{...key,cursor,recent:1})
+  assert.deepEqual(projected.historyCursor,{before:2})
+  const middle=await earlier(projected.historyCursor)
+  assert.deepEqual(middle.messages.map(m=>m.text),['第二段','结果 2'])
+  assert.deepEqual(middle.historyCursor,{before:1})
+  assert.equal((await post('earlier',{...key,cursor:{before:4}})).status,409)
+  const stream=await post('ask',{...body,prompt:'第四段',handoff:true})
+  const events=readEvents(stream.body)
+  let pending
+  for (;;) {
+    const {value,done}=await events.next()
+    assert.ok(!done,'应等待用户补充信息')
+    if(value.kind==='question') {pending=value;break}
+  }
+  const watch=await post('watch',{...job,recent:1})
+  const reader=readEvents(watch.body)
+  const snapshot=(await reader.next()).value
+  await reader.return()
+  assert.equal(snapshot.moreHistory,true)
+  assert.deepEqual(snapshot.historyCursor,{before:3})
+  const before=await index()
+  const recent=await earlier(snapshot.historyCursor)
+  assert.equal(recent.messages[0].text,'第三段')
+  const rest=await api('earlier',{...key,cursor:recent.historyCursor})
+  assert.equal(rest.moreHistory,false)
+  assert.deepEqual(rest.messages.map(m=>m.text),['第一段','结果 1','第二段','结果 2'])
+  assert.deepEqual(await index(),before)
+  assert.equal(app.requests.length,4)
+  await api('control',{...job,action:'answer',requestId:pending.requestId,answers:['是']})
+  assert.equal((await Array.fromAsync(events)).at(-1).type,'done')
+  assert.equal(app.requests.length,5)
+  assert.deepEqual((await api('openChat',key)).messages.filter(m=>m.role==='user').map(m=>m.text),['第一段','第二段','第三段','第四段'])
+})

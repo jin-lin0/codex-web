@@ -128,9 +128,13 @@ function showActions(chat,trigger,actions) {
   rename.focus({preventScroll:true})
 }
 
+const needsReply=job=>!!job?.approvals.size || job?.goal?.state==='input' && !job.queue.length
+
 function jobLabel(job,chat) {
   if (!job && chat?.teamActive) return chat.teamWaiting?'待处理':'执行中'
   if (!job) return ''
+  if (job.goal?.state==='wait') return '待复查'
+  if (job.goal?.state==='input') return job.queue.length?'排队中':'待回答'
   if (!job.approvals.size) return '生成中'
   return [...job.approvals.values()].some(item=>item.kind==='question') ? '待回答' : '待审批'
 }
@@ -138,7 +142,7 @@ function jobLabel(job,chat) {
 function historyRow(chat, job, active, actions, text) {
   const draft = !chat.stored && !chat.messages.length
   const title = draft && !chat.name && text ? text.trim().replace(/\s+/g, ' ').slice(0, 55) : nameOf(chat)
-  const waiting = !!job?.approvals.size || (chat.teamActive && chat.teamWaiting)
+  const waiting = needsReply(job) || (chat.teamActive && chat.teamWaiting)
   const running = !!job || chat.teamActive
   const row = el('div', 'history-row' + (active ? ' active' : ''))
   row.dataset.chatId=chat.id
@@ -197,11 +201,11 @@ function recentChats(chats,current,jobs,actions) {
   $('resumeList').replaceChildren(...items.map(chat=>{
     const job=jobs.get(chat.id)
     const title=nameOf(chat)
-    const action=button(job?.approvals.size?'alert':job?'refresh':chat.native?'terminal':'chat',
+    const action=button(needsReply(job)?'alert':job?'refresh':chat.native?'terminal':'chat',
       title,()=>actions.show(chat))
     const status=jobLabel(job,chat)
     action.classList.toggle('running',!!job)
-    action.classList.toggle('waiting',!!job?.approvals.size)
+    action.classList.toggle('waiting',needsReply(job))
     action.append(el('span','resume-title',title))
     if (chat.project && !scope && !status) action.append(el('span','resume-folder',chat.project.name))
     if (status) action.append(el('span','history-status',status))
@@ -225,7 +229,7 @@ function projectGroup(group,chats,current,jobs,drafts,actions,query) {
   title.append(icon('chevron'),icon(group.missing?'alert':'folder'),el('span','',group.name))
   if (group.missing) title.append(el('small','','待确认'))
   else if (group.dirs.length>1) title.append(el('small','','+'+(group.dirs.length-1)))
-  const pending=chats.some(c=>jobs.get(c.id)?.approvals.size || c.teamActive && c.teamWaiting)
+  const pending=chats.some(c=>needsReply(jobs.get(c.id)) || c.teamActive && c.teamWaiting)
   if (pending) title.classList.add('waiting')
   const edit=button('edit','编辑项目 '+group.name,()=>actions.editProject(group))
   edit.className='icon-btn edit-project'
@@ -323,9 +327,9 @@ export function setupSidebar(actions) {
       dismissMenu()
       const query = $('search').value.trim().toLowerCase()
       const list = $('historyList')
-      const waiting = chats.filter(chat => chat !== current && jobs.get(chat.id)?.approvals.size).length
+      const waiting = chats.filter(chat => chat !== current && needsReply(jobs.get(chat.id))).length
       $('expand').classList.toggle('pending', waiting > 0)
-      $('expand').title = waiting ? '展开侧栏，' + waiting + ' 个对话待审批' : '展开侧栏'
+      $('expand').title = waiting ? '展开侧栏，' + waiting + ' 个对话待处理' : '展开侧栏'
       $('expand').setAttribute('aria-label', $('expand').title)
       $('historyTitle').textContent = query ? '搜索结果' : projects.length ? '其他对话' : '最近对话'
       const matches = text => text?.toLowerCase().includes(query)

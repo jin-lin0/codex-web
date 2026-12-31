@@ -168,7 +168,7 @@ summary.step-head:hover,.tool-detail[open] > .step-head { background:var(--subtl
 .step-description,.step-meta,.state,.file-row { display:flex; align-items:center; gap:8px; min-width:0 }
 .step-description { flex:1; overflow:hidden }
 .step-description b { color:var(--text); font-weight:500 }
-.tool-detail[open] .step-description bdi { overflow-wrap:anywhere; white-space:normal; overflow:visible }
+.tool-detail[open] .step-description bdi, div.step-head .step-description bdi { overflow-wrap:anywhere; white-space:normal; overflow:visible }
 .step-description:has(bdi) b { flex:none }
 .step-description bdi,.file-row bdi { font:12.5px/1.6 var(--code); color:var(--ink); min-width:0 }
 .step-description bdi { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
@@ -782,7 +782,8 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #goal[aria-pressed=true], #goalOptions { color:var(--accentText); background:var(--accentSoft) }
 #goalOptions, #goalOptions label, .goal-step summary, .goal-result { display:flex; align-items:center; gap:6px; font-size:12px }
 #goalOptions { border-radius:10px; margin:0 0 10px; padding:5px 10px; justify-content:space-between; flex-wrap:wrap }
-#goalOptions b { font-weight:600 }
+#goalOptions label { cursor:pointer; min-height:26px }
+#goalPersistent { width:16px; height:16px; margin:0; accent-color:var(--accent) }
 #goalLimit { font-variant-numeric:tabular-nums; background:var(--surface); border-radius:6px; width:52px; padding:4px; color:var(--ink); text-align:center }
 #goalLimit:focus-visible { outline:2px solid var(--accent) }
 .goal-step { align-self:stretch; color:var(--muted); font-size:13px }

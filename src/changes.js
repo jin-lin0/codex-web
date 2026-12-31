@@ -1,13 +1,23 @@
 import { lstat, opendir, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { isCurrentProject, projectPath } from './projects.js'
-import { localPath, visiblePath } from './finder.js'
+import { displayablePath, localPath, visiblePath } from './finder.js'
 import { isBuildOutput } from '../public/rules.js'
 
 // Compare metadata, never file contents. A directory comparison can also see
 // another writer; keep it distinguishable from a completed CLI patch.
 const maxEntries=30000, maxChanges=2000
 const skipped=/^(?:\.git|\.svn|\.hg|node_modules|__pycache__|\.cache|\.next|\.venv|\.DS_Store)$/i
+
+// Display names only. Never treat a tool-supplied path as a workspace grant.
+export function changePath(project,value) {
+  if (typeof value!=='string' || !value || value.split(sep).includes('..') || !project.path) return null
+  const file=localPath(resolve(project.path,value))
+  if (!displayablePath(file,project.home)) return null
+  const local=projectPath(project.paths.length || project.path===project.home ? project.paths : project.path,file)
+  if (local) return local
+  return file.startsWith(project.home+sep) ? '~'+file.slice(project.home.length) : file
+}
 
 async function metadata(file) {
   try {
@@ -115,18 +125,8 @@ export class FileChanges {
     if (this.full && this.project.paths.length) this.before=await snapshot(this.project)
   }
 
-  name(value) {
-    const p=this.project
-    if (typeof value!=='string' || !value) return
-    const file=localPath(resolve(p.path,value))
-    if (!visiblePath(file,p)) return
-    const local=projectPath(p.paths,file)
-    if (local) return local
-    if (this.full) return file.startsWith(p.home+sep) ? '~'+file.slice(p.home.length) : file
-  }
-
   record(source,kind,file,destination) {
-    const path=this.name(file), to=destination && this.name(destination)
+    const path=changePath(this.project,file), to=destination && changePath(this.project,destination)
     if (!path || destination && !to) { this.hidden=true; return }
     const key=JSON.stringify([kind,path,to])
     const previous=this.files.get(key)

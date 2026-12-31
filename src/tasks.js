@@ -47,11 +47,11 @@ export function taskRow(job,terminal) {
   const state=terminal ? terminal.interrupted || terminal.code==='interrupted'?'stopped':
     terminal.type==='error' || terminal.stored===false?'failed':
     ['blocked','limit','stalled','unclear','error'].includes(stats?.goal?.state)?'blocked':'done'
-    :job.controller.signal.aborted?'stopping':job.pending.size?'approval':clock.phase==='waiting'?'waiting':'running'
+    :job.controller.signal.aborted?'stopping':job.pending.size || job.wait?.goal.state==='input' && !job.queue.length?'approval':clock.phase==='waiting'?'waiting':'running'
   return {id,profile,runId,mode,teamKey,teamRole,host:job.team?.host,project:job.team?.projectName || project?.name,
     name:displayText(name,80),since:job.since,finished:terminal?Date.now():undefined,
-    state,clock,activity:terminal?terminal.message:state==='approval'?'需要你的审批或答复':job.progress?.status,
-    code:terminal?.code,context:stats?.context,calls:stats?.calls,goal:stats?.goal,
+    state,clock,activity:terminal?terminal.message:job.pending.size?'需要你的审批或答复':job.progress?.status,
+    code:terminal?.code,context:stats?.context,calls:stats?.calls,goal:job.wait?.goal || stats?.goal,
     conflicts:job.conflicts?.size||0,queued:job.queue.length}
 }
 

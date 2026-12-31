@@ -4,6 +4,8 @@ import { clip, redact } from './policy.js'
 import { chatId, check, fields, profileName } from './validation.js'
 import { projectPath } from './projects.js'
 
+export const previewFiles = 12
+
 const privateCommand = /(?:^|[\s/\\'"])(?:\.env[\w.-]*|\.ssh|\.codex[\w.-]*|\.aws|\.gnupg|\.kube|\.npmrc|\.netrc|auth\.json|credentials\.json|id_ed25519|id_rsa|[^\s/]+\.(?:pem|p12|pfx|key))(?=$|[\s/\\'";|])/i
 const environmentDump = /(?:^|[\s;|&])(?:printenv|env|set|export\s+-p)\s*(?:$|[;|&'"])|\bprocess\.env\b|\bos\.environ\b/i
 
@@ -38,8 +40,8 @@ export class Details {
   #bytes = 0
 
   capture(profile,id) {
-    return (item,root) => {
-      let command='', output='', patch='', screenshot
+    return (item,root,files) => {
+      let command='', output='', patch='', screenshot, paths
       if (item.type==='dynamicToolCall' && !item.namespace && item.tool==='browser_check') {
         for (const part of item.contentItems || []) {
           if (part.type==='inputText' && typeof part.text==='string') {
@@ -60,18 +62,23 @@ export class Details {
         if (privateCommand.test(raw) || environmentDump.test(raw)) output='涉及敏感路径或环境变量，输出已隐藏。'
         else output = displayText(item.aggregatedOutput)
       } else if (item.type==='fileChange') {
-        for (const file of item.changes || []) {
-          const path = projectPath(root,file?.path)
+        if (files?.length>previewFiles) {
+          paths=files.map(f=>!f.path?'已隐藏文件路径':f.to ? f.path+' → '+f.to : f.path).join('\n')
+        }
+        for (const [i,file] of (item.changes || []).entries()) {
+          if (files && !files[i]?.path) continue
           const to = file?.kind?.move_path ?? file?.kind?.movePath
+          // A visible name alone does not make a diff available.
+          const path = projectPath(root,file?.path)
           if (!path || path==='.' || (to && !projectPath(root,to))) continue
           patch += path+'\n'+(file.diff || '')+'\n'
           if (patch.length>48000) break
         }
         patch = displayText(patch)
       }
-      if (!command && !output && !patch && !screenshot) return
-      const data = {command,output,patch,...(screenshot && {screenshot})}
-      const size = 2*(command.length+output.length+patch.length+(screenshot?.length || 0))
+      if (!command && !output && !patch && !screenshot && !paths) return
+      const data = {command,output,patch,...(screenshot && {screenshot}),...(paths && {paths})}
+      const size = 2*(command.length+output.length+patch.length+(screenshot?.length || 0)+(paths?.length || 0))
       const key = randomUUID()
       this.#entries.set(key,{id,profile,size,data})
       this.#bytes+=size

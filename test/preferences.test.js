@@ -13,12 +13,27 @@ function storage(t) {
 test('默认跟随项目，不读取无效的权限、目标开关或续做次数',t=>{
   const values=storage(t)
   for (const data of [null,'{',JSON.stringify({mode:['enhanced'],goal:'true',limit:101}),
-    JSON.stringify({mode:'constructor',goal:1,limit:1.2})]) {
+    JSON.stringify({mode:'constructor',goal:1,limit:1.2,persistent:'true'})]) {
     values.set('new-chat',data)
-    assert.deepEqual(startPreferences(),{mode:'auto',goal:false,limit:100})
+    assert.deepEqual(startPreferences(),{mode:'auto',goal:false,persistent:false,limit:100})
     assert.equal(beginTurn(newChat(),'问题').request.mode,'chat')
     assert.equal(beginTurn(newChat('demo',{id:'project'}),'问题').request.mode,'workspace')
   }
+})
+
+test('持续执行仅随本次工具目标生效，旧设置保持关闭，单次取消不影响默认值',t=>{
+  storage(t)
+  saveStartPreferences({mode:'ask',goal:true,limit:3})
+  assert.equal(beginTurn(newChat('demo'),'普通目标').request.goalPersistent,undefined)
+  saveStartPreferences({mode:'ask',goal:true,limit:3,persistent:true})
+  const chat=newChat('demo')
+  assert.equal(beginTurn(chat,'持续目标').request.goalPersistent,true)
+  assert.equal(beginTurn(chat,'普通追问').request.goalPersistent,undefined)
+  const once=newChat('demo')
+  once.goalPersistent=false
+  assert.equal(beginTurn(once,'单次取消').request.goalPersistent,undefined)
+  assert.equal(beginTurn(newChat('demo',null,'chat'),'仅聊天').request.goalPersistent,undefined)
+  assert.equal(beginTurn(newChat('demo'),'持续目标').request.goalPersistent,true)
 })
 
 test('目标只预选新对话首轮，临时调整不改变下一次新建的默认值',t=>{

@@ -22,7 +22,7 @@ class Job {
     this.listeners = new Set()
     this.queue = []
     this.automatic = false
-    this.goal = body.goalLimit ? new Goal(body.prompt,body.goalLimit) : null
+    this.goal = body.goalLimit ? new Goal(body.prompt,body.goalLimit,body.goalPersistent) : null
     this.reset()
   }
   reset() {
@@ -82,7 +82,7 @@ class Job {
       ...(this.team && {teamKey:this.team.key,teamHost:this.team.host,waiting:this.pending.size>0,
         teamRole:this.team.coordinator?'lead':this.team.worker?'member':undefined}),
       name:this.team?.name || (this.goal?.objective ?? prompt).trim().slice(0,55),project:this.ready?.project,updated:this.since,
-      goal:this.goal?.status(),goalStep:this.goal?.step}
+      goal:this.wait?.goal || this.goal?.status(),goalStep:this.goal?.step}
   }
   remaining() {
     const images=this.queue.flatMap(item=>item.images || [])
@@ -112,12 +112,71 @@ export class Jobs {
   occupied(profile) {
     let count=0
     for (const job of this.#active.values()) {
-      if ((!profile || job.body.profile===profile) && !job.team?.coordinator?.waiting) count++
+      if ((!profile || job.body.profile===profile) && !job.team?.coordinator?.waiting && !job.wait) count++
     }
     return count
   }
 
   get available() { return this.desk.maxTasks-this.occupied() }
+
+  waiting({id,profile}) {
+    const job=this.#active.get(id)
+    return !!job?.wait && job.body.profile===profile
+  }
+
+  // Reserve the slot synchronously before resolving. Several timers or
+  // messages may arrive together when the computer wakes from sleep.
+  wake() {
+    const now=Date.now()
+    for (const job of this.#active.values()) {
+      const wait=job.wait
+      if (!wait || job.controller.signal.aborted) continue
+      const due=job.queue.length>0 || (wait.goal.state==='wait' && wait.goal.resumeAt<=now)
+      if (due && this.available>0) {
+        job.wait=null
+        wait.resolve()
+      } else {
+        const status=due ? '等待执行名额' : wait.status
+        if (job.progress?.status!==status) job.publish({type:'activity',phase:'waiting',status,goal:wait.goal})
+      }
+    }
+    this.slotReleased?.()
+  }
+
+  async #waitForGoal(job,end) {
+    const {signal}=job.controller
+    const goal={...end.stats.goal}
+    let status='等待你的答复 · 发送补充后继续'
+    if (goal.state==='wait') {
+      goal.resumeAt=Date.now()+goal.minutes*60000
+      const at=new Date(goal.resumeAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})
+      status=at+(goal.retry?' 自动重试':' 自动复查')
+    }
+    const {promise,resolve}=Promise.withResolvers()
+    job.wait={goal,resolve,status}
+    signal.addEventListener('abort',resolve,{once:true})
+    let timer
+    // Keep an idle HTTP stream alive and check wall time after system sleep.
+    const tick=()=>{
+      if (!job.wait || signal.aborted) return
+      const remaining=goal.state==='wait' ? goal.resumeAt-Date.now() : Infinity
+      if (remaining<=0) this.wake()
+      if (!job.wait) return
+      if (job.listeners.size) job.publish({type:'keepalive'})
+      timer=setTimeout(tick,remaining>0 ? Math.min(60000,remaining) : 60000)
+    }
+    try {
+      job.publish({type:'usage',stats:end.stats})
+      job.publish({type:'activity',phase:'waiting',status,goal})
+      this.wake()
+      timer=setTimeout(tick,60000)
+      await promise
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort',resolve)
+      job.wait=null
+    }
+  }
 
   dashboard() {
     return {maxTasks:this.desk.maxTasks,occupied:this.occupied(),
@@ -164,7 +223,7 @@ export class Jobs {
     const job=this.#active.get(id)
     if (!job || job.body.profile!==profile) return
     const stats=job.usage?.stats || job.ready?.stats
-    return {runId:job.runId,mode:job.body.mode,waiting:job.pending.size>0,goal:job.goal?.status(),progress:teamProgress(job),
+    return {runId:job.runId,mode:job.body.mode,waiting:job.pending.size>0,goal:job.wait?.goal || job.goal?.status(),progress:teamProgress(job),
       conflicts:[...job.conflicts],clock:job.clock.view(job.policy?.stallMinutes),
       since:job.since,activity:job.progress?.status,assignment:job.team?.assignment,stats,stopping:job.controller.signal.aborted}
   }
@@ -190,9 +249,10 @@ export class Jobs {
     if (job.body.revision && !job.started) await Promise.race([job.runStarted.promise,job.finished])
     this.find(body)
     const page={recent:body.recent}
-    const prior = await this.desk.prior(body.id,page).catch(()=>[])
+    const wait=job.wait
+    const prior = await this.desk.prior(body.id,page,wait && body.profile).catch(()=>[])
     this.find(body)
-    if (job.body !== prompt) return this.watch(body,signal,send)
+    if (job.body !== prompt || job.wait!==wait) return this.watch(body,signal,send)
     job.replay(send,prior,page)
     job.attach(send,signal)
     await job.finished
@@ -217,14 +277,16 @@ export class Jobs {
       check(i>=0,'这条消息已经出队。',409)
       job.queue.splice(i,1)
       job.publish({type:'queue',queue:job.queue})
+      if (job.wait) this.wake()
     } else {
       check(typeof text==='string' && text.trim() && text.length<=job.policy.promptLimit,'请输入有效的补充消息。')
-      if (action === 'queue') {
+      if (action === 'queue' || (action==='steer' && job.wait)) {
         check(!job.team?.coordinator && !job.team?.worker,'自主调度期间请使用立即补充，避免把后续任务纳入本次授权。',409)
         check(job.queue.length < 10,'最多可排队 10 条消息。')
         check(job.queue.reduce((n,m)=>n+(m.images?.length || 0),images?.length || 0)<=limits.images,'排队中的图片最多 4 张。')
         job.queue.push({id:randomUUID(),text,images})
         job.publish({type:'queue',queue:job.queue})
+        if (job.wait) this.wake()
       } else {
         check(action === 'steer')
         check(!job.steering,'上一条补充仍在发送。',409)
@@ -274,7 +336,14 @@ export class Jobs {
         // A goal may span many CLI threads. Ordinary requests retain the single
         // follow-up guard. Only an explicit Web request can create a goal.
         const state=job.goal && end.stats.goal.state
-        const continuing = ['continue','review','handoff'].includes(state)
+        const waiting=state==='wait' || state==='input'
+        if (waiting && !job.queue.length && end.stored && !end.interrupted && !job.controller.signal.aborted) {
+          await this.#waitForGoal(job,end)
+          if (job.controller.signal.aborted) {
+            end={...end,interrupted:true,stats:{...end.stats,goal:job.goal.status('stopped')}}
+          }
+        }
+        const continuing = waiting || ['continue','review','verify','handoff'].includes(state)
         const automatic = !job.queue.length && (continuing || (end.continueTask && !job.automatic))
         if ((!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
           if (team?.result && !end.interrupted && end.stored) team.result(assignmentResult(job,end))
@@ -294,10 +363,10 @@ export class Jobs {
           ? '【网页自动交接】请核对工作区和交接摘要，继续本次尚未完成的工作，避免重复执行已完成的操作。'
           : queued.text
         if (!automatic) job.goal?.update(text)
-        const goalHandoff = state==='handoff' || (state==='continue' && prepareDue(job.policy,end.stats))
+        const goalHandoff = state==='handoff' || ((state==='continue' || state==='verify' || waiting) && prepareDue(job.policy,end.stats))
         job.automatic = automatic
         job.body = {...job.body,prompt:text,images:queued?.images,revision:end.revision,route:job.ready.route,
-          goalLimit:job.goal?.limit,handoff:!!(goalHandoff || end.continueTask)}
+          goalLimit:job.goal?.limit,goalPersistent:job.goal?.persistent || undefined,handoff:!!(goalHandoff || end.continueTask)}
         if (team) job.previousSteps=job.previousSteps.concat(job.steps.filter(Boolean).map(e=>e.step)).slice(-500)
         job.reset()
         job.publish({type:'next',end,prompt:text,images:job.body.images,queue:job.queue,goal:job.goal?.status(),goalStep:job.goal?.step})
@@ -320,7 +389,7 @@ export class Jobs {
       this.#active.delete(body.id)
       done.resolve()
       job.listeners.clear()
-      this.slotReleased?.()
+      this.wake()
     }
   }
   active(id) { return this.#active.has(id) }

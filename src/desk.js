@@ -198,12 +198,36 @@ export class Desk {
     if (images) session.hasImages=true
   }
 
-  async prior(id,page) {
+  // Between turns there may be no CLI process. Read the saved transcript
+  // without acquiring a writer or blocking an imminent scheduled wake-up.
+  async #readWaiting(profile,read) {
+    const home=profileHome(profile,this.#options.env)
+    await checkThreadHome(home)
+    check(!this.#stopped && !this.#writing.has(profile) && this.#settings.size<8,'服务忙，请稍后重试。',409)
+    const rpc=new CodexRpc(profile,this.#options,null,true)
+    this.#settings.add(rpc)
+    try {
+      await rpc.initialize()
+      return await read(rpc,home)
+    } finally {
+      this.#settings.delete(rpc)
+      rpc.close()
+    }
+  }
+
+  async prior(id,page,waitingProfile) {
+    if (waitingProfile) return this.#readWaiting(waitingProfile,async (rpc,home)=>{
+      const record=await readThread(home,id)
+      check(record?.turnId,'找不到上轮记录。',409)
+      return priorMessages(rpc,home,record,{
+        omitTurn:record.turnId,page,recent:page?.recent,projects:this.#projects,capture:this.details.capture(waitingProfile,id)
+      })
+    })
     const session = this.#sessions.get(id)
     if (!session?.busy || !session.activeTurn || !session.record) return []
     const home = profileHome(session.profile,this.#options.env)
     return priorMessages(session.rpc,home,session.record,{
-      omitTurn:session.activeTurn,page,recent:page?.recent,capture:this.details.capture(session.profile,id)
+      omitTurn:session.activeTurn,page,recent:page?.recent,projects:this.#projects,capture:this.details.capture(session.profile,id)
     })
   }
 
@@ -516,7 +540,7 @@ export class Desk {
         if (!resume && policy.initial.trim()) instructions.push(policy.initial.trim())
         if (project && changedScope) instructions.push(workspaceGuidance(project,policy.allowAgents))
         if (project && (policy.avoidIdle ? !resume || !saved.avoidIdle : resume && saved.avoidIdle)) instructions.push(policy.avoidIdle
-          ? '没有明确要求定时等待时，不要长时间休眠、轮询或空转。先推进独立的有效工作，外部条件未满足且没有其他工作时报告具体阻碍并暂停。'
+          ? '不要长时间休眠、轮询或空转。先推进独立的有效工作，确需等待时按本轮目标约定或用户指示处理。'
           : '按本次目标和用户指示处理等待。')
         if (project?.sensitiveFiles==='ask' && !project.sensitiveTool && project.paths.length) {
           emit({type:'warning',message:'当前线程未注册敏感文件审批工具。交接到新线程后可用，当前仍直接拒绝。'})
@@ -614,7 +638,7 @@ export class Desk {
       }
       if (this.#sessions.get(id) !== session) return
       // Release the native writer by default. A profile can opt into a short lease.
-      if (failure || session.interrupted || session.forced || !stored || (project && !policy.keepAlive)) stop()
+      if (failure || session.interrupted || session.forced || !stored || ['wait','input'].includes(stats.goal?.state) || (project && !policy.keepAlive)) stop()
       else {
         session.last = Date.now()
         session.busy = false
@@ -644,7 +668,7 @@ export class Desk {
     }
   }
 
-  async history(action,body,signal,active) {
+  async history(action,body,signal,active,waiting=false) {
     const {profile} = body
     const batch = action === 'batchChats'
     if (batch) {
@@ -663,6 +687,8 @@ export class Desk {
     // This read-only projection can share the live RPC, just like watch().
     // Never resume, close, or update the index of a running conversation.
     if (action==='earlier') {
+      if (waiting) return this.#readWaiting(profile,(rpc,home)=>
+        this.#history.action(action,rpc,home,body,this.#projects,this.details.capture(profile,body.id)))
       const session=this.#sessions.get(body.id)
       if (session?.busy) {
         check(session.profile===profile && session.activeTurn && session.record,'正在切换任务，请稍后再试。',409)

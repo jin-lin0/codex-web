@@ -13,6 +13,7 @@ export function applyChatDefaults(chat, mode) {
   const defaults = startPreferences()
   chat.mode = mode ?? (defaults.mode==='auto' ? chat.mode : defaults.mode)
   chat.goalLimit = defaults.goal ? defaults.limit : undefined
+  chat.goalPersistent = defaults.goal && defaults.persistent
   chat.confirmation = undefined
   return chat
 }
@@ -61,13 +62,15 @@ export function beginTurn(chat, prompt, retry = false) {
   chat.updated = Date.now()
   const mode=chat.mode || defaultMode(chat.project)
   const goalLimit=mode==='chat' ? undefined : chat.goalLimit
+  const persistent=!!goalLimit && chat.goalPersistent===true
   delete chat.goalLimit
+  delete chat.goalPersistent
   const { id, profile, model, effort, route, revision } = chat
   return {
-    goal:goalLimit ? {state:'running',used:0,limit:goalLimit} : undefined,
+    goal:goalLimit ? {state:'running',used:0,limit:goalLimit,persistent} : undefined,
     answer, since:chat.updated, queue:[], steers:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
     status: '正在连接 ' + profile + '…',
-    request: { id, profile, goalLimit, runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode,
+    request: { id, profile, goalLimit, ...(persistent && {goalPersistent:true}),runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode,
       ...(chat.confirmation?.mode===mode && {[mode+'Route']:chat.confirmation.route}), projectId: chat.project?.id,
       additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt, images }
   }
@@ -88,6 +91,7 @@ function finish(chat,job,data) {
   job.answer.stopped = !!data.interrupted
   if (data.stats?.goal) {
     job.answer.goalState=data.stats.goal.state
+    if (data.stats.goal.retry) job.answer.goalRetry=true
     Object.assign(job.answer,relayHandoff(data.stats))
   }
   job.unsent = data.unsent
@@ -124,7 +128,8 @@ function receive(chat, job, data) {
       job.approvals.clear()
       job.queue = data.queue
       job.started = false
-      job.status = data.goalStep==='review' ? '正在核对目标…' : data.goalStep ? '正在继续目标…' : '正在发送下一条消息…'
+      job.status = ({review:'正在核对目标…',wait:'正在复查…',verify:'正在复核成果…'})[data.goalStep]
+        || (data.goalStep ? '正在继续目标…' : '正在发送下一条消息…')
       break
     case 'status': job.request.runId = data.runId; break
     case 'started': job.started = answer.started = true; break
@@ -176,7 +181,10 @@ function receive(chat, job, data) {
     }
     case 'retry': job.status = '连接中断，Codex 正在重试…'; break
     case 'compacted': answer.compacted = true; job.status = 'Codex 已压缩上下文，正在继续…'; break
-    case 'activity': job.status = data.status; break
+    case 'activity':
+      job.status = data.status
+      if (data.goal) job.goal=data.goal
+      break
     case 'step':
       answer.steps ??= []
       answer.steps[data.index] = data.step

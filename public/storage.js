@@ -14,6 +14,7 @@ export function startPreferences() {
   return {
     mode: typeof value?.mode==='string' && Object.hasOwn(permissionModes,value.mode) ? value.mode : 'auto',
     goal: value?.goal === true,
+    persistent: value?.persistent === true,
     limit: Number.isInteger(value?.limit) && value.limit >= 1 && value.limit <= 100 ? value.limit : 100
   }
 }

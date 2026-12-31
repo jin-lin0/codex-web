@@ -1,8 +1,9 @@
 import { projectPath } from './projects.js'
-import { failureReason } from './details.js'
+import { changePath } from './changes.js'
+import { failureReason, previewFiles } from './details.js'
 
 // Tool arguments, output, diffs and RPC ids may all carry private content.
-// Project activity uses a small, fixed vocabulary and project-relative names.
+// Project activity uses a small, fixed vocabulary and display-safe names.
 const commands = /^(?:git (?:status|diff|log|show|add|commit|restore|branch|checkout|switch)|(?:npm|pnpm|yarn|bun) (?:run (?:build|test|lint|dev)|test|build|install|lint)|node --test|cargo (?:build|test|check)|go (?:test|build)|pwd|ls|find|rg|grep|cat|head|tail|sed|wc|mkdir|cp|mv|rm|touch|git|npm|pnpm|yarn|bun|node|python3?|pytest|make|cargo|go|swift|xcodebuild|tsc|eslint)(?=\s|$)/
 const actions = { read: '读取文件', listFiles: '浏览目录', search: '搜索项目' }
 
@@ -50,17 +51,18 @@ function counts(diff, kind) {
   return { added, removed }
 }
 
-function fileSummary(change, root) {
+function fileSummary(change, name, preview) {
   const kind = change?.kind?.type
-  const path = projectPath(root, change?.path)
+  const path = name(change?.path)
   const move = change?.kind?.move_path ?? change?.kind?.movePath
-  const to = move == null ? '' : projectPath(root, move)
-  if (!['add', 'update', 'delete'].includes(kind) || !path || path === '.' || path.length > 240
-    || to === null || to.length > 240) return { kind: 'hidden' }
-  return { kind, path, to, ...counts(change.diff, kind) }
+  const to = move == null ? '' : name(move)
+  if (!['add', 'update', 'delete'].includes(kind) || !path || path === '.' || to === null || to === '.') return { kind: 'hidden' }
+  return { kind, path, to, ...(preview && counts(change.diff, kind)) }
 }
 
-export function projectActivity(root, emit, capture) {
+export function projectActivity(scope, emit, capture) {
+  const root = scope?.paths ?? scope
+  const name = scope?.paths ? value=>changePath(scope,value) : value=>projectPath(root,value)
   const commandsById = new Map()
   const ids = new Map()
   return (method, event) => {
@@ -76,6 +78,7 @@ export function projectActivity(root, emit, capture) {
     const status = method === 'item/started' ? 'inProgress'
       : ['completed', 'failed', 'declined'].includes(item.status) ? item.status : 'unknown'
     const step = { kind: browser ? 'browser' : command ? 'command' : 'patch', status }
+    let files
     if (browser) {
       step.label='浏览器验证'
       if (item.success===false) step.status='failed'
@@ -87,16 +90,18 @@ export function projectActivity(root, emit, capture) {
       step.label = commandName(item)
       if (Number.isSafeInteger(item.exitCode)) step.exitCode = item.exitCode
     } else {
-      const files = Array.isArray(item.changes) ? item.changes : []
-      step.files = files.slice(0, 12).map(change => fileSummary(change, root))
-      step.total = files.length
+      const changes = Array.isArray(item.changes) ? item.changes : []
+      files = (capture ? changes : changes.slice(0,previewFiles)).map((change,i)=>fileSummary(change,name,i<previewFiles))
+      step.files = files.slice(0,previewFiles)
+      step.total = changes.length
     }
     const duration = item.durationMs ?? (item.completedAtMs - item.startedAtMs)
     if (status !== 'inProgress' && Number.isSafeInteger(duration) && duration >= 0) step.duration = duration
     if (capture) {
       const info = command && !item.command ? {...item,command:commandsById.get(item.id)} : item
-      const detailId = capture(info,root)
+      const detailId = capture(info,root,files)
       if (detailId) step.detailId = detailId
+      if (detailId && files?.length>previewFiles) step.hasFileList=true
     }
     if (method==='item/completed') commandsById.delete(item.id)
     emit({ type: 'step', index, step })

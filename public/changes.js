@@ -12,7 +12,7 @@ function collect(chat,showOutputs=false) {
   let full=false, partial=false, hidden=false, unmounted=false
   let round=0,outputs=0
   for (const message of chat.messages) {
-    if (message.role!=='assistant') continue
+    if (message.role!=='assistant' || message.interim) continue
     round++
     const changes=message.changes
     if (changes) {

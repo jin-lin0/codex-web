@@ -84,7 +84,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       emit(event)
       if (event.type==='resolved') scheduleHandoff()
     }, session.project.paths, session.project) : null
-    const activity = session.project && projectActivity(session.project.paths, emit, session.capture)
+    const activity = session.project && projectActivity(session.project, emit, session.capture)
     session.approvals = approvals
     let turnId, lastMessage, outputSize = 0
     const { stats, policy } = session
@@ -226,16 +226,26 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       const reported = turn.error?.message || (info && info !== 'other')
       const failure = !reported && session.turnError || turnError(turn.error,session.hasImages)
       const reason = relayHandoff(failure)
-      if (turn.status!=='failed' || !reason || !session.project || !session.activeTurn) return fail(failure)
-      Object.assign(stats,reason)
-      emit({type:'usage',stats:{...stats}})
+      if (turn.status!=='failed' || !session.project || !session.activeTurn) return fail(failure)
+      if (reason) {
+        Object.assign(stats,reason)
+        emit({type:'usage',stats:{...stats}})
+      }
       // A terminal failure has already ended the turn. Reuse the normal
       // persisted handoff and budget, but never spin on an empty new thread.
       const noProgress = session.rotated && stats.calls===0
       const state = goalAnswer(messages.get(lastMessage) || '').state
-      if (session.teamGuard || !stats.goal || !policy.auto || noProgress || browser.signal.aborted || approvals.waiting ||
-          state==='complete' || state==='blocked') return fail(failure)
-      session.forced = true
+      if (session.teamGuard || !stats.goal || browser.signal.aborted || approvals.waiting ||
+          (state && state!=='continue')) return fail(failure)
+      if (reason && policy.auto && !noProgress) {
+        session.forced = true
+      } else if (stats.goal.persistent && stats.goal.used<stats.goal.limit && !session.interrupting &&
+          !activeTools.size && !browser.running.size && ['rateLimit','unavailable'].includes(failure.code)) {
+        // Resume after a saved, terminal failure. Never replay the original
+        // request or make assumptions about a CLI that simply disconnected.
+        session.goalAnswer={state:'wait',text:'',retry:failure.code}
+        emit({type:'warning',message:failure.message})
+      } else return fail(failure)
       clear()
       resolve(stats.turnTokens)
     }

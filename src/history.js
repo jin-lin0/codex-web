@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { basename } from 'node:path'
-import { open } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
+import { open, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { handoffHeader, readPolicy, redact, contextDue } from './policy.js'
 import { goalAnswer, goalReminder, handoffReminder } from './goal.js'
@@ -59,10 +59,10 @@ export async function nativeHandoff(thread) {
 
 // Only project the same public text and summaries as the live event stream.
 // Never pass through raw tool parameters, output, patches or hidden instructions.
-function messagesFor(turn, cwd, capture, goal, includeImages) {
+function messagesFor(turn, scope, capture, goal, includeImages) {
   const messages = [], replies = [], steps = []
   let imageCount = 0
-  const observe = projectActivity([cwd], e => { steps[e.index] = e.step },capture)
+  const observe = projectActivity(scope, e => { steps[e.index] = e.step },capture)
   for (const item of turn.items) {
     if (item.type === 'userMessage') {
       const parts = [], images = []
@@ -106,8 +106,18 @@ function messagesFor(turn, cwd, capture, goal, includeImages) {
   }
   if (turn.items.some(item=>item.type==='contextCompaction')) answer.compacted = true
   if (steps.length) answer.steps = steps
-  if (goal?.state!=='handoff' && (turn.status !== 'completed' || (!answer.text && !goal))) answer.stopped = true
+  if (turn.status==='failed' && goal?.state==='wait') answer.goalRetry=true
+  else if (goal?.state!=='handoff' && (turn.status !== 'completed' || (!answer.text && !goal))) answer.stopped = true
   return [...messages,answer]
+}
+
+// Only reuse registered directories for labels. Older transcripts can
+// still show ordinary file names without a separate change log.
+async function activityOptions(home,record,projects) {
+  const changes=record ? await readChanges(home,record.id).catch(()=>null) : null
+  const roots=await Promise.all((record?.additional || []).map(async id=>
+    (await projects.resolve(id).catch(()=>null))?.path))
+  return {changes,roots,userHome:await realpath(dirname(home))}
 }
 
 async function transcript(rpc, thread, blocks, previous, record, options) {
@@ -126,6 +136,8 @@ async function transcript(rpc, thread, blocks, previous, record, options) {
   let last,nextTurns
   const descending=!!(options.recent || options.turnCursor)
   for (const segment of [...previous,thread]) {
+    // Do not put home-relative paths from the display into model summaries.
+    const scope=options.userHome ? {path:segment.cwd,paths:[segment.cwd,...options.roots],home:options.userHome} : [segment.cwd]
     let cursor=options.turnCursor, boundary = !cursor && ( !!notes[segment.id] || (segment !== previous[0] && previous.length > 0))
     last = undefined
     do {
@@ -147,7 +159,7 @@ async function transcript(rpc, thread, blocks, previous, record, options) {
       }
       for (const turn of turns) {
         if (turn.id === omitTurn) continue
-        const items = messagesFor(turn, segment.cwd,capture,record?.goalTurns?.[turn.id],includeImages)
+        const items = messagesFor(turn,scope,capture,record?.goalTurns?.[turn.id],includeImages)
         if (items.length && changes?.[turn.id]) items.at(-1).changes=changes[turn.id]
         if (!items.length && messages.length && turn.items.some(item=>item.type==='contextCompaction')) {
           messages.at(-1).compacted = true
@@ -230,7 +242,7 @@ async function readTranscript(rpc,home,thread,record,blocks,options,archived=fal
 
 // The segment offset is measured from the oldest end. A later handoff can
 // append another segment without moving the boundary the user is reading.
-async function earlierPage(rpc,home,thread,record,body,capture) {
+async function earlierPage(rpc,home,thread,record,body,capture,projects) {
   const {cursor,recent}=body
   fields(cursor,['before','turns'])
   check(record?.threadId && !record.archived,'对话已变化，请重新打开。',409)
@@ -247,9 +259,9 @@ async function earlierPage(rpc,home,thread,record,body,capture) {
     start=recent?Math.max(0,before-recent):0
     page=await segments(rpc,home,{previous:ids.slice(start,before)},thread.modelProvider)
   }
-  const changes=await readChanges(home,body.id).catch(()=>null)
+  const activity=await activityOptions(home,record,projects)
   const {messages,nextTurns}=await transcript(rpc,page.at(-1),[],page.slice(0,-1),record,
-    {capture,changes,turnCursor:turns,recent:turns?recent:undefined})
+    {capture,...activity,turnCursor:turns,recent:turns?recent:undefined})
   const historyCursor=start ? {before:start} : nextTurns ? {turns:nextTurns} : undefined
   return {messages,historyCursor,moreHistory:!!historyCursor}
 }
@@ -261,8 +273,8 @@ export async function priorMessages(rpc,home,record,options={}) {
   }
   if (!record?.threadId) return blocks.flatMap(b=>b.messages)
   const thread = await readNative(rpc,home,record.threadId)
-  const changes=options.capture ? await readChanges(home,record.id).catch(()=>null) : null
-  const {messages,last,historyCursor}=await readTranscript(rpc,home,thread,record,blocks,{...options,changes})
+  const activity=options.capture ? await activityOptions(home,record,options.projects) : {}
+  const {messages,last,historyCursor}=await readTranscript(rpc,home,thread,record,blocks,{...options,...activity})
   if (options.page) Object.assign(options.page,{historyCursor,moreHistory:!!historyCursor})
   if (!options.omitTurn) check(last?.id === record.turnId,'原生会话已有更新，请重新打开。',409,'historyChanged')
   return messages
@@ -373,7 +385,7 @@ export class History {
     check(threadId || (record && !!record.archived === archived),'会话不存在，请刷新列表。',404)
     check(body.native === undefined || body.native === !!threadId,'会话类型已变更，请刷新后重试。',409)
     const thread = threadId ? await readNative(rpc,home,threadId,undefined,archived) : null
-    if (action==='earlier') return earlierPage(rpc,home,thread,record,body,capture)
+    if (action==='earlier') return earlierPage(rpc,home,thread,record,body,capture,projects)
     if (action==='teamResult') {
       check(thread && record && !record.archived && !record.starting && !record.pending,'暂无已完成的工具回复。',409)
       const page=await rpc.call('thread/turns/list',{threadId,limit:1,sortDirection:'desc',itemsView:'full',deferImages:true})
@@ -383,7 +395,7 @@ export class History {
       check(reply,'没有可汇总的最终回复。',409)
       // Include observable evidence only, never raw commands, arguments,
       // patches or terminal output. Shell-only writes may have no patch event.
-      const steps=messagesFor(last,thread.cwd).at(-1)?.steps || []
+      const steps=messagesFor(last,[thread.cwd]).at(-1)?.steps || []
       const files=new Set(),checks=[]
       for (const step of steps) {
         if (step.kind==='patch' && step.status==='completed') {
@@ -412,10 +424,10 @@ export class History {
     check(body.recent===undefined || Number.isSafeInteger(body.recent) && body.recent>=1 && body.recent<=10000)
     const blocks = await supplements(home,record)
     const preview = action === 'previewChat'
-    const changes=thread && !preview && record ? await readChanges(home,id).catch(()=>null) : null
+    const activity=thread && !preview ? await activityOptions(home,record,projects) : {}
     const {messages,last,historyCursor} = thread
       ? await readTranscript(rpc,home,thread,record,blocks,
-          {capture:preview ? undefined : capture,includeNotes:true,changes,recent:body.recent},archived)
+          {capture:preview ? undefined : capture,includeNotes:true,...activity,recent:body.recent},archived)
       : {messages:blocks.flatMap(b=>b.messages)}
     if (preview) return {messages:messages.map(({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState})=>({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState}))}
     // Older indexes didn't recognize rejected compaction. Recover only from

@@ -93,19 +93,26 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   const persistOptions = $('persistOptions')
   const goal=$('goal')
   const goalLimit=$('goalLimit')
+  const persistent=$('goalPersistent')
   function showGoal(mode) {
     const enabled=!!chat.goalLimit && !busy && mode!=='chat'
     goal.hidden=mode==='chat' || busy
     goal.setAttribute('aria-pressed',String(enabled))
-    goalLimit.disabled=$('goalOptions').hidden=!enabled
-    if (enabled) goalLimit.value=chat.goalLimit
+    persistent.disabled=goalLimit.disabled=$('goalOptions').hidden=!enabled
+    if (enabled) {
+      goalLimit.value=chat.goalLimit
+      persistent.checked=!!chat.goalPersistent
+    }
   }
   goal.onclick=()=>{
     if (busy) return
-    chat.goalLimit=chat.goalLimit ? undefined : startPreferences().limit
+    const defaults=startPreferences()
+    chat.goalLimit=chat.goalLimit ? undefined : defaults.limit
+    chat.goalPersistent=!!chat.goalLimit && defaults.persistent
     showGoal(chat.mode || defaultMode(chat.project))
     box.focus()
   }
+  persistent.onchange=()=>{ chat.goalPersistent=persistent.checked }
   goalLimit.oninput=()=>{ if (goalLimit.validity.valid) chat.goalLimit=goalLimit.valueAsNumber }
   goalLimit.onkeydown=e=>{ if (e.key==='Enter') { e.preventDefault(); if (goalLimit.reportValidity()) box.focus() } }
   const models = modelPicker('model', {

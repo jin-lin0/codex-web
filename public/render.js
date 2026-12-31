@@ -261,7 +261,7 @@ export function messageMeta(node, profile, item) {
 
 const goalStates = {
   handoff:'已达强制交接次数',
-  complete:'目标已完成', blocked:'目标暂停 · 需要处理', limit:'目标暂停 · 已到续做上限',
+  complete:'目标已完成', blocked:'目标未完成', limit:'已达续做上限',
   unclear:'目标暂停 · 无法确认进度', stalled:'目标暂停 · 进度重复', error:'目标中断'
 }
 
@@ -300,7 +300,8 @@ export function messageNode(item, profile, retry) {
   if (item.goalStep) {
     const step=el('details','goal-step')
     const title=el('summary')
-    title.append(icon('target'),item.goalStep==='review'?'自动核对目标':'自动续做',icon('chevron'))
+    const label=({review:'自动核对目标',wait:'定时复查',verify:'自动复核成果'})[item.goalStep] || '自动续做'
+    title.append(icon('target'),label,icon('chevron'))
     step.append(title,el('div','plain',item.text.split('\n')[0]))
     node.append(step)
     body.textContent=item.text.split('\n').slice(1).join('\n')
@@ -312,6 +313,7 @@ export function messageNode(item, profile, retry) {
     node.append(gallery)
   }
   node.append(body)
+  if (item.goalRetry) node.append(el('div','goal-result','服务暂时不可用，本轮未完成'))
   if (Object.hasOwn(goalStates,item.goalState)) {
     const status=el('div','goal-result '+item.goalState)
     const reason = item.compactionUnsupported ? '中转站不支持上下文压缩'

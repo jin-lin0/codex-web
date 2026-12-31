@@ -43,6 +43,7 @@ function setupDisplayPanel(startChanged,lock) {
   const scope=form.elements.modelScope
   const save=$('saveDisplay')
   const mode=$('defaultMode'), goal=$('defaultGoal'), limit=$('defaultGoalLimit')
+  const persistent=$('defaultGoalPersistent')
   const tasks=$('maxTasks'), taskError=$('taskError')
   let maxTasks, loadingTasks
   const tasksChanged=()=>!tasks.disabled && tasks.valueAsNumber!==maxTasks
@@ -56,7 +57,8 @@ function setupDisplayPanel(startChanged,lock) {
   }
   showValue(mode,'auto',{auto:'跟随项目',...permissionModes})
   function startValues(saved) {
-    return {mode:mode.value,goal:goal.checked,limit:goal.checked ? limit.valueAsNumber : saved.limit}
+    return {mode:mode.value,goal:goal.checked,limit:goal.checked ? limit.valueAsNumber : saved.limit,
+      persistent:goal.checked ? persistent.checked : saved.persistent}
   }
   const names={log:'viewLog',tool:'viewTool',handoff:'viewHandoff'}
   function values() {
@@ -67,6 +69,10 @@ function setupDisplayPanel(startChanged,lock) {
     const start=startPreferences()
     $('defaultModeHint').textContent=modeHints[mode.value]
     limit.disabled=$('defaultLimitRow').hidden=!goal.checked
+    persistent.disabled=$('defaultPersistentRow').hidden=!goal.checked
+    $('defaultGoalHint').textContent=goal.checked && persistent.checked
+      ? '完成后继续复核，暂时受阻时定时复查。每次自动续做都会使用额度。'
+      : '工具对话默认使用目标模式，发送前可关闭。'
     const dirty=extras.dirty() || tasksChanged() || scope.value!==optionScope() || form.elements.themeChoice.value!==themeChoice()
       || Object.entries(values()).some(([key,value])=>saved[key]!==value)
       || Object.entries(startValues(start)).some(([key,value])=>start[key]!==value)
@@ -138,6 +144,7 @@ function setupDisplayPanel(startChanged,lock) {
     mode.value=start.mode
     syncChoice(mode)
     goal.checked=start.goal
+    persistent.checked=start.persistent
     limit.value=start.limit
     form.elements.themeChoice.value=themeChoice()
     extras.reset()

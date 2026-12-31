@@ -102,8 +102,9 @@ export function validateProjectIds(input) {
 
 export function validateChat(input, max = limits.prompt) {
   fields(input, ['id', 'profile', 'prompt', 'images', 'effort', 'model', 'route', 'revision', 'projectId',
-    'additionalProjectIds', 'mode', 'enhancedRoute','fullRoute','handoff','runId','goalLimit'])
+    'additionalProjectIds', 'mode', 'enhancedRoute','fullRoute','handoff','runId','goalLimit','goalPersistent'])
   validateImages(input.images)
+  check(input.goalPersistent===undefined || (typeof input.goalPersistent==='boolean' && input.goalLimit!==undefined),'持续执行需要启用目标模式。')
   if (input.goalLimit !== undefined) {
     check(Number.isSafeInteger(input.goalLimit) && input.goalLimit>=1 && input.goalLimit<=100,'目标续做上限应为 1 到 100 次。')
     check(input.mode ? input.mode!=='chat' : !!input.projectId,'目标模式需要启用工具。')
@@ -180,7 +181,7 @@ export function turnError(error, images = false) {
     info==='unauthorized' || status===401 || status===403 ? 'auth' :
     info==='contextWindowExceeded'?'context':status===413?'payload':
     typeof info==='string' && /LimitExceeded|BudgetExceeded/.test(info)?'quota':
-    status>=500 || info==='serverOverloaded'?'unavailable':undefined
+    status===408 || status>=500 || info==='serverOverloaded'?'unavailable':undefined
   return new WebError(turnFailure(info,images),502,code)
 }
 

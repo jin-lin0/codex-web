@@ -71,7 +71,7 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
       const body = await readJson(req, action==='ask' || action==='control')
       check(body && typeof body === 'object' && !Array.isArray(body))
       if (historyRoutes.has(action)) {
-        const result=await desk.history(action,body,control.signal,id=>jobs.active(id)||teams.reserved(id))
+        const result=await desk.history(action,body,control.signal,id=>jobs.active(id)||teams.reserved(id),jobs.waiting(body))
         if (action==='deleteChat' || action==='archiveChat') jobs.forgetResult(body.profile,body.id)
         if (action==='batchChats') for (const item of result.results || []) if (!item.error) jobs.forgetResult(body.profile,item.id)
         return json(res,result)
@@ -110,7 +110,7 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
         case 'policy': return json(res,await desk.policy(body))
         case 'taskSettings': {
           const result=await desk.taskSettings(body)
-          teams.wake()
+          jobs.wake()
           return json(res,result)
         }
         case 'tasks':

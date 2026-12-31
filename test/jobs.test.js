@@ -7,7 +7,7 @@ import { fixture, client, toolAction, replyText } from './fixture.js'
 import { readEvents } from '../public/api.js'
 import { handoffDue } from '../public/rules.js'
 import { handoff } from '../src/policy.js'
-import { goalReminder } from '../src/goal.js'
+import { Goal, goalAnswer, goalReminder } from '../src/goal.js'
 import { Approvals } from '../src/approvals.js'
 import { Jobs } from '../src/jobs.js'
 import { beginTurn, newChat, runTurn } from '../public/chat.js'
@@ -753,10 +753,12 @@ test('手动目标在两个安全点连续交接，完成即停，不影响下�
     return replyText(e,'普通回答。\n【目标继续】')
   }})
   const {policy,version}=await api('policy',{profile:key.profile})
-  await api('policy',{profile:key.profile,version,policy:{...policy,auto:true,prepare:1,force:5}})
+  // Cross the threshold on the reply. A reminder sent during a fast pwd
+  // can reach the CLI after the next request has already started.
+  await api('policy',{profile:key.profile,version,policy:{...policy,auto:true,prepare:2,force:5}})
   const {events,done}=await send('执行三步验证',{goalLimit:4})
   assert.deepEqual(done.stats.goal,{state:'complete',used:2,limit:4})
-  assert.equal(events.filter(e=>e.type==='next').length,2)
+  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.end.stats.calls),[2,2])
   assert.equal(events.filter(e=>e.type==='ready' && e.rotated).length,2)
   assert.equal((await index()).previous.length,2)
   assert.equal(app.requests.length,5)
@@ -783,6 +785,146 @@ test('目标未到交接点时原线程续做，缺状态只核对一次，受�
   assert.equal((await send('继续任务',{goalLimit:1})).done.stats.goal.state,'limit')
   assert.equal((await index()).previous,undefined)
   assert.equal(app.requests.length,6)
+})
+
+test('持续目标核对旧受阻标记，完成后复核，交接不重置预算，普通追问不继承',async t=>{
+  const replies=['暂时受阻\n【目标受阻】','还有其他工作\n【目标继续】','完成\n【目标完成】','已复核\n【目标完成】','普通问答']
+  const {app,send,api,key,post,body}=await setup(t,{respond:e=>replyText(e,replies[e.n-1] || '多余请求')})
+  for (const extra of [{goalPersistent:true},{goalPersistent:'true',goalLimit:2},{goalPersistent:true,goalLimit:2,mode:'chat'}]) {
+    assert.equal((await post('ask',{...body,...extra})).status,400)
+  }
+  const {policy,version}=await api('policy',{profile:key.profile})
+  await api('policy',{profile:key.profile,version,policy:{...policy,auto:true,prepare:2,force:10}})
+  const {events,done}=await send('先执行',{goalLimit:3,goalPersistent:true})
+  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.goalStep),['review','continue','verify'])
+  assert.deepEqual(done.stats.goal,{state:'complete',used:3,limit:3,persistent:true})
+  assert.match(app.requests[1].text,/本轮不执行操作/)
+  assert.match(app.requests[3].text,/这是最后一轮/)
+  assert.equal(done.stats.segment,2)
+  assert.equal((await send('普通追问')).done.stats.goal,undefined)
+  assert.equal(app.requests.length,5)
+})
+
+test('持续模式下完成、重复、状态不明或受阻只会转入复查，最后一轮才结束',()=>{
+  for (const [text,steps] of [['【目标完成】',['verify','wait']],['进展\n【目标继续】',['continue','continue','wait']],
+    ['无标记',['review','wait']],['【目标受阻】',['review','wait']]]) {
+    const goal=new Goal('持续验证',steps.length,true)
+    for (const step of steps) {
+      const result=goal.finish(goalAnswer(text))
+      assert.equal(result.state,step)
+      goal.step=result.state
+      goal.next()
+    }
+    assert.equal(goal.finish(goalAnswer(text)).state,text==='【目标完成】'?'complete':'limit')
+  }
+})
+
+test('定时复查只识别结尾状态，连续等待逐步延长，仍受预算、停止和普通模式约束',()=>{
+  const goal=new Goal('持续验证',12,true)
+  const wait=goalAnswer('等待条件\n【目标等待】')
+  assert.deepEqual(wait,{state:'wait',text:'等待条件'})
+  for (const text of ['引用【目标等待】','【目标等待】\n下一行','【目标等待 0分钟】','【目标等待 10081分钟】']) {
+    assert.deepEqual(goalAnswer(text),{text})
+  }
+  assert.deepEqual(goalAnswer('稍后\n【目标等待 10080 分钟】'),{state:'wait',minutes:10080,text:'稍后'})
+  for (const minutes of [5,10,20,40,80,160,320,360,360]) {
+    assert.equal(goal.finish(wait).minutes,minutes)
+    goal.next()
+  }
+  goal.update('调整要求')
+  assert.equal(goal.finish(wait).minutes,5)
+  assert.equal(goal.finish(wait,true).state,'stopped')
+  goal.used=goal.limit
+  assert.equal(goal.finish(wait).state,'limit')
+  assert.equal(new Goal('普通目标',2).finish(wait).state,'blocked')
+})
+
+test('复查到期后等空位，只续做一次，等待不占名额也不消耗次数',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date']})
+  const busy=Promise.withResolvers(),waiting=Promise.withResolvers(),calls=[]
+  const jobs=new Jobs({maxTasks:1,async ask(body,signal,emit,onPolicy,goal) {
+    onPolicy({promptLimit:1000,background:true})
+    emit({type:'ready',route:'demo'})
+    emit({type:'started'})
+    if (!goal) await busy.promise
+    else calls.push(body.prompt)
+    const answer=goalAnswer(body.revision?'已完成\n【目标完成】':'准备中\n【目标等待 2分钟】')
+    emit({type:'done',stored:true,revision:body.revision+1,stats:{goal:goal?.finish(answer)}})
+  }})
+  const body={id:randomUUID(),profile:'demo',model:'',effort:'',revision:0,route:'',mode:'ask',prompt:'验证',goalLimit:1,goalPersistent:true}
+  const events=[]
+  const running=jobs.start(body,new AbortController().signal,e=>{
+    events.push(e)
+    if (e.goal?.state==='wait') waiting.resolve()
+  })
+  await waiting.promise
+  assert.equal(jobs.available,1)
+  assert.equal(jobs.dashboard().active[0].state,'waiting')
+  assert.equal(jobs.dashboard().active[0].goal.resumeAt,120000)
+  t.mock.timers.tick(119999)
+  assert.equal(jobs.list({profile:'demo'})[0].goal.used,0)
+  const other=jobs.start({...body,id:randomUUID(),goalLimit:undefined,goalPersistent:undefined},new AbortController().signal,()=>{})
+  t.mock.timers.tick(1)
+  assert.equal(jobs.dashboard().active[0].activity,'等待执行名额')
+  assert.deepEqual(calls,['验证'])
+  busy.resolve()
+  await Promise.all([other,running])
+  t.mock.timers.tick(600000)
+  assert.equal(calls.length,2)
+  assert.match(calls[1],/网页目标复查/)
+  assert.equal(events.find(e=>e.type==='next').goalStep,'wait')
+  assert.deepEqual(events.at(-1).stats.goal,{state:'complete',used:1,limit:1,persistent:true})
+})
+
+test('等待时断线重连保留历史，补充立即唤醒，等待用户答复沿用原目标', {timeout:30000},async t=>{
+  const replies=['有进展\n【目标继续】','等待条件\n【目标等待】','请选择\n【等待用户】','已核对\n【目标完成】','复核完成\n【目标完成】']
+  const {app,post,api,body,job,key}=await setup(t,{respond:e=>replyText(e,replies[e.n-1])})
+  const initial=await post('ask',{...body,goalLimit:2,goalPersistent:true})
+  for await (const e of readEvents(initial.body)) if (e.goal?.state==='wait') break
+  const [active]=await api('running',{profile:key.profile})
+  assert.equal(active.goal.state,'wait')
+  assert.ok(active.goal.resumeAt>Date.now())
+  assert.equal((await api('tasks')).occupied,0)
+  assert.equal((await post('deleteChat',key)).status,409)
+  const stream=await post('watch',job)
+  const events=[]
+  for await (const e of readEvents(stream.body)) {
+    events.push(e)
+    if (e.type==='snapshot') {
+      assert.deepEqual(e.prior.map(m=>m.text),[body.prompt,'有进展'])
+      assert.equal(e.text,'等待条件')
+      assert.equal(e.goal.resumeAt,active.goal.resumeAt)
+    }
+    if (e.type==='activity' && e.goal?.state==='wait') {
+      assert.match(e.status,/自动复查/)
+      assert.equal(app.requests.length,2)
+      await api('control',{...job,action:'steer',text:'条件已改变'})
+    }
+    if (e.type==='activity' && e.goal?.state==='input') {
+      assert.equal((await api('tasks')).active[0].state,'approval')
+      assert.equal(app.requests.length,3)
+      await api('control',{...job,action:'queue',text:'选择第一项'})
+    }
+  }
+  assert.deepEqual(events.at(-1).stats.goal,{state:'complete',used:2,limit:2,persistent:true})
+  assert.deepEqual(events.filter(e=>e.type==='next' && !e.goalStep).map(e=>e.prompt),['条件已改变','选择第一项'])
+  assert.equal(app.requests.length,5)
+  const chat=await api('openChat',key)
+  assert.deepEqual(chat.messages.slice(-7,-2).map(m=>m.text),['等待条件','条件已改变','请选择','选择第一项','已核对'])
+})
+
+test('等待复查时停止立即结束，不启动额外调用',{timeout:20000},async t=>{
+  const {app,post,api,body,job}=await setup(t,{respond:e=>replyText(e,'等待条件\n【目标等待 1分钟】')})
+  const stream=await post('ask',{...body,goalLimit:2,goalPersistent:true})
+  const events=[]
+  for await (const e of readEvents(stream.body)) {
+    events.push(e)
+    if (e.goal?.state==='wait') await api('control',{...job,action:'stop'})
+  }
+  assert.equal(events.at(-1).interrupted,true)
+  assert.deepEqual(events.at(-1).stats.goal,{state:'stopped',used:0,limit:2,persistent:true})
+  assert.equal(app.requests.length,1)
+  assert.equal((await api('tasks')).active.length,0)
 })
 
 test('目标续做中断开网页可重新订阅，主动停止后不会发起新一轮',async t=>{

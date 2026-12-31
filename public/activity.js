@@ -152,6 +152,7 @@ function stepNode(step,status,chat,open) {
         if (browser) return browserResult(content,result)
         if (result.command) content.append(textBlock('命令',result.command))
         if (result.output) content.append(textBlock('输出',result.output))
+        if (result.paths) content.append(textBlock('全部文件路径',result.paths))
         if (result.patch) content.append(textBlock('文件差异',result.patch,true))
         if (command && !result.output) content.append(el('p','muted',status==='inProgress'
           ? '命令执行中，完成后显示输出。' : 'CLI 未返回可显示的输出。'))
@@ -166,7 +167,16 @@ function stepNode(step,status,chat,open) {
   } else row.append(head)
   if (step.kind==='patch' && !file) {
     for (const item of step.files) row.append(fileRow(item))
-    if (step.total>step.files.length) row.append(el('div','file-row','另有 '+(step.total-step.files.length)+' 个文件'))
+    if (step.hasFileList) {
+      const all=el('button','link-btn file-row','查看全部 '+step.total+' 个文件路径')
+      all.type='button'
+      all.onclick=()=>{
+        const panel=row.querySelector('.tool-detail')
+        panel.open=true
+        panel.querySelector('summary').scrollIntoView({block:'nearest'})
+      }
+      row.append(all)
+    } else if (step.total>step.files.length) row.append(el('div','file-row','另有 '+(step.total-step.files.length)+' 个文件'))
   }
   return row
 }

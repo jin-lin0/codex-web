@@ -342,7 +342,7 @@ export class Teams {
         if (outcome) outcome.review=review
       },
       status:e=>this.jobs.status(e.body.profile,e.body.id),
-      release:()=>this.wake(),
+      release:()=>this.jobs.wake(),
       acquire:()=>{
         const ready=Promise.withResolvers()
         this.#returning.set(owner,{ctx,ready})

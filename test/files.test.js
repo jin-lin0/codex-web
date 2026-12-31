@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { fixture, client, toolAction } from './fixture.js'
 import { readEvents } from '../public/api.js'
 import { FileChanges } from '../src/changes.js'
+import { projectActivity } from '../src/activity.js'
+import { Details } from '../src/details.js'
 
 test('访达只定位本地普通文件和目录，处理相对路径、中文、空格、行号和 file 链接',async t=>{
   const opened=[]
@@ -27,6 +29,88 @@ test('访达只定位本地普通文件和目录，处理相对路径、中文�
     assert.equal((await post('reveal',{path,projectId})).status,400,path)
   }
   assert.equal(opened.length,6)
+})
+
+test('补丁显示普通文件名不依赖挂载或权限模式，敏感路径与项目外正文仍受保护',()=>{
+  const home='/Users/example',path=home+'/workspace'
+  const key={id:randomUUID(),profile:'demo'}
+  const store=new Details()
+  const paths=['main.js',home+'/Documents/说明.md','/opt/demo/other.js',home+'/.ssh/config',
+    'tokens.json','id.p8','nested/.env.local','../outside.js','long/'.repeat(55)+'end.js']
+  const changes=paths.map((path,i)=>({path,kind:{type:'add'},diff:'example-'+i}))
+  changes.push({path:'before.js',kind:{type:'update',move_path:home+'/Documents/after.js'},diff:'moved'})
+  changes.push({path:'hidden-move.js',kind:{type:'update',movePath:home+'/.aws/config'},diff:'private'})
+  for (const mode of ['workspace','ask','enhanced','full']) {
+    const project={home,path,paths:mode==='workspace'?[path]:[],mode}
+    let step
+    const observe=projectActivity(project,e=>{step=e.step},store.capture(key.profile,key.id))
+    observe('item/completed',{item:{id:'edit',type:'fileChange',status:'completed',changes}})
+    assert.deepEqual(step.files.map(f=>f.path || f.kind),['main.js','~/Documents/说明.md','/opt/demo/other.js',
+      'hidden','hidden','hidden','hidden','hidden',paths[8],'before.js','hidden'])
+    assert.equal(step.files[9].to,'~/Documents/after.js')
+    assert.doesNotMatch(JSON.stringify(step),/example|\.env|\.ssh|\.aws|tokens|\.p8/)
+    if (step.detailId) {
+      const detail=store.read({...key,detailId:step.detailId})
+      assert.doesNotMatch(detail.patch,/example-[1-7]|private|moved|tokens/)
+    }
+  }
+})
+
+test('超过 12 个文件时可按需查看所有普通路径，不把正文或敏感文件名放进列表',()=>{
+  const key={id:randomUUID(),profile:'demo'},store=new Details()
+  const scope={home:'/Users/example',paths:[],path:'/tmp/task',mode:'full'}
+  const changes=Array.from({length:16},(_,i)=>({
+    path:scope.home+'/Documents/'+i+'.txt',kind:{type:'add'},diff:'outside-content'
+  }))
+  changes[12].path=scope.home+'/.env.local'
+  changes[13].kind={type:'update',movePath:scope.home+'/Documents/移动.txt'}
+  let step
+  const observe=projectActivity(scope,e=>{step=e.step},store.capture(key.profile,key.id))
+  observe('item/completed',{item:{type:'fileChange',id:'patch',status:'completed',changes}})
+  assert.equal(step.files.length,12)
+  assert.equal(step.hasFileList,true)
+  assert.doesNotMatch(JSON.stringify(step),/15\.txt/)
+  const detail=store.read({...key,detailId:step.detailId})
+  assert.equal(detail.paths.split('\n').length,16)
+  assert.match(detail.paths,/13\.txt → ~\/Documents\/移动.txt/)
+  assert.match(detail.paths,/15\.txt/)
+  assert.doesNotMatch(JSON.stringify(detail),/outside-content|\.env|example/)
+})
+
+test('主目录、附加目录与项目外的补丁在执行时和重启后显示相同路径',async t=>{
+  let command
+  const app=await fixture({respond:e=>e.n===1 && toolAction(e,'exec_command',{cmd:command,login:false})})
+  t.after(()=>app.close())
+  const {api,post}=await client(app)
+  const home=await realpath(app.home)
+  const primary=join(home,'primary'),extra=join(home,'extra'),outside=join(home,'other')
+  for (const dir of [primary,extra,outside]) await mkdir(dir)
+  const {dirs}=await api('workspace',{action:'save',paths:[primary,extra],version:''})
+  const key={id:randomUUID(),profile:'demo'}
+  const projectId=dirs[0].id
+  const fullRoute=(await api('defaults',{profile:key.profile,projectId})).connection.route
+  command=["apply_patch <<'PATCH'",'*** Begin Patch',
+    ...[primary,extra,outside].flatMap(dir=>['*** Add File: '+join(dir,'示例.txt'),'+fixture-text']),
+    '*** End Patch','PATCH'].join('\n')
+  const res=await post('ask',{...key,mode:'full',projectId,additionalProjectIds:[dirs[1].id],
+    fullRoute,model:'',effort:'',revision:0,route:'',prompt:'补丁路径'})
+  const events=await Array.fromAsync(readEvents(res.body))
+  assert.equal(events.at(-1).type,'done')
+  const paths=files=>files.map(f=>f.path).sort()
+  const expected=['[1] primary/示例.txt','[2] extra/示例.txt','~/other/示例.txt'].sort()
+  const steps=events.filter(e=>e.step?.kind==='patch').map(e=>e.step)
+  assert.ok(steps.length)
+  for (const step of steps) assert.deepEqual(paths(step.files),expected)
+  assert.deepEqual(paths(events.findLast(e=>e.type==='changes').changes.files),expected)
+  assert.doesNotMatch(JSON.stringify(steps),/desk-fixture|fixture-text/)
+  await app.restart()
+  const fresh=await client(app)
+  const {messages}=await fresh.api('openChat',key)
+  const step=messages.at(-1).steps.find(s=>s.kind==='patch')
+  assert.deepEqual(paths(step.files),expected)
+  const detail=await fresh.api('detail',{...key,detailId:step.detailId})
+  assert.match(detail.patch,/\[2\] extra\/示例.txt/)
+  assert.doesNotMatch(detail.patch,/other\/|desk-fixture/)
 })
 
 test('文件变更完整记录成功补丁，隐藏敏感路径并排除审批拒绝和失败的补丁',async()=>{

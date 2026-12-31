@@ -178,6 +178,32 @@ test('只有已确认失败的轮次可以按会话上限交接，重试、断�
   for (const t of [retry,disconnected,stopped]) assert.ok(!t.session.forced)
 })
 
+test('持续目标仅在 CLI 确认临时故障且仍有预算时安排复查',async()=>{
+  for (const [codexErrorInfo,code] of [['rateLimitExceeded','rateLimit'],['serverOverloaded','unavailable'],
+    [{httpConnectionFailed:{httpStatusCode:408}},'unavailable'],[{httpConnectionFailed:{httpStatusCode:503}},'unavailable']]) {
+    const t=turn(0)
+    t.session.policy.auto=false
+    t.session.stats.goal.persistent=true
+    t.complete('failed',{codexErrorInfo})
+    await t.result
+    assert.deepEqual(t.session.goalAnswer,{state:'wait',text:'',retry:code})
+    assert.equal(t.session.forced,undefined)
+  }
+  for (const reason of ['unauthorized','usageLimitExceeded','contentPolicyViolation','stop','tool','limit','disconnect','approval']) {
+    const t=turn(0)
+    t.session.stats.goal.persistent=true
+    if (reason==='stop') t.controller.abort()
+    if (reason==='tool') t.start('pending','pnpm test')
+    if (reason==='limit') t.session.stats.goal.used=5
+    if (reason==='approval') t.session.rpc.onRequest({id:1,method:'item/tool/requestUserInput',
+      params:{...t.ids,itemId:'ask',questions:[{id:'choice',question:'继续吗？'}]}},()=>{})
+    if (reason==='disconnect') t.session.rpc.onClose()
+    else t.complete('failed',{codexErrorInfo:['stop','tool','limit','approval'].includes(reason)?'serverOverloaded':reason})
+    await assert.rejects(t.result)
+    assert.equal(t.session.goalAnswer,undefined)
+  }
+})
+
 test('上限错误不会覆盖完成、受阻标记或待回答的问题',async()=>{
   const error={codexErrorInfo:'other',message:'本会话累计调用已达 100 次上限'}
   for (const text of ['【目标完成】','【目标受阻】',null]) {

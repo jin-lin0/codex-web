@@ -282,7 +282,10 @@ function renderSession() {
   $('title').setAttribute('aria-label',($('title').disabled?'':'重命名对话 · ')+$('title').textContent)
   $('projectCrumb').disabled=!!job
   const parts = []
-  if (job?.goal) parts.push('目标执行中 · 续做 '+job.goal.used+'/'+job.goal.limit)
+  if (job?.goal) {
+    const state=job.goal.state==='wait'?'等待复查':job.goal.state==='input'?'等待答复':job.goal.persistent?'持续执行中':'目标执行中'
+    parts.push(state+' · 续做 '+job.goal.used+'/'+job.goal.limit)
+  }
   if (stats) {
     if (stats.segment > 1) parts.push('第 ' + stats.segment + ' 段')
     if (stats.context != null) parts.push('上下文 ' + stats.context + '%')
@@ -589,7 +592,7 @@ async function monitor(chat,turn) {
   await runTurn(chat, turn, (type,data) => {
     if (type === 'ready') save(chat)
     if (type === 'warning') toast(turn.warning)
-    if (type === 'approval' || type === 'resolved') renderHistory()
+    if (type === 'approval' || type === 'resolved' || type==='next' || type==='activity' && data?.goal) renderHistory()
     if (current !== chat) return
     if (type==='changes' || type==='ready') renderChanges()
     if (type==='steered' || (type==='replace' && turn.steers.length)) {
@@ -599,7 +602,7 @@ async function monitor(chat,turn) {
       messages.render(chat,turn,false,true)
       renderTitle()
     } else {
-      if (['usage','ready','queue','started','status'].includes(type)) renderSession()
+      if (['usage','ready','queue','started','status'].includes(type) || data?.goal) renderSession()
       messages.refresh()
     }
   })
@@ -658,8 +661,9 @@ const openSettings = setupSettings(toast, refresh, chooseProfile, policy => {
     current.mode=next.mode==='auto' ? undefined : next.mode
     current.confirmation=undefined
   }
-  if (previous.goal!==next.goal || previous.limit!==next.limit) {
+  if (previous.goal!==next.goal || previous.limit!==next.limit || previous.persistent!==next.persistent) {
     current.goalLimit=next.goal ? next.limit : undefined
+    current.goalPersistent=next.goal && next.persistent
   }
   renderControls()
 })

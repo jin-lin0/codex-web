@@ -122,7 +122,8 @@ function showActions(chat,trigger,actions) {
   rename.focus({preventScroll:true})
 }
 
-function jobLabel(job) {
+function jobLabel(job,chat) {
+  if (!job && chat?.teamActive) return chat.teamWaiting?'待处理':'执行中'
   if (!job) return ''
   if (!job.approvals.size) return '生成中'
   return [...job.approvals.values()].some(item=>item.kind==='question') ? '待回答' : '待审批'
@@ -131,16 +132,17 @@ function jobLabel(job) {
 function historyRow(chat, job, active, actions, text) {
   const draft = !chat.stored && !chat.messages.length
   const title = draft && !chat.name && text ? text.trim().replace(/\s+/g, ' ').slice(0, 55) : nameOf(chat)
-  const waiting = !!job?.approvals.size
+  const waiting = !!job?.approvals.size || (chat.teamActive && chat.teamWaiting)
+  const running = !!job || chat.teamActive
   const row = el('div', 'history-row' + (active ? ' active' : ''))
   row.dataset.chatId=chat.id
-  const status = jobLabel(job) || (chat.loading ? '读取中' : draft ? '草稿' : '')
+  const status = jobLabel(job,chat) || (chat.loading ? '读取中' : draft ? '草稿' : '')
   const extra = chat.project?.extra || []
   const label = [status, title, chat.project?.name, ...extra.map(p=>p.name), chat.profile].filter(Boolean).join(' · ')
-  const glyph = waiting ? 'alert' : job || chat.loading ? 'refresh' : draft ? 'edit' : chat.native ? 'terminal' : 'chat'
+  const glyph = waiting ? 'alert' : running || chat.loading ? 'refresh' : draft ? 'edit' : chat.native ? 'terminal' : 'chat'
   const open = button(glyph, label, () => actions.show(chat))
   if (active) open.setAttribute('aria-current', 'true')
-  if (job) open.className = waiting ? 'waiting' : 'running'
+  if (running) open.className = waiting ? 'waiting' : 'running'
   const lines = el('span', 'history-text')
   const line=el('span','history-name')
   if (status) line.append(el('b','history-status',status))
@@ -159,7 +161,7 @@ function historyRow(chat, job, active, actions, text) {
   more.setAttribute('aria-label','对话操作 · '+title)
   more.setAttribute('aria-haspopup','menu')
   more.setAttribute('aria-expanded','false')
-  more.disabled=!!job || !!chat.loading
+  more.disabled=running || !!chat.loading
   more.onclick=()=>showActions(chat,more,actions)
   row.oncontextmenu=e=>{
     if (more.disabled) return
@@ -191,7 +193,7 @@ function recentChats(chats,current,jobs,actions) {
     const title=nameOf(chat)
     const action=button(job?.approvals.size?'alert':job?'refresh':chat.native?'terminal':'chat',
       title,()=>actions.show(chat))
-    const status=jobLabel(job)
+    const status=jobLabel(job,chat)
     action.classList.toggle('running',!!job)
     action.classList.toggle('waiting',!!job?.approvals.size)
     action.append(el('span','resume-title',title))
@@ -217,13 +219,16 @@ function projectGroup(group,chats,current,jobs,drafts,actions,query) {
   title.append(icon('chevron'),icon(group.missing?'alert':'folder'),el('span','',group.name))
   if (group.missing) title.append(el('small','','待确认'))
   else if (group.dirs.length>1) title.append(el('small','','+'+(group.dirs.length-1)))
-  const pending=chats.some(c=>jobs.get(c.id)?.approvals.size)
+  const pending=chats.some(c=>jobs.get(c.id)?.approvals.size || c.teamActive && c.teamWaiting)
   if (pending) title.classList.add('waiting')
   const edit=button('edit','编辑项目 '+group.name,()=>actions.editProject(group))
   edit.className='icon-btn edit-project'
   const add=button('plus','在「'+group.name+'」中新建对话',()=>actions.projectChat(group))
   add.className='icon-btn project-chat'
-  header.append(title,edit,add)
+  const team=button('team','团队协作 · '+group.name,()=>actions.team(group))
+  team.className='icon-btn project-team'
+  team.setAttribute('aria-haspopup','dialog')
+  header.append(title,edit,team,add)
   const children=el('div','project-chats')
   for (const chat of chats) children.append(historyRow(chat,jobs.get(chat.id),chat===current,actions,drafts.get(chat.id)))
   function expand(open) {

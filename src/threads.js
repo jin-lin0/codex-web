@@ -23,7 +23,7 @@ function missing(error) {
 
 export async function checkThreadHome(home) {
   for (const name of await readdir(home)) {
-    if (['sessions', 'archived_sessions', 'web-threads', 'web-messages', 'web-summaries','web-changes'].includes(name)) {
+    if (['sessions', 'archived_sessions', 'web-threads', 'web-messages', 'web-summaries','web-changes','web-teams'].includes(name)) {
       const dir = await lstat(join(home, name)).catch(missing)
       check(!dir || dir.isDirectory(), '会话目录为共享链接或不可用，请检查配置。', 409)
     } else if (/^state(_\d+)?\.sqlite(-wal|-shm|-journal)?$/.test(name)) {
@@ -113,6 +113,17 @@ export async function writeIndex(home, record) {
   await writeJson(home,record.id,record)
 }
 
+// Team membership belongs to the local profile, never the working tree.
+export async function readTeam(home,key) {
+  const path=await fileFor(home,key,false,'web-teams')
+  return path && readLocal(path)
+}
+
+export async function writeTeam(home,key,team) {
+  check(Buffer.byteLength(JSON.stringify(team))<262144,'团队配置过大。')
+  await writeJson(home,key,team,'web-teams')
+}
+
 // Only messages with no visible CLI turn belong here. Group them by the
 // preceding native turn so a mixed chat can be rendered in its original order.
 export async function supplements(home, record) {
@@ -135,9 +146,11 @@ export async function bindThread(home, id, session) {
   const {revision, route, mode, additional, threadId, projectRef} = session
   const record = {...session.record, id, revision, route, mode, additional, project:projectRef,
     threadId, starting:true, updated:Date.now(), stats:session.stats}
+  if (session.leadTeam) record.leadTeam=session.leadTeam
   if (session.record?.threadId !== threadId) {
     record.sensitiveTool=!!session.project?.sensitiveTool
     record.browserTool=!!session.project?.browserTool
+    record.teamTools=!!session.project?.teamTools
     if (session.record?.threadId) record.previous = [...(record.previous || []), session.record.threadId]
     record.turnId = null
   }
@@ -161,6 +174,7 @@ export async function saveThread(home, id, session, prompt, images) {
     Object.assign(record,{threadId,turnId,agents:session.policy.allowAgents,nativeApproval:session.project.nativeApproval})
     record.sensitiveFiles=session.project.sensitiveFiles
     record.browserEnabled=session.project.browserTool
+    record.coordinating=!!session.coordinator
     delete record.browserOrigin
     if (record.stats.goal) {
       record.goalTurns={...record.goalTurns,[turnId]:{state:record.stats.goal.state,step:session.goalStep}}

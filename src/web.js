@@ -4,9 +4,9 @@ import { check } from './validation.js'
 // Deliberate allowlist. Never serve arbitrary paths from a selected project.
 const assets = new Map([['/', ['index.html', 'text/html']]])
 for (const [type, files] of [
-  ['text/css', ['styles.css', 'detail.css']],
+  ['text/css', ['styles.css', 'detail.css', 'teams.css']],
   ['text/javascript', ['app.js', 'api.js', 'chat.js', 'composer.js', 'sidebar.js', 'projects.js',
-    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'history.js', 'choices.js', 'rules.js', 'attachments.js','changes.js']],
+    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'history.js', 'choices.js', 'rules.js', 'attachments.js','changes.js','teams.js']],
   ['image/svg+xml', ['icon.svg', 'desk.svg']],
   ['image/webp', ['terminal.webp']]
 ]) {

@@ -20,6 +20,8 @@ function defaults(profile) {
     disableApps: false,
     disableMcp: false,
     allowAgents: false,
+    teamLimit: pirten ? 10 : 0,
+    teamGuard: pirten,
     webSearch: "disabled",
     allowHooks: false,
     keepAlive: 0,
@@ -41,6 +43,7 @@ function validate(profile, input) {
       check(Number.isSafeInteger(policy[key]), "请输入整数。");
   }
   const { prepare, force, initial, keepAlive, promptLimit } = policy;
+  check(policy.teamLimit >= 0, "团队并发须为非负整数。");
   check(["disabled","cli"].includes(policy.webSearch), "请选择有效的联网搜索策略。");
   check(["deny","ask"].includes(policy.sensitiveFiles), "请选择有效的敏感文件策略。");
   validateProxy(policy);

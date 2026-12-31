@@ -4,6 +4,7 @@ import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { handoffHeader, readPolicy, redact } from './policy.js'
 import { goalAnswer, goalReminder } from './goal.js'
+import { displayText } from './details.js'
 import { limits, relayHandoff, isElevatedMode } from '../public/rules.js'
 import { projectActivity } from './activity.js'
 import { check, fields, chatId, profileName, validImage, turnError } from './validation.js'
@@ -292,6 +293,28 @@ export class History {
     check(threadId || (record && !!record.archived === archived),'会话不存在，请刷新列表。',404)
     check(body.native === undefined || body.native === !!threadId,'会话类型已变更，请刷新后重试。',409)
     const thread = threadId ? await readNative(rpc,home,threadId,undefined,archived) : null
+    if (action==='teamResult') {
+      check(thread && record && !record.archived && !record.starting && !record.pending,'暂无已完成的工具回复。',409)
+      const page=await rpc.call('thread/turns/list',{threadId,limit:1,sortDirection:'desc',itemsView:'full',deferImages:true})
+      const last=page.data?.[0]
+      check(last?.id===record.turnId && last.status==='completed','最近一轮未完成或已变更，请打开对话核对。',409)
+      const reply=last.items.findLast(item=>item.type==='agentMessage' && item.phase!=='commentary' && item.text)
+      check(reply,'没有可汇总的最终回复。',409)
+      // Include observable evidence only, never raw commands, arguments,
+      // patches or terminal output. Shell-only writes may have no patch event.
+      const steps=messagesFor(last,thread.cwd).at(-1)?.steps || []
+      const files=new Set(),checks=[]
+      for (const step of steps) {
+        if (step.kind==='patch' && step.status==='completed') {
+          for (const file of step.files) if (file.path) files.add(file.to || file.path)
+        }
+        if (step.kind==='browser' || (step.kind==='command' && /(?:test|lint|tsc|build)/.test(step.label))) {
+          checks.push(step.label+' · '+step.status)
+        }
+      }
+      return {text:displayText(goalAnswer(reply.text).text,4000),revision:record.revision,
+        files:[...files].slice(0,12).map(path=>displayText(path,240)),checks:checks.slice(-10)}
+    }
     if (action === 'renameChat') {
       const {name} = body
       check(typeof name === 'string' && name.trim() && name.length <= 80 && !/[\x00-\x1f]/.test(name))
@@ -319,6 +342,7 @@ export class History {
     if (recovered) record.stats={...record.stats,...recovered}
     const chat = {...summarize(record,thread,profile),messages,model:'',effort:'',
       revision:record?.revision ?? messages.length/2,route:record?.route,stats:record?.stats}
+    if (record?.leadTeam) chat.leadTeam=record.leadTeam
     if (chat.stats) {
       // Show current handoff settings even on chats last opened under older policies.
       const current=await readPolicy(home,profile).catch(()=>null)

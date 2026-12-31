@@ -73,6 +73,7 @@ async function loadHistory(more = false) {
         if (jobs.has(item.id)) continue
         prior.stored = true
         prior.native = item.native
+        if (!prior.project && item.project) prior.project=item.project
         prior.updated = Math.max(prior.updated || 0,item.updated)
         prior.name = item.name
         if (prior===current) renderTitle()
@@ -94,6 +95,9 @@ async function loadHistory(more = false) {
 }
 
 async function openChat(chat, { fromSidebar = false } = {}) {
+  if (chat.teamActive && !jobs.has(chat.id)) {
+    await reconnect(chat.profile,false,chat.id).catch(e=>toast(e.message))
+  }
   if (!chat.stored || jobs.has(chat.id) || (!chat.stale && chat.messages.at(-1)?.error)) return show(chat)
   if (chat.loading) return
   selected = chat
@@ -213,8 +217,11 @@ function renderSession() {
     if (stats.totalTokens) parts.push(stats.totalTokens.toLocaleString() + ' tokens')
   }
   $('usageLabel').textContent = parts.join('  ·  ')
-  $('sessionBar').hidden = !parts.length && (!current.stored || !!job || !!current.readOnly)
+  $('sessionBar').hidden = !job?.teamKey && !parts.length && (!current.stored || !!job || !!current.readOnly)
   const pending=!!current.handoff && !job
+  const teamKey=job?.teamKey || current.leadTeam
+  $('teamShortcut').hidden=pending || !teamKey || !projects.groups.some(group=>group.key===teamKey)
+  $('teamShortcut').querySelector('span').textContent=job?'团队进度':'统筹调度'
   $('usageLabel').hidden=pending
   $('handoffPending').hidden=$('summaryShortcut').hidden=!pending
   $('sessionBar').classList.toggle('scheduled',pending)
@@ -293,9 +300,26 @@ async function control(action,values={}) {
   } finally { job.sending = false; composer.updateSend() }
 }
 
-async function reconnect(profile, restore=false) {
+let teamStatusTimer
+function trackTeam(profile) {
+  clearTimeout(teamStatusTimer)
+  if (chats.some(c=>c.profile===profile && c.teamActive)) {
+    teamStatusTimer=setTimeout(()=>{
+      if (profile!==current.profile) return
+      reconnect(profile).catch(()=>trackTeam(profile))
+    },5000)
+  }
+}
+
+async function reconnect(profile, restore=false, target) {
   const active = await api('running',{profile})
   if (profile !== current.profile) return
+  for (const chat of chats) {
+    if (chat.profile===profile && chat.teamActive && !active.some(item=>item.id===chat.id)) {
+      chat.teamActive=false
+      chat.stored=true
+    }
+  }
   for (const item of active) {
     if (jobs.has(item.id)) {
       if (restore && !current.messages.length && !composer.text) {
@@ -309,14 +333,27 @@ async function reconnect(profile, restore=false) {
       chat = {...item,messages:[]}
       chats.push(chat)
     }
+    // Keep a single full transcript stream for the team chat being viewed.
+    // Subscribing to ten /watch streams would exhaust browser HTTP slots.
+    if (item.teamKey && chat!==current && item.id!==target) {
+      chat.teamActive=true
+      chat.teamWaiting=item.waiting
+      if (item.project) chat.project=item.project
+      continue
+    }
+    chat.teamActive=false
     chat.messages = []
     const job = beginTurn(chat,item.name)
     job.request.runId = item.runId
     job.watch = true
+    job.teamKey=item.teamKey
+    job.teamRole=item.teamRole
+    if (item.teamRole==='lead') chat.leadTeam=item.teamKey
     jobs.set(chat.id,job)
     if ((restore && !current.messages.length && !composer.text) || chat===current) show(chat)
     monitor(chat,job)
   }
+  trackTeam(profile)
   renderHistory()
 }
 
@@ -335,6 +372,14 @@ function rememberDraft() {
 function show(chat, { discard = false, append = false } = {}) {
   selected = null
   const switching = current !== chat
+  const watching=jobs.get(current.id)
+  if (switching && watching?.teamKey) {
+    watching.detached=true
+    watching.controller.abort()
+    jobs.delete(current.id)
+    current.teamActive=true
+    trackTeam(current.profile)
+  }
   if (switching && !discard) rememberDraft()
   current = chat
   if (switching) $('home').scrollTop=0
@@ -422,6 +467,10 @@ async function refresh() {
 async function send(retry = false) {
   const chat = current
   const job = jobs.get(chat.id)
+  if (job?.teamRole==='lead') {
+    return confirmAction('停止自主调度','统筹及其本次派发的成员任务将一并停止。已写入的文件会保留。',
+      ()=>current===chat && jobs.get(chat.id)===job && control('stop'),undefined,'停止全组')
+  }
   if (job) return control('stop')
   if (chat.readOnly) return toast(chat.readOnly)
   if (chat.stale) return openChat(chat)
@@ -473,6 +522,7 @@ async function monitor(chat,turn) {
       messages.refresh()
     }
   })
+  if (turn.detached) return
   jobs.delete(chat.id)
   if (turn.unsent?.length) {
     const draft = [...turn.unsent,current === chat ? composer.text : drafts.get(chat.id)].filter(Boolean).join('\n\n')
@@ -602,11 +652,61 @@ function renameChat(chat) {
 $('title').onclick=()=>renameChat(current)
 $('projectCrumb').onclick=()=>projects.open(current)
 
+let teamRefresh, teamPanel
+const teamActions={
+  profile:()=>current.profile,chats:()=>chats,toast,confirm:confirmAction,
+  async openChat(profile,id) {
+    await reconnect(profile,false,id)
+    if (current.profile!==profile) return
+    let chat=chats.find(c=>c.profile===profile && c.id===id)
+    if (!chat) {
+      chat={profile,id,messages:[],stored:true,native:true}
+      chats.push(chat)
+    }
+    await openChat(chat)
+  },
+  refresh(profile,event) {
+    if (profile!==current.profile) return
+    if (event.id===current.id && event.type==='running') reconnect(profile).catch(e=>toast(e.message))
+    clearTimeout(teamRefresh)
+    teamRefresh=setTimeout(()=>{
+      if (profile===current.profile) loadHistory()
+    },500)
+  }
+}
+async function showTeam(group,lead) {
+  // Static assets can be newer than a long-running server. Keep the rest of
+  // chat available while its existing jobs still own the native writers.
+  if (!teamPanel) {
+    try {
+      const {setupTeams}=await import('./teams.js')
+      teamPanel ??= setupTeams(teamActions)
+    } catch {
+      return toast('团队功能未加载。请在已有任务结束后重启本机服务并刷新网页。')
+    }
+  }
+  teamPanel(group,lead)
+}
+
+$('teamShortcut').onclick=()=>{
+  const job=jobs.get(current.id)
+  const group=projects.groups.find(item=>item.key===(job?.teamKey || current.leadTeam))
+  if (!group) return
+  if (job) return showTeam(group)
+  const chat=current, text=composer.text
+  if (chat.draftImages?.length || chat.preparing) return toast('统筹目标仅支持文字。请先单独处理图片。')
+  showTeam(group,{id:chat.id,text,submitted(){
+    if (current===chat && composer.text===text) composer.setText('')
+    if (drafts.get(chat.id)===text) drafts.delete(chat.id)
+  }})
+}
+
 const sidebar = setupSidebar({
   create: () => create(), show:chat => openChat(chat, { fromSidebar: true }), search,
   addProject:()=>projects.open(null),
   editProject:item=>projects.open(null,item),
   projectChat:item=>projects.start(item),
+  team:showTeam,
   rename: renameChat,
   remove: (chat,action) => confirmChats(action,[chat],()=>remove(chat,action))
 })

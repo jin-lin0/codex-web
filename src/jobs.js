@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { Goal } from './goal.js'
+import { assignmentResult, teamProgress } from './team-tools.js'
 import { validateChat, validateImages, check, chatId, fields, profileName, publicError, WebError } from './validation.js'
 import { limits } from '../public/rules.js'
 
 // A job owns the CLI run. HTTP streams subscribe to a bounded projection of the
 // latest turn, never to raw RPC events. Reconnecting must not resubmit a task.
 class Job {
-  constructor(body) {
+  constructor(body,team) {
     this.body = body
+    this.team = team
+    this.previousSteps=[]
     this.runId = body.runId || randomUUID()
     this.controller = new AbortController()
     this.listeners = new Set()
@@ -52,7 +55,9 @@ class Job {
   summary() {
     const {profile,id,prompt,model,effort,mode,revision,route} = this.body
     return {id,profile,model,effort,revision,route,mode,runId:this.runId,
-      name:(this.goal?.objective ?? prompt).trim().slice(0,55),project:this.ready?.project,updated:this.since,
+      ...(this.team && {teamKey:this.team.key,waiting:this.pending.size>0,
+        teamRole:this.team.coordinator?'lead':this.team.worker?'member':undefined}),
+      name:this.team?.name || (this.goal?.objective ?? prompt).trim().slice(0,55),project:this.ready?.project,updated:this.since,
       goal:this.goal?.status(),goalStep:this.goal?.step}
   }
   remaining() {
@@ -78,6 +83,28 @@ class Job {
 export class Jobs {
   #active = new Map()
   constructor(desk) { this.desk = desk }
+
+  occupied(profile) {
+    let count=0
+    for (const job of this.#active.values()) {
+      if ((!profile || job.body.profile===profile) && !job.team?.coordinator?.waiting) count++
+    }
+    return count
+  }
+
+  get available() { return this.desk.maxTasks-this.occupied() }
+
+  hasAssignment(profile,hash) {
+    return [...this.#active.values()].some(j=>j.body.profile===profile && j.team?.hash===hash)
+  }
+
+  status(profile,id) {
+    const job=this.#active.get(id)
+    if (!job || job.body.profile!==profile) return
+    const stats=job.usage?.stats || job.ready?.stats
+    return {runId:job.runId,mode:job.body.mode,waiting:job.pending.size>0,goal:job.goal?.status(),progress:teamProgress(job),
+      since:job.since,activity:job.progress?.status,assignment:job.team?.assignment,stats,stopping:job.controller.signal.aborted}
+  }
 
   list(body) {
     fields(body,['profile'])
@@ -128,6 +155,7 @@ export class Jobs {
     } else {
       check(typeof text==='string' && text.trim() && text.length<=job.policy.promptLimit,'请输入有效的补充消息。')
       if (action === 'queue') {
+        check(!job.team?.coordinator && !job.team?.worker,'自主调度期间请使用立即补充，避免把后续任务纳入本次授权。',409)
         check(job.queue.length < 10,'最多可排队 10 条消息。')
         check(job.queue.reduce((n,m)=>n+(m.images?.length || 0),images?.length || 0)<=limits.images,'排队中的图片最多 4 张。')
         job.queue.push({id:randomUUID(),text,images})
@@ -146,16 +174,18 @@ export class Jobs {
     }
     return {ok:true}
   }
-  async start(body,signal,send) {
+  async start(body,signal,send,team=null) {
     validateChat(body,256000)
     check(profileName(body.profile))
     check(!this.#active.has(body.id),'此对话已有进行中的任务，请刷新查看。',409,'running')
-    check(this.#active.size < this.desk.maxTasks,'已达到本机同时运行的任务上限（'+this.desk.maxTasks+' 个），可在偏好设置中调整。',429)
-    const job = new Job(body)
+    check(this.available>0,'已达到本机同时运行的任务上限（'+this.desk.maxTasks+' 个），可在偏好设置中调整。',429)
+    const job = new Job(body,team)
     job.since = Date.now()
     const done = Promise.withResolvers()
     job.finished = done.promise
     this.#active.set(body.id,job)
+    const coordinator=team?.coordinator
+    if (coordinator) job.controller.signal.addEventListener('abort',()=>coordinator.stop(),{once:true})
     job.attach(send,signal)
     try {
       while (true) {
@@ -166,7 +196,7 @@ export class Jobs {
         },policy=>{
           job.policy = policy
           if (!policy.background && !job.listeners.size) job.controller.abort()
-        },job.goal)
+        },job.goal,team)
         check(end,'任务连接已关闭。',409)
         // A goal may span many CLI threads. Ordinary requests retain the single
         // follow-up guard. Only an explicit Web request can create a goal.
@@ -174,13 +204,20 @@ export class Jobs {
         const continuing = ['continue','review','handoff'].includes(state)
         const automatic = !job.queue.length && (continuing || (end.continueTask && !job.automatic))
         if ((!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
+          if (team?.worker && !end.interrupted && end.stored) team.worker.result=assignmentResult(job,end)
           job.publish({...end,...job.remaining()})
           break
+        }
+        const review=coordinator?.unread.filter(e=>!e.reminded)
+        if (review?.length) {
+          job.publish({type:'activity',status:'等待成员完成，随后核对成果…'})
+          await coordinator.join(job.controller.signal)
+          for (const e of review) e.reminded=true
         }
         if (!continuing) job.goal=null
         if (job.goal) job.goal.step=automatic ? state : undefined
         const queued = automatic ? null : job.queue.shift()
-        const text = job.goal?.step ? job.goal.next() : automatic
+        const text = job.goal?.step ? job.goal.next()+(review?.length?' 请调用 team_wait 取得成员的实际结果，复核后再结束。':'') : automatic
           ? '【网页自动交接】请核对工作区和交接摘要，继续本次尚未完成的工作，避免重复执行已完成的操作。'
           : queued.text
         if (!automatic) job.goal?.update(text)
@@ -188,6 +225,7 @@ export class Jobs {
         job.automatic = automatic
         job.body = {...job.body,prompt:text,images:queued?.images,revision:end.revision,route:job.ready.route,
           goalLimit:job.goal?.limit,handoff:!!(goalHandoff || end.continueTask)}
+        if (team) job.previousSteps=job.previousSteps.concat(job.steps.filter(Boolean).map(e=>e.step)).slice(-500)
         job.reset()
         job.publish({type:'next',end,prompt:text,images:job.body.images,queue:job.queue,goal:job.goal?.status(),goalStep:job.goal?.step})
       }
@@ -197,9 +235,14 @@ export class Jobs {
         code:job.controller.signal.aborted?'interrupted':error instanceof WebError ? error.code : undefined,
         ...job.remaining()})
     } finally {
+      if (coordinator) {
+        coordinator.stop()
+        await Promise.all([...coordinator.assignments.values()].map(e=>e.done.promise))
+      }
       this.#active.delete(body.id)
       done.resolve()
       job.listeners.clear()
+      this.slotReleased?.()
     }
   }
   active(id) { return this.#active.has(id) }

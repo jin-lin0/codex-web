@@ -9,6 +9,7 @@ import { projectAction, fixture, replyText, toolAction } from './fixture.js'
 const output = process.env.DESK_SCREENSHOTS || '.local'
 let chosen = ''
 const actions = []
+let teamSimulation
 const opened = []
 const located = []
 const app = await fixture({
@@ -17,6 +18,7 @@ const app = await fixture({
   openFinder: path => located.push(path),
   failure: () => actions[0]?.failure && actions.shift().failure,
   respond: event => {
+    if (teamSimulation) return teamSimulation(event)
     const action=actions.shift()
     if (action?.browser) return toolAction(event,'browser_check',action.browser)
     if (action?.file) return toolAction(event,'request_project_file',{path:action.file,reason:'核对项目配置',operation:'read'})
@@ -1510,7 +1512,7 @@ try {
   const goalEnabled=()=>evaluate('document.querySelector("#goal").getAttribute("aria-pressed")==="true"')
   const priorMode=await mode()
   await chooseDefault('ask')
-  await until('document.querySelector("#maxTasks").value==="6"')
+  await until('document.querySelector("#maxTasks").value==="10"')
   await set('#maxTasks','0')
   assert.equal(await evaluate('document.querySelector("#saveDisplay").disabled'),true)
   await set('#maxTasks','8')
@@ -1603,6 +1605,7 @@ try {
   await press('#newChat')
   assert.equal(await mode(),'chat')
   assert.equal(await evaluate('document.querySelector("#goal").hidden'),true)
+  await testTeam()
   assert.deepEqual(errors,[])
   console.log('项目选择、审批、跨对话切换、草稿和多尺寸布局均通过')
   console.log('Chrome 桌面、移动、深色模式、配置保存、中文输入、流式问答、停止、历史恢复与删除均通过')
@@ -1616,4 +1619,140 @@ try {
   await Promise.race([exited, wait(1500)])
   if (chrome.exitCode === null && !chrome.signalCode) chrome.kill('SIGKILL')
   await app.close()
+}
+
+async function testTeam() {
+  await size(1300,850)
+  const root=app.home+'/team-project'
+  await mkdir(root)
+  await press('#addProject')
+  await set('#projectName','研究项目')
+  await set('#projectPath',root)
+  await press('#useProject')
+  const entry='#projectGroups .project-group:first-child .project-team'
+  await until('!document.querySelector("#projectDialog").open && document.querySelector("'+entry+'")')
+  await press(entry)
+  await until('!document.querySelector("#teamEmpty").hidden')
+  await capture('team-empty')
+  const roles=['研究统筹','数据工程','独立验证','数据接口','质量检查','实验设计','统计分析','回测引擎','图表展示','交叉复核']
+  for (const [i,role] of roles.entries()) {
+    await press(i?'#teamAdd':'#teamFirst')
+    await set('#memberName',role)
+    await set('#memberBrief',['汇总实验和复核证据','清理数据并验证缺失值','独立检查时间切分'][i] || '')
+    await press('#memberSave')
+    await until('!document.querySelector("#teamEditor").open && document.querySelectorAll(".team-member").length==='+ (i+1))
+  }
+  const start=app.requests.length
+  await capture('team-roster')
+  await press('.team-member:first-child .team-write')
+  await set('.team-member:first-child textarea','准备历史数据的质量检查。')
+  await press('#teamPlan')
+  await capture('team-plan')
+  actions.push({reply:JSON.stringify([{member:'数据工程',task:'实现数据清洗及测试'},{member:'独立验证',task:'检查时间切分与测试覆盖'}])})
+  const dispatch=async()=>{
+    await press('#teamStart')
+    await until('document.querySelector("#teamReview").open')
+    await press('#teamSend')
+  }
+  await dispatch()
+  await until('!document.querySelector("#teamImport").disabled')
+  await press('#teamImport')
+  await until('document.querySelector("#teamStart").textContent==="派发 2 项"')
+  assert.equal(app.requests.length,start+1)
+  await press('#teamFilters [data-filter=draft]')
+  assert.equal(await evaluate('document.querySelectorAll(".team-member:not([hidden])").length'),2)
+  await size(320,568)
+  await fits('#teamAdd','#teamPlan','#teamCollect','#teamStart')
+  assert.ok(await evaluate('["teamDialog","teamBody"].every(id=>{const n=document.getElementById(id);return n.scrollWidth<=n.clientWidth})'))
+  await capture('team-mobile')
+  await press('#teamStart')
+  await until('document.querySelector("#teamReview").open')
+  await press('#teamReviewList input')
+  assert.equal(await evaluate('document.querySelector("#teamSend").textContent'),'确认派发 1 项')
+  await fits('#teamSend','#teamBack')
+  await capture('team-confirm-mobile')
+  await press('#teamBack')
+  assert.equal(app.requests.length,start+1)
+  await press('#teamFilters [data-filter=all]')
+  await size(1300,850)
+  await capture('team-tasks')
+  await dispatch()
+  await until('document.querySelectorAll(".member-state.is-done").length===3')
+  assert.equal(app.requests.length,start+3)
+  await press('#teamCollect')
+  await until('document.querySelector(".team-member textarea").value.includes("【独立验证】")')
+  assert.equal(app.requests.length,start+3)
+  await capture('team-review')
+  // Keep the coordinator's unsubmitted summary while assigning one member.
+  await press('.team-member:nth-child(3) .team-write')
+  await set('.team-member:nth-child(3) textarea','进一步检查时间切分')
+  actions.push('directory')
+  await press('#teamStart')
+  await until('document.querySelector("#teamReview").open')
+  await press('#teamReviewList input')
+  await press('#teamSend')
+  await until('document.querySelector(".member-state.is-approval")')
+  assert.equal(app.requests.length,start+4)
+  assert.ok(await evaluate('document.querySelector(".team-member textarea").value.includes("【独立验证】")'))
+  await press('#teamFilters [data-filter=attention]')
+  assert.equal(await evaluate('document.querySelectorAll(".team-member:not([hidden])").length'),1)
+  await press('.team-member:nth-child(3) .team-open')
+  await until('document.querySelector(".approval .outline")')
+  await press('.approval .outline')
+  await until('!document.querySelector("#send.stop") && !document.querySelector(".approval")')
+  await until('!document.querySelector("#teamDialog").open && document.querySelector("#messages").innerText.includes("检查时间切分")')
+  let lead=0,worker=0
+  teamSimulation=e=>{
+    if (e.payload.tools.some(t=>t.name==='team_assign')) {
+      if (++lead===1) return toolAction(e,'team_assign',{member:'数据工程',task:'验证输入数据的时间范围'})
+      if (lead===2) return toolAction(e,'team_wait',{})
+      return replyText(e,'统筹已复核。\n【目标完成】')
+    }
+    if (++worker===1) return projectAction(e,'directory')
+    return replyText(e,'已记录处理结果。\n【目标完成】')
+  }
+  await press(entry)
+  await until('!document.querySelector("#teamControl").hidden')
+  await press('#autoTeam')
+  await set('#teamObjective','检查所有样本的日期范围，分配数据核验任务，整合结果。')
+  await set('#teamMemberLimit','4')
+  await set('#teamAssignmentLimit','2')
+  await capture('team-autonomous')
+  await size(320,568)
+  await fits('#autoTeam','#teamStart')
+  assert.ok(await evaluate('["teamDialog","teamBody"].every(id=>{const n=document.getElementById(id);return n.scrollWidth<=n.clientWidth})'))
+  await capture('team-auto-mobile')
+  await press('#teamStart')
+  await until('document.querySelector("#teamReview").open')
+  await press('#teamAll')
+  assert.ok(await evaluate('document.querySelector("#teamSend").disabled'))
+  await press('#teamReviewList input')
+  await capture('team-authorize')
+  await size(1300,850)
+  await press('#teamSend')
+  await until('!document.querySelector("#teamDialog").open && document.querySelector("#send.stop") && document.querySelector("#teamShortcut").getClientRects().length && document.querySelector("#taskStatus").textContent.includes("等待成员")')
+  await press('#teamShortcut')
+  await until('document.querySelector(".member-state.is-approval")')
+  await press('#teamPauseLead')
+  await until('document.querySelector("#teamPauseLead").textContent==="继续调度"')
+  await press('#teamPauseLead')
+  await until('document.querySelector("#teamPauseLead").textContent==="暂停调度"')
+  await capture('team-autonomous-running')
+  await press('.team-member:nth-child(2) .team-open')
+  await until('document.querySelector(".approval .outline")')
+  await press('.approval .outline')
+  await until('!document.querySelector("#send.stop")')
+  await press(entry)
+  await until('document.querySelector(".team-member:first-child .member-state.is-complete") && !document.querySelector("#teamMethod").hidden')
+  await press('.team-member:first-child .team-open')
+  await until('document.querySelector("#messages").innerText.includes("统筹已复核")')
+  assert.equal(lead,3)
+  assert.equal(worker,2)
+  await set('#prompt','继续上面的研究')
+  await press('#teamShortcut')
+  await until('!document.querySelector("#teamMission").hidden && document.querySelector("#teamObjective").value==="继续上面的研究"')
+  await press('#teamDialog .close')
+  assert.equal(await evaluate('document.querySelector("#prompt").value'),'继续上面的研究')
+  teamSimulation=null
+  console.log('项目团队分工、并行派发、汇总草稿和成员对话均通过')
 }

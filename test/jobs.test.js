@@ -33,12 +33,12 @@ async function setup(t,options={}) {
 
 test('并发任务共享本机设置，重启生效，调低时已接收的任务不中断',async t=>{
   const {app,api,post,body}=await setup(t)
-  assert.deepEqual(await api('taskSettings'),{maxTasks:6})
+  assert.deepEqual(await api('taskSettings'),{maxTasks:10})
   for (const maxTasks of [0,-1,1.5,'8']) {
-    assert.equal((await post('taskSettings',{maxTasks,previous:6})).status,400)
+    assert.equal((await post('taskSettings',{maxTasks,previous:10})).status,400)
   }
-  await api('taskSettings',{maxTasks:1,previous:6})
-  assert.equal((await post('taskSettings',{maxTasks:3,previous:6})).status,409)
+  await api('taskSettings',{maxTasks:1,previous:10})
+  assert.equal((await post('taskSettings',{maxTasks:3,previous:10})).status,409)
   await app.restart()
   const next=await client(app)
   const other={...body,id:randomUUID(),runId:randomUUID(),profile:'ocean'}

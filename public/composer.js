@@ -465,7 +465,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
   box.onkeydown = e => {
     if (attachments.keydown(e)) return
     if (busy && !e.shiftKey && !e.isComposing && e.keyCode!==229 && (box.value.trim() || chat.draftImages?.length) && !menu
-      && (e.key==='Enter' || e.key==='Tab')) {
+      && (e.key==='Enter' || e.key==='Tab' && !activeJob.teamRole)) {
       e.preventDefault()
       return follow(e.key==='Enter'?'steer':'queue')
     }
@@ -501,6 +501,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       activeJob = job
       busy = !!job
       $('followup').hidden = !busy
+      $('enqueue').hidden=!!job?.teamRole
       const valid = profiles.includes(chat.profile)
       const linked = projects.has(chat.project)
       // A new draft may reuse the previous profile's already loaded policy.
@@ -544,7 +545,7 @@ export function setupComposer({ submit, follow, chooseProfile, refresh, changeOp
       picker.replaceChildren()
       if (chat.profile) picker.append(avatar(chat.profile, profiles))
       picker.append(el('span', '', chat.profile || '选择配置'), icon('chevron'))
-      box.placeholder = busy ? '补充或排队…' : !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
+      box.placeholder = busy ? (job.teamRole?'补充当前任务…':'补充或排队…') : !valid ? '请先选择可用的 CLI 配置' : !linked ? '请重新选择原项目目录…'
         : mode==='workspace' && !chat.project ? '请先选择工作目录，或切换权限模式…'
         : chat.messages.length ? (projectId ? '追问或 @ 文件…' : '继续提问…')
           : projectId ? '描述任务，按 @ 引用项目文件…'

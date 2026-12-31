@@ -3,6 +3,7 @@ import { Approvals } from './approvals.js'
 import { projectActivity } from './activity.js'
 import { goalAnswer, goalReminder } from './goal.js'
 import { browserCheck, browserTool } from './browser.js'
+import { teamToolNames } from './team-tools.js'
 import { shouldRotate } from './policy.js'
 import { relayHandoff } from '../public/rules.js'
 
@@ -104,7 +105,10 @@ function executeTurn(session, prompt, options, emit, started, browser) {
     }
     let priorTotal = session.cliTotal
     function meter(usage) {
-      if (usage) notifications++
+      if (usage) {
+        notifications++
+        stats.responses=(stats.responses || 0)+1
+      }
       stats.calls = base + Math.max(notifications,toolBatches + (finished ? 1 : 0))
       const last = usage?.last?.totalTokens
       const total = usage?.total?.totalTokens
@@ -195,7 +199,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       // persisted handoff and budget, but never spin on an empty new thread.
       const noProgress = session.rotated && stats.calls===0
       const state = goalAnswer(messages.get(lastMessage) || '').state
-      if (!stats.goal || !policy.auto || noProgress || browser.signal.aborted || approvals.waiting ||
+      if (session.teamGuard || !stats.goal || !policy.auto || noProgress || browser.signal.aborted || approvals.waiting ||
           state==='complete' || state==='blocked') return fail(failure)
       session.forced = true
       clear()
@@ -220,8 +224,14 @@ function executeTurn(session, prompt, options, emit, started, browser) {
     rpc.onClose = () => fail(session.stopReason ?? session.turnError ?? new WebError('Codex 已断开，重新发送即可恢复对话。', 502))
     rpc.onRequest = (request, reply) => {
       if (!approvals || !turnId || request.params?.threadId !== threadId || request.params.turnId !== turnId) return false
-      if (request.method==='item/tool/call' && !request.params.namespace && request.params.tool===browserTool.name) {
-        const pending=browserCheck(request.params.arguments,session.project,browser.signal)
+      const name=request.params.tool
+      if (request.method==='item/tool/call' && !request.params.namespace && (name===browserTool.name || teamToolNames.has(name))) {
+        if (name!==browserTool.name && !session.coordinator) {
+          reply({success:false,contentItems:[{type:'inputText',text:'本轮未授权团队调度。'}]})
+          return true
+        }
+        const pending=name===browserTool.name ? browserCheck(request.params.arguments,session.project,browser.signal)
+          : session.coordinator.call(name,request.params.arguments,browser.signal)
         browser.running.add(pending)
         pending.then(result=>{
           browser.running.delete(pending)
@@ -262,6 +272,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
         if (['commandExecution','fileChange','mcpToolCall','webSearch','dynamicToolCall',
           'collabAgentToolCall','imageGeneration','imageView','sleep'].includes(tool)) {
           if (method === 'item/started') {
+            stats.toolCalls=(stats.toolCalls || 0)+1
             // A provider may omit usage on tool-only responses. Use a local
             // estimate for non-overlapping tool batches until usage arrives.
             if (!activeTools.size) toolBatches++
@@ -271,7 +282,11 @@ function executeTurn(session, prompt, options, emit, started, browser) {
               previewOutput(event.item.id,event.item.aggregatedOutput)
             }
             meter()
-            const status = preview ? '正在验证网页…' : tool === 'commandExecution' ? '正在运行命令…' : tool === 'fileChange' ? '正在编辑文件…' : '正在使用工具…'
+            const teamStatus=tool==='dynamicToolCall' && teamToolNames.has(event.item.tool) && ({
+              team_status:'查看成员进度…',team_assign:'正在分派任务…',team_wait:'等待成员完成…',
+              team_result:'读取成员成果…',team_message:'正在补充成员任务…'
+            })[event.item.tool]
+            const status = teamStatus || (preview ? '正在验证网页…' : tool === 'commandExecution' ? '正在运行命令…' : tool === 'fileChange' ? '正在编辑文件…' : '正在使用工具…')
             emit({ type: 'activity', status })
           }
           if (method === 'item/completed') {

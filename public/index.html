@@ -9,6 +9,7 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/detail.css">
+  <link rel="stylesheet" href="/teams.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -101,6 +102,7 @@
           </div>
           <div id="sessionBar" hidden>
             <span id="usageLabel"></span>
+            <button type="button" id="teamShortcut" class="link-btn" aria-haspopup="dialog" hidden><i data-icon="team"></i><span>团队进度</span></button>
             <span id="handoffPending" role="status" hidden><i data-icon="compare"></i>下条消息在新线程继续</span>
             <button id="summaryShortcut" class="link-btn" hidden>摘要设置</button>
             <button id="handoff" class="link-btn" aria-pressed="false" title="下一条消息用摘要开启新线程">交接到新线程</button>
@@ -176,6 +178,88 @@
     </main>
   </div>
 
+  <dialog id="teamDialog" aria-labelledby="teamTitle">
+    <header class="dialog-title">
+      <div><h2 id="teamTitle"><i data-icon="team"></i>团队协作</h2><p id="teamScope"></p></div>
+      <button class="icon-btn" id="teamRefresh" title="刷新团队" aria-label="刷新团队" data-icon="refresh"></button>
+      <button class="icon-btn close" data-icon="x" aria-label="关闭"></button>
+    </header>
+    <div class="team-bar">
+      <span id="teamCounts" role="status"></span>
+      <button id="teamAdd" class="outline"><i data-icon="plus"></i>添加成员</button>
+    </div>
+    <div id="teamControl" hidden>
+      <div id="teamMethod" role="group" aria-label="团队工作方式">
+        <button id="manualTeam" aria-pressed="true">手动派发</button>
+        <button id="autoTeam" aria-pressed="false">自主调度</button>
+      </div>
+      <span id="teamMethodNote" class="team-note"></span>
+      <button id="teamPauseLead" class="outline" hidden>暂停调度</button>
+    </div>
+    <div id="teamPaused" hidden><span>此配置的团队派发已暂停。请核对失败原因，恢复后会继续排队任务。</span><button id="teamResume" class="outline">恢复派发</button></div>
+    <div id="teamFilters" role="group" aria-label="按成员状态筛选" hidden></div>
+    <div id="teamBody">
+      <section id="teamMission" hidden>
+        <label for="teamObjective" id="objectiveLabel">总目标</label>
+        <textarea id="teamObjective" rows="3" placeholder="描述目标、验收条件和禁止事项。统筹会分配独立任务、等待成员并复核成果。"></textarea>
+        <div class="auto-budgets">
+          <label>派发总项数<input id="teamAssignmentLimit" type="number" min="1" max="100" value="10" required></label>
+          <label>统筹续做次数<input id="teamLeadLimit" type="number" min="1" max="100" value="100" required></label>
+          <label>每项续做次数<input id="teamMemberLimit" type="number" min="1" max="100" value="100" required></label>
+        </div>
+        <p class="team-note" id="autoScope"></p>
+      </section>
+      <div id="teamEmpty" hidden>
+        <i data-icon="team"></i>
+        <h3>为项目组建团队</h3>
+        <p>先添加统筹，再按职责添加成员。每人使用独立的长期对话，也可以绑定已有项目对话。</p>
+        <button id="teamFirst" class="primary">添加统筹</button>
+      </div>
+      <div id="teamList"></div>
+      <p id="teamNone" class="team-note" hidden>暂无符合条件的成员。</p>
+    </div>
+    <footer id="teamFooter" hidden>
+      <div class="team-tools" id="manualTools">
+        <button id="teamPlan" class="link-btn"><i data-icon="list"></i>请统筹分工</button>
+        <button id="teamImport" class="link-btn"><i data-icon="down"></i>导入分工</button>
+        <button id="teamCollect" class="link-btn"><i data-icon="compare"></i>汇总成果</button>
+      </div>
+      <div class="team-actions">
+        <label>执行权限<select id="teamMode"></select></label>
+        <label class="team-check" id="teamGoalRow"><input type="checkbox" id="teamGoal">目标续做</label>
+        <input id="teamGoalLimit" type="number" min="1" max="100" required aria-label="自动续做次数" hidden>
+        <button class="primary" id="teamStart">派发任务</button>
+      </div>
+      <p id="teamHint"></p>
+    </footer>
+    <p class="error" role="alert" id="teamError" hidden></p>
+  </dialog>
+  <dialog id="teamReview" aria-labelledby="teamReviewTitle">
+    <header class="dialog-title"><h2 id="teamReviewTitle">确认派发</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></header>
+    <section class="dialog-body">
+      <p id="teamDestination"></p>
+      <p id="teamPermission"></p>
+      <div id="teamAutoReview" hidden></div>
+      <label class="team-check"><input type="checkbox" id="teamAll">全部选择<span class="team-note" id="teamSelectNote">未勾选的任务会保留为草稿</span></label>
+      <div id="teamReviewList"></div>
+      <p id="teamConflict" hidden>所选成员共享工作目录。请检查修改范围，避免同时写入同一文件。</p>
+      <p class="team-note" id="teamReviewNote"></p>
+    </section>
+    <footer><button class="text-btn" id="teamBack">返回编辑</button><button class="primary" id="teamSend">确认派发</button></footer>
+  </dialog>
+  <dialog id="teamEditor" aria-labelledby="teamEditTitle">
+    <header class="dialog-title"><h2 id="teamEditTitle">添加成员</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></header>
+    <form class="dialog-body" id="teamForm">
+      <label>成员名称<input id="memberName" maxlength="48" required autocomplete="off" placeholder="例如 数据工程、回测验证"></label>
+      <label>职责和范围<textarea id="memberBrief" rows="3" maxlength="2000" placeholder="负责哪些模块、验证标准，以及不能修改的文件"></textarea></label>
+      <label>挂载范围<select id="memberRoot"></select></label>
+      <p class="team-note">同一目录中的改动会互相影响。并行写入时，建议分别挂载不同的目录或 Git 工作树。</p>
+      <label id="memberAttachRow">长期对话<select id="memberAttach"></select></label>
+      <label class="team-check"><input type="checkbox" id="memberLead">设为统筹，负责分工和汇总</label>
+      <p class="error" role="alert" id="memberError" hidden></p>
+      <div class="row"><button type="button" class="text-btn" id="memberCancel">取消</button><button class="primary" id="memberSave">保存成员</button></div>
+    </form>
+  </dialog>
   <dialog id="changesDialog" aria-labelledby="changesTitle">
     <div class="dialog-title"><h2 id="changesTitle"><i data-icon="fileCode"></i>会话文件变更</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></div>
     <div class="change-controls">
@@ -358,6 +442,13 @@
             <label class="switch-row">允许 CLI 应用和插件<input type="checkbox" role="switch" name="disableApps" data-invert></label>
             <label class="switch-row">允许 CLI 配置的 MCP 服务<input type="checkbox" role="switch" name="disableMcp" data-invert></label>
           </fieldset>
+          <fieldset class="row-group" id="teamPolicy" hidden disabled>
+            <legend>团队协作</legend>
+            <label class="option-row">团队派发上限<input type="number" name="teamLimit" min="0" required aria-describedby="teamLimitHint"></label>
+            <p class="muted" id="teamLimitHint">本配置的所有项目共用，0 表示跟随本机。派发时扣除该配置正在运行的对话，手动发起普通对话仍按本机上限。</p>
+            <label class="switch-row">团队保护<input type="checkbox" role="switch" name="teamGuard"></label>
+            <p class="muted">检查重复任务和常见凭证，派发的任务关闭子代理、使用本地交接摘要。失败后暂停该配置的团队队列。</p>
+          </fieldset>
           <fieldset class="row-group" id="browserPolicy" hidden>
             <label class="switch-row">浏览器验证<input type="checkbox" role="switch" name="browserCheck"></label>
             <div id="browserOptions">
@@ -528,7 +619,7 @@
             <span><i data-icon="terminal"></i><label for="maxTasks">同时运行的任务上限</label></span>
             <div class="start-limit"><input type="number" id="maxTasks" min="1" required disabled aria-describedby="taskHint">个</div>
           </div>
-          <p class="muted" id="taskHint">本机所有配置和设备共用。调低上限不会中断已开始的任务。</p>
+          <p class="muted" id="taskHint">所有配置、项目和设备共用，包含普通对话和团队任务。调低上限不会中断已开始的任务。</p>
           <p id="taskError" class="error" role="alert" hidden></p>
         </div>
         <div class="row-group">

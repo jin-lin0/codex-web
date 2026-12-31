@@ -172,6 +172,7 @@ export async function runTurn(chat, job, changed, request = api) {
         }
         throw new Error('回答意外中断。')
       } catch (error) {
+        if (job.detached) return
         if (error.terminal || error.code || error.http || request !== api || attempt>=4) throw error
         watch = true
         job.status = '连接中断，正在重新连接任务…'

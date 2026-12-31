@@ -190,6 +190,7 @@ function setupPolicyPanel(lock, applied) {
   function update() {
     if (!saved) return
     const next=values()
+    $('teamPolicy').hidden=$('teamPolicy').disabled=next.teamLimit===undefined
     $('browserPolicy').hidden=next.browserCheck===undefined
     $('browserOptions').hidden=!next.browserCheck
     $('proxyOptions').hidden=!next.browserProxy

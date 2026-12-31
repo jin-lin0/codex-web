@@ -1,0 +1,153 @@
+/* Project team and assignment review */
+#teamDialog { width:min(790px,calc(100vw - 28px)); max-width:none; height:min(785px,92dvh); max-height:94dvh; overflow:hidden }
+#teamDialog[open] { display:flex; flex-direction:column }
+#teamDialog .dialog-title { gap:6px; border-bottom:0; padding-bottom:12px }
+#teamDialog .dialog-title > div { min-width:0; margin-right:auto }
+#teamDialog .dialog-title .close { margin:0 }
+#teamTitle i { color:var(--accentText) }
+#teamScope { margin:6px 0 0 30px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#teamScope, #teamCounts, .team-note, #teamHint, .team-stats, .team-description { font-size:12px; color:var(--muted); line-height:1.55 }
+#teamPolicy .option-row { clear:both; margin:4px 0 6px }
+#settings input[name=teamLimit] { width:82px; height:36px; text-align:center }
+.team-bar, #teamPaused, .team-actions, .team-tools, .member-head, .member-info { display:flex; align-items:center; gap:10px }
+.team-bar { justify-content:space-between; padding:10px 24px; background:var(--subtle); border-block:1px solid var(--line) }
+#teamCounts { font-variant-numeric:tabular-nums; color:var(--text) }
+#teamAdd { min-height:32px; padding:0 10px }
+#teamPaused { padding:12px 24px; color:var(--bad); font-size:13px; justify-content:space-between; background:color-mix(in srgb,var(--bad) 6%,var(--surface)) }
+#teamBody { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 24px; scroll-padding-block:14px }
+#teamEmpty { height:100%; min-height:225px; text-align:center; display:grid; align-content:center; justify-items:center; gap:13px }
+#teamEmpty i { color:var(--accentText); background:var(--accentSoft); padding:14px; border-radius:17px }
+#teamEmpty svg { width:32px; height:32px }
+#teamEmpty h3 { font-size:18px }
+#teamEmpty p { max-width:350px; line-height:1.75; color:var(--muted); margin-bottom:6px }
+.team-member { padding-block:14px; display:grid; grid-template-columns:minmax(0,1fr); gap:5px }
+.team-member + .team-member { border-top:1px solid var(--line) }
+.member-head { gap:4px }
+.member-info { flex:1; min-width:0; gap:8px; flex-wrap:wrap }
+.member-info strong { font-size:15px; font-weight:600; overflow-wrap:anywhere }
+.member-info small { background:var(--accentSoft); border-radius:5px; padding:3px 6px; color:var(--accentText); font-size:11px }
+.member-state { display:inline-flex; align-items:center; font-size:12px; color:var(--muted); gap:5px }
+.member-state::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor }
+.member-state:is(.is-running,.is-done,.is-complete) { color:var(--ok) }
+.member-state:is(.is-queued,.is-approval,.is-blocked,.is-limit) { color:var(--accentText) }
+.member-state:is(.is-failed,.is-missing,.is-interrupted,.is-error), .team-stop { color:var(--bad) }
+.member-head .icon-btn { height:28px; width:28px }
+.member-head .text-btn { min-height:30px; padding:0 7px; font-size:13px }
+.team-open { color:var(--accentText) }
+.team-description, .team-stats { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; margin-left:38px }
+.team-description { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--text) }
+.team-stats:empty { display:none }
+.team-assignment { color:var(--text); line-height:1.55; overflow-wrap:anywhere; padding:9px 12px; background:var(--subtle); border-radius:9px }
+.team-assignment:empty { display:none }
+#teamDialog textarea, #teamEditor textarea {
+  display:block; width:100%; resize:vertical; min-height:64px; border:1px solid var(--border);
+  background:var(--bg); border-radius:10px; padding:10px 12px; font-size:14px; font-weight:400; line-height:1.55
+}
+#teamDialog textarea:focus, #teamEditor textarea:focus { border-color:var(--accent); box-shadow:0 0 0 2px var(--accentSoft) }
+#teamFooter { padding:12px 24px 16px; border-top:1px solid var(--line) }
+.team-actions { flex-wrap:wrap; gap:10px; margin:10px 0 6px }
+#teamDialog .team-actions label, dialog .team-check { display:inline-flex; align-items:center; font-weight:450; gap:7px }
+.team-check input { width:16px; height:16px; accent-color:var(--accent); cursor:pointer }
+#teamModeButton { flex:none; width:135px; height:36px }
+#teamDialog #teamGoalLimit { width:74px; height:36px; text-align:center; padding:0 6px }
+#teamStart { margin-left:auto; min-width:105px }
+.team-tools { flex-wrap:wrap; gap:3px 16px }
+.team-tools .link-btn { padding:4px 0; font-size:13px }
+#teamError { padding:10px 24px; margin:0; max-height:92px; overflow:auto; overflow-wrap:anywhere }
+#teamForm { display:grid; gap:16px; grid-template-columns:minmax(0,1fr) }
+#teamForm .row { margin:0 }
+#teamForm .team-note { margin-top:-10px }
+#teamForm .choice-button { min-width:0 }
+@media (max-width:600px) {
+  #teamDialog { height:94dvh; width:calc(100vw - 14px); border-radius:15px }
+  #teamDialog .dialog-title, .team-bar, #teamPaused, #teamBody, #teamFooter, #teamError { padding-inline:14px }
+  .team-bar { padding-block:7px }
+  .team-member { padding-block:12px }
+  .member-head { flex-wrap:wrap }
+  .member-info { flex-basis:100% }
+  .member-head .icon-btn { width:34px; height:32px }
+  #teamDialog textarea, #teamEditor textarea, #teamDialog #teamGoalLimit { font-size:16px }
+  #teamFooter { padding-block:9px }
+  .team-actions { margin-top:6px; gap:6px }
+  .team-tools { justify-content:space-between; gap:5px }
+  .team-tools .link-btn { font-size:12px; gap:4px }
+  #teamDialog .team-actions label:first-child { font-size:0; gap:0 }
+  #teamModeButton { width:115px; font-size:13px }
+  #teamDialog #teamGoalLimit { width:62px }
+  #teamStart { min-width:86px; padding-inline:10px }
+  #teamHint { font-size:11px }
+}
+@media (max-width:380px) {
+  .team-tools .icon { display:none }
+  #teamDialog .team-actions label { font-size:12px; gap:4px }
+  #teamModeButton { width:110px }
+}
+
+/* The roster remains compact until a task is being drafted. */
+#teamFilters { display:flex; padding:8px 20px; gap:5px; overflow:auto; border-bottom:1px solid var(--line) }
+#teamFilters button { gap:5px; min-height:30px; padding:0 10px; font-size:13px; color:var(--text) }
+#teamFilters button[aria-pressed=true] { color:var(--accentText); background:var(--accentSoft); font-weight:550 }
+#teamFilters span { font-variant-numeric:tabular-nums; font-size:12px }
+#teamNone { padding:46px 0; text-align:center }
+.team-member textarea, .team-assignment { margin-top:6px }
+.member-avatar { background:var(--side); border:1px solid var(--line); display:grid; place-items:center;
+  width:30px; height:30px; border-radius:10px; font-weight:550; font-size:13px; color:var(--text) }
+.lead .member-avatar { border-color:var(--accentLine); background:var(--accentSoft); color:var(--accentText) }
+.team-write { background:var(--side); min-width:58px }
+.team-write[aria-expanded=true] { background:var(--accentSoft); color:var(--accentText) }
+#teamReview { width:min(570px,calc(100vw - 24px)); overflow:hidden }
+#teamReview[open] { display:flex; flex-direction:column }
+#teamReview .dialog-body { padding-block:16px; overflow:auto; display:grid; gap:12px; grid-template-columns:minmax(0,1fr) }
+#teamDestination,#teamPermission { overflow-wrap:anywhere; line-height:1.55 }
+#teamDestination { font-weight:550 }
+#teamPermission { font-size:13px; color:var(--text); margin-top:-7px }
+#teamConflict,#teamPermission.danger { color:var(--bad); font-size:13px }
+#teamReviewList { display:grid; grid-template-columns:minmax(0,1fr); border-block:1px solid var(--line) }
+#teamReviewList .team-review-item { display:flex; padding:14px 0; gap:10px; cursor:pointer; align-items:flex-start }
+.team-review-item + .team-review-item { border-top:1px solid var(--line) }
+.team-review-item input { width:16px; height:16px; flex-shrink:0; margin-top:2px; accent-color:var(--accent) }
+.team-review-item > span { display:grid; min-width:0; overflow-wrap:anywhere; gap:4px }
+.team-review-item strong { font-size:14px; color:var(--ink) }
+.team-review-item small { font-size:12px; color:var(--muted); font-weight:400 }
+.team-review-item:not(:has(input:checked)) { opacity:.65 }
+.review-text { white-space:pre-wrap; font-weight:400; font-size:13px; line-height:1.65; user-select:text }
+#teamReview footer { display:flex; gap:12px; padding:12px 20px; justify-content:flex-end; border-top:1px solid var(--line) }
+@media (max-width:600px) {
+  #teamFilters { padding:6px 9px; gap:2px }
+  #teamFilters button { padding:0 6px; font-size:12px; min-height:34px }
+  .member-avatar { width:26px; height:26px; border-radius:8px }
+  .member-info { gap:6px }
+  .member-info strong { font-size:14px }
+  .team-description, .team-stats { margin-left:0 }
+  .member-head .text-btn { min-height:34px }
+  .team-write { margin-right:auto }
+  .team-stop { margin-right:auto }
+  .team-review-item input { width:18px; height:18px }
+  #teamReview footer { padding:12px }
+}
+
+/* One confirmed objective grants only the selected roster for this run. */
+#teamControl, #teamMethod, .auto-budgets, #teamDialog .auto-budgets label { display:flex; align-items:center }
+#teamControl { gap:12px; padding:10px 24px; border-bottom:1px solid var(--line); justify-content:space-between }
+#teamMethod { border-radius:10px; padding:3px; background:var(--side); flex:none }
+#teamMethod button { font-size:13px; font-weight:500; padding:7px 14px; color:var(--muted); border-radius:8px }
+#teamMethod [aria-pressed=true] { color:var(--ink); background:var(--surface); box-shadow:0 1px 3px #17120e15,0 0 0 1px var(--line) }
+#teamPauseLead { min-height:32px; padding:0 10px }
+#teamMission { padding-block:16px; border-bottom:1px solid var(--line) }
+#teamMission #objectiveLabel { font-weight:600; margin-bottom:10px; overflow-wrap:anywhere; color:var(--ink); font-size:14px }
+.auto-budgets { flex-wrap:wrap; gap:8px 24px; margin:10px 0 6px }
+#teamDialog .auto-budgets label { font-weight:400; gap:6px; font-size:13px }
+#teamDialog .auto-budgets input { width:70px; height:34px; text-align:center; padding-inline:5px }
+#teamAutoReview { background:var(--subtle); border:1px solid var(--line); padding:12px; display:grid; gap:8px; border-radius:12px; overflow-wrap:anywhere }
+#teamAutoReview strong { font-size:13px }
+#teamDialog:has(#teamMission:not([hidden])) .team-actions { margin-top:0 }
+@media (max-width:600px) {
+  #teamControl { padding:6px 14px }
+  #teamMethod { flex:1 }
+  #teamMethod button { flex:1 }
+  #teamMethod:not([hidden]) + #teamMethodNote { display:none }
+  #teamDialog .auto-budgets { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px }
+  #teamDialog .auto-budgets label { align-items:stretch; flex-direction:column; font-size:12px }
+  #teamDialog .auto-budgets input { font-size:16px; width:100% }
+  #teamMission { padding-block:12px }
+}

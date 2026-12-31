@@ -19,7 +19,7 @@ import { showInFinder } from './finder.js'
 import { defaultMode, providerNote, relayHandoff, isElevatedMode, permissionModes } from '../public/rules.js'
 import { check, fields, chatId, profileName, settingsChanges, validateChat, validateProjectIds, WebError, publicError } from './validation.js'
 
-const defaultMaxTasks = 6
+const defaultMaxTasks = 10
 const idleMs = 20 * 60 * 1000
 const routeNotice = '配置、项目、服务商、地址或 API Key 已改变。为保护历史消息，请新建对话。'
 
@@ -45,6 +45,18 @@ export class Desk {
   }
 
   projects() { return this.#projects.list() }
+
+  async teamContext(profile,key) {
+    chatId(key)
+    await this.#verify(profile)
+    const home=profileHome(profile,this.#options.env)
+    await checkThreadHome(home)
+    const {workspaces}=await this.projects()
+    const group=workspaces.find(item=>item.key===key)
+    check(group && !group.missing,'项目已移除或工作目录已变化，请重新确认。',409)
+    const {policy,version}=await readPolicy(home,profile)
+    return {profile,key,home,policy,version,dirs:group.dirs.map(d=>d.id)}
+  }
 
   get maxTasks() { return this.#maxTasks }
 
@@ -334,7 +346,7 @@ export class Desk {
     }
   }
 
-  async ask(body, signal, emit, onPolicy = ()=>{}, goal = null) {
+  async ask(body, signal, emit, onPolicy = ()=>{}, goal = null, team = null) {
     validateChat(body,256000)
     const { profile, id, model, effort, revision, route, projectId, additionalProjectIds: additional = [] } = body
     check(!this.#historyBusy.has(id),'该对话正在使用，请稍后重试。',409)
@@ -353,7 +365,12 @@ export class Desk {
     const stamp = await profileStamp(home)
     const saved = await readThread(home,id)
     check(!saved?.archived,'会话已归档，请先恢复。',409,'historyMissing')
-    const {policy,version:policyVersion} = await readPolicy(home,profile)
+    const {policy,version} = await readPolicy(home,profile)
+    if (team) check(team.version===version && stamp===team.stamp,'配置已变化，请核对后重新分派。',409)
+    const guarded=!!team && policy.teamGuard
+    const coordinator=team?.coordinator
+    const policyVersion=(coordinator?'lead:':team?.worker?'worker:':guarded?'guard:':'')+version
+    if (guarded || coordinator || team?.worker) policy.allowAgents=false
     validateChat(body,policy.promptLimit)
     onPolicy(policy)
     if (project) {
@@ -365,9 +382,10 @@ export class Desk {
     check(!signal.aborted, '已停止。')
     check(!this.#writing.has(profile), '正在更新配置，请稍后重试。', 409)
     const callsKey = project ? 'nativeCalls' : 'textCalls'
-    const rotate = !!saved && (body.handoff || shouldRotate(policy, saved.stats?.[callsKey] ?? 0)
+    const rotate = !!saved && (body.handoff || (coordinator && saved.threadId && !saved.teamTools) || shouldRotate(policy, saved.stats?.[callsKey] ?? 0)
       || !!(project && policy.auto && relayHandoff(saved.stats)))
     if (project) {
+      project.teamTools=!!coordinator
       project.sensitiveTool = saved?.threadId && !rotate ? !!saved.sensitiveTool :
         project.paths.length>0 && project.sensitiveFiles==='ask'
       project.browserTool = policy.browserCheck && (!saved?.threadId || rotate || !!saved.browserTool)
@@ -392,6 +410,9 @@ export class Desk {
     }
     clearTimeout(session.timer)
     session.busy = true
+    session.teamGuard=guarded
+    session.coordinator=coordinator
+    session.leadTeam=coordinator ? team.key : undefined
     session.interrupted = session.interrupting = session.forced = false
     session.continueTask = session.preparing = session.prepared = false
     session.capture = this.details.capture(profile,id)
@@ -403,6 +424,10 @@ export class Desk {
     session.handoffNote = null
     session.shortContext = rotate || saved?.shortText
     const stats = session.stats = newStats(saved?.stats,policy,rotate)
+    if (project && !rotate) {
+      stats.toolCalls=saved?.stats?.toolCalls ?? 0
+      stats.responses=saved?.stats?.responses ?? 0
+    }
     session.goalAnswer=null
     session.goalStep=goal?.step
     if (goal) stats.goal=goal.status()
@@ -451,7 +476,7 @@ export class Desk {
               previousName = prior.name || (goal ? prior.preview?.trim().slice(0,80) : undefined)
             }
             const messages = await priorMessages(rpc,home,saved)
-            const result = await summarize({options:this.#options,home,record:saved,messages,rotate,signal,emit,
+            const result = await summarize({options:this.#options,home,record:saved,messages,rotate:rotate && !guarded,signal,emit,
               available:name=>!this.#stopped && !this.#writing.has(name) && this.#sessions.get(id)===session})
             check(!signal.aborted && this.#sessions.get(id)===session,'已停止。')
             if (rotate) session.handoffNote = {label:result.label,fallback:!!result.fallback,text:result.text}
@@ -474,7 +499,7 @@ export class Desk {
         const changedScope = !resume || saved.mode !== mode || saved.additional?.join() !== additional.join()
           || saved.browserEnabled !== project?.browserTool || saved.browserOrigin !== undefined
           || saved.sensitiveFiles !== project?.sensitiveFiles
-          || saved.agents !== policy.allowAgents || saved.nativeApproval !== project?.nativeApproval
+          || !!saved.coordinating!==!!coordinator || saved.agents !== policy.allowAgents || saved.nativeApproval !== project?.nativeApproval
         const instructions = []
         if (!resume && policy.initial.trim()) instructions.push(policy.initial.trim())
         if (project && changedScope) instructions.push(workspaceGuidance(project,policy.allowAgents))
@@ -494,6 +519,7 @@ export class Desk {
         }
         newNative = project && !resume
         if (newNative && previousName) session.record = {...saved,name:previousName}
+        if (newNative && !saved && team) session.record={name:team.name}
       } else if (session.reloadDefaults) {
         // A trusted project may override the profile's new defaults.
         const { providers, defaultProvider } = await providerData(rpc)
@@ -513,7 +539,8 @@ export class Desk {
       check(!signal.aborted && this.#sessions.get(id) === session, '已停止。')
       if (newNative) await bindThread(home,id,session)
       if (goal) {
-        await rpc.injectHistory(session.threadId,[{role:'user',text:goal.instructions(rotate)}])
+        const guidance=[goal.instructions(rotate),coordinator?.instructions()].filter(Boolean).join('\n')
+        await rpc.injectHistory(session.threadId,[{role:'user',text:guidance}])
         check(!signal.aborted,'已停止。')
       }
       emit({ type: 'ready', ...session.info, ...options,native:!!session.record?.threadId,sensitiveTool:!!session.record?.sensitiveTool,
@@ -539,6 +566,10 @@ export class Desk {
         session.files=null
       }
       await checkpoint
+      if (coordinator?.unread.length && session.goalAnswer && session.goalAnswer.state!=='blocked') {
+        // Give the lead one bounded review when it ends without collecting work.
+        session.goalAnswer.state=coordinator.unread.some(e=>!e.reminded)?'continue':'blocked'
+      }
       if (goal) stats.goal=goal.finish(session.goalAnswer,session.interrupted || signal.aborted,session.forced)
       session.lastOptions = options
       stats[callsKey] = stats.calls
@@ -580,6 +611,7 @@ export class Desk {
       if (signal.aborted) throw new WebError('已停止。',409,'interrupted')
       throw error
     } finally {
+      session.coordinator=null
       signal.removeEventListener('abort', interrupt)
     }
   }

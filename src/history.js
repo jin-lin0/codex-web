@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { handoffHeader, readPolicy, redact } from './policy.js'
+import { handoffHeader, readPolicy, redact, contextDue } from './policy.js'
 import { goalAnswer, goalReminder } from './goal.js'
 import { displayText } from './details.js'
 import { limits, relayHandoff, isElevatedMode } from '../public/rules.js'
@@ -112,15 +112,27 @@ async function transcript(rpc, thread, blocks, previous, record, options) {
     extra.delete(after)
   }
   append(null)
-  let last
+  let last,hasEarlier=false
   for (const segment of [...previous,thread]) {
     let cursor, boundary = !!notes[segment.id] || (segment !== previous[0] && previous.length > 0)
     last = undefined
     do {
-      const page = await rpc.call('thread/turns/list',{
-        threadId:segment.id, cursor, limit:includeImages ? 10 : 50, sortDirection:'asc', itemsView:'full',deferImages:!includeImages
-      },'读取原生会话失败。')
-      for (const turn of page.data) {
+      const turns=[]
+      let pages=0
+      do {
+        const page=await rpc.call('thread/turns/list',{
+          threadId:segment.id,cursor,limit:includeImages ? 10 : 50,sortDirection:options.recent?'desc':'asc',
+          itemsView:'full',deferImages:!includeImages
+        },'读取原生会话失败。')
+        turns.push(...page.data)
+        cursor=page.nextCursor
+      } while (options.recent && cursor && ++pages<options.recent)
+      if (options.recent) {
+        hasEarlier=!!cursor
+        cursor=null
+        turns.reverse()
+      }
+      for (const turn of turns) {
         if (turn.id === omitTurn) continue
         const items = messagesFor(turn, segment.cwd,capture,record?.goalTurns?.[turn.id],includeImages)
         if (items.length && changes?.[turn.id]) items[1].changes=changes[turn.id]
@@ -137,11 +149,10 @@ async function transcript(rpc, thread, blocks, previous, record, options) {
         append(turn.id)
         last = turn
       }
-      cursor = page.nextCursor
     } while (cursor)
   }
   check(!extra.size,'原生会话已回退，无法定位仅聊天记录。',409)
-  return {messages,last}
+  return {messages,last,hasEarlier}
 }
 
 export async function readNative(rpc,home,threadId,provider,archived = false) {
@@ -192,12 +203,24 @@ async function changeHistory(action,rpc,home,record,thread,archived) {
   if (deleting && record) await removeThread(home,record.id)
 }
 
+// Only the browser's display window is paged. A summary, handoff or mutation
+// still reads every segment, including anchors for text-only supplements.
+async function readTranscript(rpc,home,thread,record,blocks,options,archived=false) {
+  const count=record && !blocks.length && options.recent
+  const ids=record?.previous || []
+  const start=count ? Math.max(0,ids.length+1-count) : 0
+  const earlier=await segments(rpc,home,{previous:ids.slice(start)},thread.modelProvider,archived)
+  const result=await transcript(rpc,thread,blocks,earlier,record,{...options,recent:ids.length?undefined:count})
+  return {...result,hasEarlier:start>0 || result.hasEarlier}
+}
+
 export async function priorMessages(rpc,home,record,options={}) {
   const blocks = await supplements(home,record)
   if (!record?.threadId) return blocks.flatMap(b=>b.messages)
   const thread = await readNative(rpc,home,record.threadId)
   const changes=options.capture ? await readChanges(home,record.id).catch(()=>null) : null
-  const {messages,last} = await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider),record,{...options,changes})
+  const {messages,last,hasEarlier}=await readTranscript(rpc,home,thread,record,blocks,{...options,changes})
+  if (options.page) options.page.moreHistory=hasEarlier
   if (!options.omitTurn) check(last?.id === record.turnId,'原生会话已有更新，请重新打开。',409,'historyChanged')
   return messages
 }
@@ -229,11 +252,16 @@ export class History {
   constructor(sessions) { this.#sessions = sessions }
 
   async list(rpc,home,body) {
-    fields(body,['profile','cursor','query','archived'])
+    fields(body,['profile','cursor','query','archived','pinned'])
     const {profile,cursor,query,archived=false} = body
     check(typeof archived === 'boolean')
     check(cursor === undefined || typeof cursor === 'string' && cursor.length < 4096)
     check(query === undefined || typeof query === 'string' && query.length <= 256)
+    const pins=new Set()
+    if (body.pinned!==undefined) {
+      check(Array.isArray(body.pinned) && body.pinned.length<=100 && !query && !cursor && !archived)
+      for (const id of body.pinned) {chatId(id);pins.add(id)}
+    }
     const params = {limit:60,sortKey:'updated_at',archived,sourceKinds,cursor}
     const page = query
       ? await rpc.call('thread/search',{...params,searchTerm:query},'无法搜索原生会话。')
@@ -265,7 +293,7 @@ export class History {
     if (!cursor) {
       for (const record of records) {
         // A mixed chat can contain text-only turns absent from the CLI index.
-        if (record.threadId ? (!query || !record.hasText || seen.has(record.id)) : !!record.archived !== archived) continue
+        if (record.threadId ? (seen.has(record.id) || !pins.has(record.id) && (!query || !record.hasText)) : !!record.archived !== archived) continue
         if (query) {
           const blocks = await supplements(home,record)
           if (!blocks.some(b=>b.messages.some(m=>m.text.toLowerCase().includes(query.toLowerCase())))
@@ -282,7 +310,7 @@ export class History {
     if (action === 'listChats') return this.list(rpc,home,body)
     const {id,profile} = body
     chatId(id)
-    const options = {renameChat:['name'],attachChat:['route'],previewChat:['archived'],deleteChat:['archived','native'],
+    const options = {openChat:['recent'],renameChat:['name'],attachChat:['route'],previewChat:['archived'],deleteChat:['archived','native'],
       archiveChat:['native'],restoreChat:['native']}
     fields(body,['profile','id',...(options[action] || [])])
     check(body.archived === undefined || typeof body.archived === 'boolean')
@@ -328,12 +356,13 @@ export class History {
       return {ok:true}
     }
 
+    check(body.recent===undefined || Number.isSafeInteger(body.recent) && body.recent>=1 && body.recent<=10000)
     const blocks = await supplements(home,record)
     const preview = action === 'previewChat'
     const changes=thread && !preview && record ? await readChanges(home,id).catch(()=>null) : null
-    const {messages,last} = thread
-      ? await transcript(rpc,thread,blocks,await segments(rpc,home,record,thread.modelProvider,archived),
-          record,{capture:preview ? undefined : capture,includeNotes:true,changes})
+    const {messages,last,hasEarlier} = thread
+      ? await readTranscript(rpc,home,thread,record,blocks,
+          {capture:preview ? undefined : capture,includeNotes:true,changes,recent:body.recent},archived)
       : {messages:blocks.flatMap(b=>b.messages)}
     if (preview) return {messages:messages.map(({role,text,handoff,handoffNote,stopped,goalStep,goalState})=>({role,text,handoff,handoffNote,stopped,goalStep,goalState}))}
     // Older indexes didn't recognize rejected compaction. Recover only from
@@ -342,11 +371,12 @@ export class History {
     if (recovered) record.stats={...record.stats,...recovered}
     const chat = {...summarize(record,thread,profile),messages,model:'',effort:'',
       revision:record?.revision ?? messages.length/2,route:record?.route,stats:record?.stats}
+    if (body.recent) chat.moreHistory=!!hasEarlier
     if (record?.leadTeam) chat.leadTeam=record.leadTeam
     if (chat.stats) {
       // Show current handoff settings even on chats last opened under older policies.
       const current=await readPolicy(home,profile).catch(()=>null)
-      chat.stats={...chat.stats,force:current?.policy.auto ? current.policy.force : null}
+      chat.stats={...chat.stats,contextDue:!!current && contextDue(current.policy,chat.stats),force:current?.policy.auto ? current.policy.force : null}
       delete chat.stats.rotate
       delete chat.stats.limit
     }

@@ -22,6 +22,12 @@ function defaults(profile) {
     allowAgents: false,
     teamLimit: pirten ? 10 : 0,
     teamGuard: pirten,
+    contextWarn: 70,
+    contextForce: 85,
+    avoidIdle: pirten,
+    adaptive: false,
+    teamReserve: 0,
+    stallMinutes: 15,
     webSearch: "disabled",
     allowHooks: false,
     keepAlive: 0,
@@ -44,6 +50,10 @@ function validate(profile, input) {
   }
   const { prepare, force, initial, keepAlive, promptLimit } = policy;
   check(policy.teamLimit >= 0, "团队并发须为非负整数。");
+  check(policy.teamReserve>=0 && policy.teamReserve<=100, "人工预留须为 0 至 100 个。");
+  check(policy.stallMinutes>=0 && policy.stallMinutes<=1440, "无进展提醒须为 0 至 1440 分钟。");
+  check(policy.contextWarn>=0 && policy.contextWarn<=100 && policy.contextForce>=0 && policy.contextForce<=100 &&
+    (!policy.contextForce || policy.contextWarn<policy.contextForce),"上下文阈值为 0 至 100，提醒须早于交接。0 表示关闭。");
   check(["disabled","cli"].includes(policy.webSearch), "请选择有效的联网搜索策略。");
   check(["deny","ask"].includes(policy.sensitiveFiles), "请选择有效的敏感文件策略。");
   validateProxy(policy);
@@ -101,6 +111,14 @@ export async function savePolicy(home, profile, input, previous) {
 
 export function shouldRotate(policy, calls) {
   return policy.auto && calls >= policy.force;
+}
+
+export function contextDue(policy,stats) {
+  return !!(policy.auto && policy.contextForce && stats?.context>=policy.contextForce)
+}
+
+export function prepareDue(policy,stats) {
+  return !!(policy.auto && (stats.calls>=policy.prepare || policy.contextWarn && stats.context>=policy.contextWarn))
 }
 
 // Redact before clipping so truncation cannot leave part of a private key.

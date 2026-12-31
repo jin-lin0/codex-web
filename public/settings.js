@@ -1,4 +1,4 @@
-import { api } from './api.js'
+import { api,hasWorkspace } from './api.js'
 import { effortText, modelName, profileName, relayUrl, providerNote, permissionModes } from './rules.js'
 import { modelPicker, resetModelLists } from './models.js'
 import { syncChoice } from './choices.js'
@@ -28,9 +28,18 @@ export function strength(select, value) {
 let pageScope
 export function optionScope() { return pageScope ?? (pref.get('option-scope') === 'chat' ? 'chat' : 'profile') }
 
+const {preferences}=hasWorkspace ? await import('./preferences.js') : {
+  preferences(){
+    $('appearanceOptions').hidden=true
+    for (const key of ['historyDepth','notifyTasks','exportPrefs','importPrefs']) $(key).disabled=true
+    return {dirty:()=>false,reset(){},save:()=>true}
+  }
+}
+
 function setupDisplayPanel(startChanged,lock) {
   const form=$('displayForm')
   const status=$('displayStatus')
+  const extras=preferences(form,changed)
   const scope=form.elements.modelScope
   const save=$('saveDisplay')
   const mode=$('defaultMode'), goal=$('defaultGoal'), limit=$('defaultGoalLimit')
@@ -58,13 +67,13 @@ function setupDisplayPanel(startChanged,lock) {
     const start=startPreferences()
     $('defaultModeHint').textContent=modeHints[mode.value]
     limit.disabled=$('defaultLimitRow').hidden=!goal.checked
-    const dirty=tasksChanged() || scope.value!==optionScope() || form.elements.themeChoice.value!==(pref.get('theme') || 'system')
+    const dirty=extras.dirty() || tasksChanged() || scope.value!==optionScope() || form.elements.themeChoice.value!==(pref.get('theme') || 'system')
       || Object.entries(values()).some(([key,value])=>saved[key]!==value)
       || Object.entries(startValues(start)).some(([key,value])=>start[key]!==value)
     $('openDisplay').classList.toggle('dirty',dirty)
     const invalid=goal.checked && !limit.validity.valid
     $('defaultLimitError').hidden=!invalid
-    save.disabled=!dirty || invalid || !tasks.validity.valid
+    save.disabled=!dirty || invalid || !tasks.validity.valid || !$('colorHex').validity.valid
     status.textContent=''
   }
   function choose(value) {
@@ -72,6 +81,9 @@ function setupDisplayPanel(startChanged,lock) {
     changed()
   }
   form.onchange=changed
+  goal.addEventListener('change',()=>{
+    if (goal.checked) requestAnimationFrame(()=>limit.scrollIntoView({block:'nearest'}))
+  })
   limit.oninput=changed
   tasks.oninput=()=>{
     taskError.hidden=tasks.validity.valid
@@ -96,13 +108,14 @@ function setupDisplayPanel(startChanged,lock) {
         return
       } finally { lock(false) }
     }
+    const extrasSaved=extras.save()
     setTheme(form.elements.themeChoice.value)
     pref.set('option-scope',scope.value)
     pageScope=pref.get('option-scope')===scope.value ? undefined : scope.value
     const previous=startPreferences()
     const next=startValues(previous)
     const savedStart=saveStartPreferences(next)
-    const stored=saveView(values()) && savedStart && !pageScope && pref.get('theme')===form.elements.themeChoice.value
+    const stored=saveView(values()) && extrasSaved && savedStart && !pageScope && pref.get('theme')===form.elements.themeChoice.value
     startChanged(previous,next)
     changed()
     status.textContent=stored?'已保存':'仅在当前页面生效'
@@ -127,6 +140,7 @@ function setupDisplayPanel(startChanged,lock) {
     goal.checked=start.goal
     limit.value=start.limit
     form.elements.themeChoice.value=pref.get('theme') || 'system'
+    extras.reset()
     scope.value=optionScope()
     choose(viewPreferences())
     form.scrollTop=0
@@ -179,7 +193,7 @@ function setupPolicyPanel(lock, applied) {
     }
     // Keep the draft when toggling the switch, but don't submit invisible fields.
     if (!changes.auto) {
-      for (const key of ['prepare','force']) changes[key]=saved.policy[key]
+      for (const key of ['prepare','force','contextWarn','contextForce']) changes[key]=saved.policy[key]
     }
     if (changes.browserProxy && (!changes.browserCheck || changes.browserProxy!=='local')) {
       if (!changes.browserCheck) changes.browserProxy=saved.policy.browserProxy

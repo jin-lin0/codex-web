@@ -150,7 +150,8 @@ export async function bindThread(home, id, session) {
   if (session.record?.threadId !== threadId) {
     record.sensitiveTool=!!session.project?.sensitiveTool
     record.browserTool=!!session.project?.browserTool
-    record.teamTools=!!session.project?.teamTools
+    record.teamTools=session.project?.teamTools ? 2 : 0
+    record.workerTools=!!session.project?.workerTools
     if (session.record?.threadId) record.previous = [...(record.previous || []), session.record.threadId]
     record.turnId = null
   }
@@ -175,6 +176,7 @@ export async function saveThread(home, id, session, prompt, images) {
     record.sensitiveFiles=session.project.sensitiveFiles
     record.browserEnabled=session.project.browserTool
     record.coordinating=!!session.coordinator
+    record.avoidIdle=session.policy.avoidIdle
     delete record.browserOrigin
     if (record.stats.goal) {
       record.goalTurns={...record.goalTurns,[turnId]:{state:record.stats.goal.state,step:session.goalStep}}

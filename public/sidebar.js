@@ -1,15 +1,22 @@
 import { $, el, icon, button } from './render.js'
 import { nameOf } from './chat.js'
-import { pref } from './storage.js'
+import { pref, backgroundChoice, backgroundColor } from './storage.js'
 import { workspaceKey } from './projects.js'
 
 export const mobile = matchMedia('(max-width:780px)')
 
 const scheme = matchMedia('(prefers-color-scheme: dark)')
-export function setTheme(choice) {
+export function previewTheme(choice,background=backgroundChoice()) {
   const value = choice === 'system' ? (scheme.matches ? 'dark' : 'light') : choice
+  const root=document.documentElement
+  root.dataset.theme=value
+  root.toggleAttribute('data-tinted',background!=='original')
+  root.style.setProperty('--page-color',backgroundColor(background,value==='dark'))
+  return value
+}
+export function setTheme(choice) {
   pref.set('theme',choice)
-  document.documentElement.dataset.theme = value
+  const value=previewTheme(choice)
   $('theme').replaceChildren(icon(value === 'dark' ? 'sun' : 'moon'))
   $('theme').title = value === 'dark' ? '切换浅色模式' : '切换深色模式'
   $('theme').setAttribute('aria-label', $('theme').title)
@@ -96,7 +103,9 @@ function showActions(chat,trigger,actions) {
   const archive=button('archive','归档对话',()=>{dismissMenu(); actions.remove(chat,'archiveChat')},'归档对话')
   const remove=button('trash','删除对话',()=>{dismissMenu(); actions.remove(chat,'deleteChat')},'删除对话')
   remove.className='danger'
+  const pin=button('pin',chat.pinned?'取消置顶':'置顶',()=>{dismissMenu();actions.pin(chat)},chat.pinned?'取消置顶':'置顶')
   menu.append(rename)
+  if (chat.stored) menu.append(pin)
   if (chat.stored) menu.append(archive)
   menu.append(remove)
   for (const item of menu.children) item.setAttribute('role','menuitem')
@@ -139,7 +148,7 @@ function historyRow(chat, job, active, actions, text) {
   const status = jobLabel(job,chat) || (chat.loading ? '读取中' : draft ? '草稿' : '')
   const extra = chat.project?.extra || []
   const label = [status, title, chat.project?.name, ...extra.map(p=>p.name), chat.profile].filter(Boolean).join(' · ')
-  const glyph = waiting ? 'alert' : running || chat.loading ? 'refresh' : draft ? 'edit' : chat.native ? 'terminal' : 'chat'
+  const glyph = waiting ? 'alert' : running || chat.loading ? 'refresh' : draft ? 'edit' : chat.pinned ? 'pin' : chat.native ? 'terminal' : 'chat'
   const open = button(glyph, label, () => actions.show(chat))
   if (active) open.setAttribute('aria-current', 'true')
   if (running) open.className = waiting ? 'waiting' : 'running'

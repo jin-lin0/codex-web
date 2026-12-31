@@ -164,3 +164,20 @@ test('无项目的无沙箱对话可记录命令中明确指定的主目录文�
   assert.equal(report?.files[0]?.path,'~/outside name.txt',JSON.stringify(events))
   assert.equal(report.files[0].kind,'add')
 })
+
+test('开始事件到达较晚时仍能识别显式重定向的新文件，不把输入当成输出',async t=>{
+  const app=await fixture()
+  t.after(()=>app.close())
+  const home=await realpath(app.home)
+  let result
+  const tracker=new FileChanges({mode:'full',home,path:home,paths:[]},e=>result=e.changes)
+  await tracker.start()
+  await writeFile(join(home,'input.txt'),'x')
+  await writeFile(join(home,'output file.txt'),'x')
+  await new Promise(resolve=>setTimeout(resolve,35))
+  const item={id:'output',type:'commandExecution',command:'cat input.txt > "output file.txt"'}
+  tracker.observe('item/started',item)
+  tracker.observe('item/completed',item)
+  await tracker.finish()
+  assert.deepEqual(result.files.map(f=>f.path),['~/output file.txt'])
+})

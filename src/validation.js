@@ -174,13 +174,23 @@ export function turnError(error, images = false) {
     failure.compactionUnsupported = true
     return failure
   }
-  return new WebError(turnFailure(error?.codexErrorInfo, images), 502)
+  const info=error?.codexErrorInfo
+  const status=httpStatus(info)
+  const code=info==='rateLimitExceeded' || status===429 ? 'rateLimit' :
+    info==='unauthorized' || status===401 || status===403 ? 'auth' :
+    info==='contextWindowExceeded'?'context':status===413?'payload':
+    typeof info==='string' && /LimitExceeded|BudgetExceeded/.test(info)?'quota':
+    status>=500 || info==='serverOverloaded'?'unavailable':undefined
+  return new WebError(turnFailure(info,images),502,code)
 }
 
 export function turnFailure(info, images = false) {
   const status = httpStatus(info)
   if (info === 'unauthorized' || [401,403].includes(status)) return '中转站拒绝了认证，请在本机检查该配置的登录状态或权限。'
   if (status === 429 || info === 'rateLimitExceeded') return '请求过于频繁，请稍后重试或切换配置。'
+  if (status === 413) return '服务商拒绝了过大的请求，请减少附件或交接后再发送。'
+  if (status === 408 || status === 504) return '服务商响应超时，请核对已完成的操作后继续。'
+  if (info === 'cyberPolicy' || info === 'contentPolicyViolation') return '服务商拒绝了本次内容，请核对请求。'
   if (info === 'modelNotFound' || status === 404) return '模型或服务地址不可用，请检查配置。'
   if (info === 'contextWindowExceeded') return '对话超出模型上下文限制，请新建对话。'
   if (info === 'badRequest' || status === 400) return images

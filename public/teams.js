@@ -3,7 +3,7 @@ import { $,el } from './render.js'
 import {nameOf} from './chat.js'
 import {workspaceKey} from './projects.js'
 import {syncChoice} from './choices.js'
-import {permissionModes,providerNote} from './rules.js'
+import {permissionModes,providerNote,effortText} from './rules.js'
 import {startPreferences} from './storage.js'
 
 const labels={idle:'待分派',queued:'排队中',running:'执行中',approval:'等待处理',stopping:'停止中',stopped:'已停止',
@@ -33,7 +33,7 @@ export function parseAssignments(text,team) {
   return drafts
 }
 
-export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
+export function setupTeams({profile,profiles,chats,openChat,refresh,confirm,toast,notes,git}) {
   const dialog=$('teamDialog'), editor=$('teamEditor'), list=$('teamList'),review=$('teamReview')
   const mode=$('teamMode'),goal=$('teamGoal'),limit=$('teamGoalLimit')
   const objective=$('teamObjective'),budget=$('teamAssignmentLimit'),workerLimit=$('teamMemberLimit')
@@ -53,8 +53,8 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
   const chosen=v=>v.auto?leadOf(v.team):v.team.members.find(m=>m.id===v.target)
   const stateOf=m=>m.state==='done' && labels[m.stats?.goal?.state] ? m.stats.goal.state : m.state
   const stateLabel=m=>m.nextHandoff?'待交接':labels[stateOf(m)]
-  const attention=m=>['approval','failed','interrupted','missing','blocked','stalled','limit','unclear','error'].includes(stateOf(m))
-  const directories=(v,m)=>v.group.dirs.filter(d=>!m.root || d.id===m.root)
+  const attention=m=>m.clock?.warning || m.conflicts?.length || m.review?.decision==='revise' || ['approval','failed','interrupted','missing','blocked','stalled','limit','unclear','error'].includes(stateOf(m))
+  const directories=(v,m)=>m.tree?[{name:'独立工作树',path:m.treePath || m.tree}]:v.group.dirs.filter(d=>!m.root || d.id===m.root)
 
   // The roster, task editor and review share one selection. A member's
   // responsibility is never a task, and manual drafts never enter an auto run.
@@ -71,6 +71,8 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
 
   function initialTarget(v) {
     const lead=leadOf(v.team)
+    if (v.focus==='auto') return 'auto'
+    if (v.focus && v.team.members.some(m=>m.id===v.focus)) return v.focus
     if (v.shortcut?.id===lead.id || v.team.coordination) return 'auto'
     if (v.board.target==='auto' || v.team.members.some(m=>m.id===v.board.target)) return v.board.target
     const draft=v.team.members.find(m=>assignable(m) && drafts.get(m.id)?.trim())
@@ -176,7 +178,7 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     if (v.auto && run) return (run.paused?'调度已暂停':run.waiting?'等待成员结果':'调度中')+' · 已派发 '+run.assigned+'/'+run.limit+' 项'
     if (v.auto && busy(m)) return '统筹正忙，空闲后可启动自主调度'
     if (m.state==='approval') return '需要你处理请求'
-    if (m.state==='queued') return '等待并发空位'
+    if (m.state==='queued') return m.dependsOn?.length?'等待 '+m.dependsOn.join('、'):m.priority?'优先等待空位':'等待并发空位'
     if (m.state==='stopping') return '正在停止…'
     if (m.status) return m.status
     if (m.nextHandoff) return '上次中断，下次发送将交接'
@@ -253,7 +255,12 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     state.className='member-state is-'+stateOf(m)
     state.textContent=auto?m.name:stateLabel(m)
     $('teamRoot').textContent=dirs.length>2?'已挂载 '+dirs.length+' 个目录':dirs.map(d=>d.name).join('、')
-    $('teamBrief').textContent=m.brief
+    $('teamBrief').textContent=[m.profile,m.model,m.effort && effortText[m.effort],m.brief].filter(Boolean).join(' · ')
+    $('acceptRow').hidden=auto || !!run || !resultReady(m)
+    $('acceptState').textContent=m.review ? (m.review.decision==='accept'?'已通过':'待返工') : '待核对'
+    const warnings=[m.clock?.warning,...(m.conflicts || [])].filter(Boolean)
+    $('memberWarning').hidden=!warnings.length
+    $('memberWarning').textContent=warnings.join(' · ')
     $('teamPaths').textContent=dirs.map(d=>d.path).join('\n')
     $('teamEdit').hidden=auto || !!run || busy(m)
     const open=$('teamOpen')
@@ -261,6 +268,7 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     open.textContent=m.state==='approval'?'处理请求':'打开对话'
     $('teamPauseLead').hidden=!run || !isLead
     $('teamPauseLead').textContent=run?.paused?'继续调度':'暂停调度'
+    $('teamPriority').hidden=m.state!=='queued' || !!m.priority
     const stop=$('teamStop')
     stop.hidden=!busy(m) || auto && !run
     stop.disabled=m.state==='stopping'
@@ -319,7 +327,7 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
   $('teamOpen').onclick=()=>{
     const v=view,m=chosen(v)
     dialog.close()
-    openChat(v.scope.profile,m.id).catch(e=>toast(e.message))
+    openChat(m.profile,m.id).catch(e=>toast(e.message))
   }
   $('teamStop').onclick=()=>{
     const v=view,m=chosen(v),{id,runId}=m
@@ -351,8 +359,11 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     const queued=members.filter(m=>m.state==='queued').length
     $('teamCounts').textContent=team.paused?'已暂停':'并发空位 '+team.available
     $('teamHint').textContent=['本机上限 '+team.globalLimit,'配置上限 '+(team.profileLimit||'跟随本机'),
-      '排队 '+queued,team.guard?'团队保护已开启':'',team.background?'后台运行':'关闭页面后停止'].filter(Boolean).join(' · ')
-    $('teamPaused').hidden=!team.paused
+      team.reserve?'人工预留 '+team.reserve:'',team.adaptiveLimit<team.limit?'当前限速 '+team.adaptiveLimit:'','排队 '+queued,team.guard?'团队保护已开启':'',team.background?'后台运行':'关闭页面后停止'].filter(Boolean).join(' · ')
+    const paused=team.paused ? v.scope.profile : team.pausedProfiles?.[0]
+    $('teamPaused').hidden=!paused
+    $('teamPaused').querySelector('span').textContent=paused+' 已暂停派发，核对失败原因后可恢复。'
+    v.paused=paused
     $('teamEmpty').hidden=!!members.length
     $('teamLayout').hidden=!members.length
     clearTimeout(poll)
@@ -412,6 +423,34 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     syncChoice(attach)
   }
 
+  const memberProfile=$('memberProfile'),tree=$('memberTree')
+  function syncMember() {
+    const foreign=memberProfile.value!==view.scope.profile
+    $('memberLead').disabled=foreign || !view.team.lead || editing?.id===view.team.lead
+    if (foreign) $('memberLead').checked=false
+    $('memberAttachRow').hidden=!!editing || foreign || !!tree.value
+    root.disabled=!!editing || !!tree.value
+    syncChoice(root)
+    choices(view)
+  }
+  memberProfile.onchange=tree.onchange=syncMember
+  async function readTrees(v) {
+    if (!current(v) || editing) return
+    const info=await api('inspect',{action:'git',projectId:v.group.dirs[0].id}).catch(()=>null)
+    if (!current(v) || editing) return
+    const known=new Set(v.team.members.map(m=>m.tree))
+    const options=(info?.worktrees || []).filter(t=>!known.has(t.tree))
+    const selected=tree.value
+    tree.replaceChildren(new Option('使用上方挂载范围',''),...options.map(t=>new Option('desk-'+t.tree.slice(0,8)+' · '+t.path,t.tree)))
+    if (options.some(t=>t.tree===selected)) tree.value=selected
+    $('treeRow').hidden=!options.length
+    root.disabled=!!tree.value
+    $('memberAttachRow').hidden=memberProfile.value!==v.scope.profile || !!tree.value
+    syncChoice(root)
+    syncChoice(tree)
+  }
+  $('treeManager').onclick=()=>git(view.group.dirs[0],()=>readTrees(view))
+  $('memberAdvanced').ontoggle=()=>{if ($('memberAdvanced').open) readTrees(view)}
   function editMember(v,m) {
     editing=m
     $('memberRemove').hidden=!m
@@ -419,14 +458,26 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     $('memberName').value=m?.name || ''
     $('memberBrief').value=m?.brief || ''
     root.replaceChildren(new Option('全部项目目录',''),...v.group.dirs.map(d=>new Option(d.path,d.id)))
+    if (m?.tree) root.add(new Option('独立工作树 · desk-'+m.tree.slice(0,8),m.root))
     root.value=m?.root || ''
     root.disabled=!!m
     syncChoice(root)
-    $('memberAttachRow').hidden=!!m
+    $('memberAdvanced').open=false
+    $('memberModel').value=m?.model || ''
+    memberProfile.replaceChildren(...profiles().map(p=>new Option(p,p)))
+    memberProfile.value=m?.profile || v.scope.profile
+    memberProfile.disabled=!!m || !v.team.lead
+    const effort=$('memberEffort')
+    effort.replaceChildren(new Option('跟随配置',''),...Object.entries(effortText).map(([k,t])=>new Option(t,k)))
+    effort.value=m?.effort || ''
+    tree.replaceChildren(new Option(m?.tree?'desk-'+m.tree.slice(0,8):'使用上方挂载范围',m?.tree || ''))
+    tree.disabled=!!m
+    $('treeRow').hidden=!m?.tree
+    for (const s of [effort,tree,memberProfile]) syncChoice(s)
     root.onchange=()=>choices(v)
     choices(v)
     $('memberLead').checked=!v.team.lead || v.team.lead===m?.id
-    $('memberLead').disabled=$('memberLead').checked
+    syncMember()
     error('',$('memberError'))
     editor.showModal()
     $('memberName').focus()
@@ -435,7 +486,13 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     e.preventDefault()
     const v=view
     $('memberSave').disabled=true
-    const ok=await change(v,'save',{id:editing?.id,attach:!editing && attach.value || undefined,root:root.value,
+    let dir=editing?.root || root.value
+    if (tree.value && !editing) {
+      try { dir=(await api('inspect',{action:'tree',projectId:v.group.dirs[0].id,tree:tree.value})).id }
+      catch(e) { $('memberSave').disabled=false;return error(e.message,$('memberError')) }
+    }
+    const ok=await change(v,'save',{id:editing?.id,attach:!$('memberAttachRow').hidden && attach.value || undefined,root:dir,
+      tree:tree.value || undefined,profileName:memberProfile.value,model:$('memberModel').value.trim(),effort:$('memberEffort').value,
       name:$('memberName').value.trim(),brief:$('memberBrief').value.trim(),lead:$('memberLead').checked})
     $('memberSave').disabled=false
     if (ok && current(v)) {
@@ -450,7 +507,7 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
   $('teamAdd').onclick=$('teamFirst').onclick=$('teamMobileAdd').onclick=()=>editMember(view)
   $('memberRemove').onclick=()=>{
     const v=view,m=editing
-    const next=v.team.lead===m.id && v.team.members.find(member=>member.id!==m.id)
+    const next=v.team.lead===m.id && v.team.members.find(member=>member.id!==m.id && member.profile===v.scope.profile)
     confirm('移出团队','移出「'+m.name+'」？对话和文件会保留。'+(next?'「'+next.name+'」将接任统筹。':''),async()=>{
       if (await change(v,'remove',{id:m.id})) {
         v.drafts.delete(m.id)
@@ -460,6 +517,7 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     },undefined,'移出')
   }
   $('teamRefresh').onclick=()=>{error();load(view)}
+  $('teamPriority').onclick=()=>change(view,'priority',{id:chosen(view).id,runId:chosen(view).runId})
   $('teamPauseLead').onclick=()=>change(view,view.team.coordination.paused?'resumeLead':'pauseLead',{id:view.team.lead})
   objective.oninput=()=>{view.board.objective=objective.value; controls(view)}
   function permissionHint() {
@@ -473,8 +531,8 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     view.board.mode=mode.value
     permissionHint()
   })
-  $('teamResume').onclick=()=>confirm('恢复团队派发','将继续处理「'+view.scope.profile+'」下所有项目已排队的任务，失败的任务不会自动重试。',
-    ()=>change(view,'resume'),undefined,'恢复派发')
+  $('teamResume').onclick=()=>confirm('恢复团队派发','将继续处理「'+view.paused+'」下所有项目已排队的任务，失败的任务不会自动重试。',
+    ()=>change(view,'resume',{profileName:view.paused}),undefined,'恢复派发')
   goal.onchange=()=>controls(view)
 
   function fill(v,id,text) {
@@ -523,8 +581,41 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     } catch(e) { if (current(v)) error(e.message) }
     finally { v.gathering=false; if (current(v)) controls(v) }
   }
+  $('teamNotes').onclick=()=>notes(view.scope)
+  async function readResult(save) {
+    const v=view,m=chosen(v)
+    try {
+      const result=await request(v,'result',{id:m.id})
+      if (!current(v) || m.id!==v.target) return
+      if (result.revision!==m.revision) throw new Error('成员已有更新，请刷新。')
+      if (save) return notes(v.scope,{source:m.id,text:'【'+m.name+'】'+result.text})
+      const box=$('reviewResult')
+      $('reviewTitle').textContent='验收 · '+m.name
+      $('reviewEvidence').textContent=[...result.files,...result.checks].join(' · ')
+      $('resultText').textContent=result.text
+      $('reviewNote').value=m.review?.note || ''
+      $('acceptResult').disabled=!!m.stats?.goal && m.stats.goal.state!=='complete'
+      if ($('acceptResult').disabled) $('reviewEvidence').prepend('目标未完成，暂不能通过验收。')
+      const decide=async decision=>{
+        const note=$('reviewNote').value.trim()
+        if (decision==='revise' && !note) return $('reviewNote').focus()
+        box.close()
+        if (await change(v,'review',{id:m.id,revision:m.revision,note,decision}) && decision==='revise') fill(v,m.id,'请根据验收意见修正并重新验证。'+note)
+      }
+      $('acceptResult').onclick=()=>decide('accept')
+      $('reviseResult').onclick=()=>decide('revise')
+      box.showModal()
+    } catch(e) {error(e.message)}
+  }
+  $('saveEvidence').onclick=()=>readResult(true)
+  $('reviewMember').onclick=()=>readResult(false)
   $('teamImport').onclick=()=>gather(true)
-  $('teamCollect').onclick=()=>gather(false)
+  $('teamCollect').onclick=()=>{
+    const v=view
+    const foreign=v.team.members.filter(m=>m.profile!==v.scope.profile && resultReady(m))
+    if (foreign.length) return confirm('跨配置汇总','将把 '+[...new Set(foreign.map(m=>m.profile))].join('、')+' 的回复整理到 '+v.scope.profile+' 的统筹草稿。',()=>current(v) && gather(false),undefined,'整理草稿')
+    return gather(false)
+  }
 
   async function dispatch(v,body) {
     if (!current(v) || v.sending) return
@@ -569,7 +660,12 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
     }
   }
 
-  function reviewBatch(v,body,connection) {
+  function reviewBatch(v,body,connection,links,note) {
+    const share=$('teamShare'),consent=$('shareConsent')
+    share.checked=$('includeNote').checked=false
+    $('noteConsent').hidden=!note.text
+    $('noteConsent').title=note.text
+    share.onchange=sync
     const table=$('teamReviewList'), all=$('teamAll'), send=$('teamSend')
     const elevated=body.mode==='full' || body.mode==='enhanced'
     $('teamDestination').textContent=[v.group.name,body.profile,providerNote(connection)].join(' · ')
@@ -601,31 +697,77 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
       check.checked=true
       const info=el('span')
       info.append(el('strong','',m.name),el('span','review-text',auto?m.brief || '按本次目标分工':item.text))
+      const destination=links.find(l=>l.profile===m.profile)
+      const detail=[destination && m.profile+' · '+destination.label,m.model,effortText[m.effort],auto && m.workerHandoff && '首次协作将带摘要交接'].filter(Boolean).join(' · ')
+      if (detail) info.append(el('small','team-note',detail))
       pick.append(check,info)
       row.append(pick,pathsFor(m))
       check.onchange=sync
       return {check,m,item,row}
     })
+    if (!auto && rows.length>1) for (const r of rows) {
+      const deps=el('details','review-paths'),title=el('summary','','前置任务')
+      deps.append(title)
+      r.item.after=[]
+      for (const other of rows) {
+        if (other===r) continue
+        const label=el('label','team-check'),box=el('input')
+        box.type='checkbox'
+        label.append(box,other.m.name)
+        box.onchange=()=>{
+          if (box.checked) r.item.after.push(other.m.id)
+          else r.item.after=r.item.after.filter(id=>id!==other.m.id)
+          title.textContent='前置任务'+(r.item.after.length?' · '+r.item.after.length:'')
+          sync()
+        }
+        deps.append(label)
+      }
+      r.row.append(deps)
+    }
     table.replaceChildren(...rows.map(r=>r.row))
     const chosen=()=>rows.filter(r=>r.check.checked)
     function sync() {
       const selected=chosen(),n=selected.length
       all.checked=n===rows.length
       all.indeterminate=!!n && !all.checked
-      send.disabled=!n
+      const destinations=links.filter(l=>selected.some(r=>r.m.profile===l.profile))
+      const sharing=JSON.stringify(selected.map(r=>r.m.id))
+      if (consent.dataset.selection!==sharing) share.checked=false
+      consent.dataset.selection=sharing
+      consent.hidden=!destinations.length
+      consent.querySelector('span').textContent='允许与 '+destinations.map(l=>l.profile).join('、')+' 共享本次任务、协作消息和成果'
+      const missing=selected.some(r=>r.item.after?.some(id=>!selected.some(a=>a.m.id===id)))
+      const visiting=new Set(),done=new Set()
+      function cycle(item) {
+        if (visiting.has(item.id)) return true
+        if (done.has(item.id)) return false
+        visiting.add(item.id)
+        const found=item.after?.some(id=>cycle(selected.find(r=>r.m.id===id).item))
+        visiting.delete(item.id)
+        done.add(item.id)
+        return found
+      }
+      const issue=missing?'请勾选前置任务':selected.some(r=>cycle(r.item))?'前置任务循环依赖':
+        destinations.length && !share.checked?'请确认跨配置共享':''
+      send.disabled=!n || !!issue
+      $('sendIssue').textContent=issue
       send.textContent=auto?(n?'授权 '+n+' 人并启动':'请选择成员'):n?'确认派发 '+n+' 项':'请选择任务'
       const roots=selected.map(r=>r.m.root)
       if (auto) roots.push(leadOf(v.team).root)
-      const shared=roots.includes('') || new Set(roots).size<roots.length
+      const shared=new Set(roots).size<roots.length || roots.includes('') && roots.some(root=>v.group.dirs.some(d=>d.id===root))
       $('teamConflict').hidden=roots.length<2 || (!shared && !elevated)
-      const count=Math.min(n,v.team.available)
-      $('teamReviewNote').textContent=auto?'仅授权本次目标，统筹可直接派发。'
+      $('teamConflict').textContent=shared?'有共享目录，请避免并发修改同一文件。':'当前权限允许成员访问其他目录。'
+      const count=Math.min(selected.filter(r=>!r.item.after?.length).length,v.team.available)
+      $('teamReviewNote').textContent=missing?'请同时勾选前置任务。':destinations.length?'各配置分别排队，共用本机并发名额。':auto?'仅授权本次目标，统筹可直接派发。'
         :'预计立即启动 '+count+' 项，排队 '+(n-count)+' 项'
     }
     all.onchange=()=>{for (const r of rows) r.check.checked=all.checked;sync()}
     send.onclick=()=>{
       const items=chosen().map(r=>r.item)
-      if (!items.length) return
+      if (!items.length || send.disabled) return
+      body.links=links.filter(l=>chosen().some(r=>r.m.profile===l.profile)).map(({profile,version,route})=>({profile,version,route}))
+      body.share=body.links.length>0 && share.checked
+      if ($('includeNote').checked) body.memory=note.version
       review.close()
       dispatch(v,auto?{...body,auto:{...auto,members:items}}:{...body,items})
     }
@@ -654,7 +796,16 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
       if (!connection) throw new Error('请先核对当前服务商。')
       body.route=connection.route
       if (v.team.version!==body.version) throw new Error('团队已更新，请重新核对任务。')
-      reviewBatch(v,body,connection)
+      const candidates=v.auto?workers(v):v.team.members.filter(m=>items.some(i=>i.id===m.id))
+      const links=[]
+      for (const m of candidates) {
+        if (m.profile===body.profile || links.some(l=>l.profile===m.profile)) continue
+        const remote=await api('defaults',{profile:m.profile,projectId:m.root || v.group.dirs[0].id})
+        if (!remote.connection) throw new Error('请检查 '+m.profile+' 的服务商设置。')
+        links.push({profile:m.profile,version:m.version,route:remote.connection.route,label:providerNote(remote.connection)})
+      }
+      const note=await api('notes',v.scope)
+      if (current(v) && v.target===target && v.team.version===body.version) reviewBatch(v,body,connection,links,note)
     } catch(e) { if (current(v)) error(e.message) }
     finally { v.reviewing=false; if (current(v)) controls(v) }
   }
@@ -663,13 +814,13 @@ export function setupTeams({profile,chats,openChat,refresh,confirm,toast}) {
   return (group,shortcut)=>{
     if (!profile()) return toast('请先选择 CLI 配置。')
     if (group.missing) return toast('请先重新确认项目目录。')
-    const scope={profile:profile(),key:group.key,signature:group.signature}
+    const scope={profile:shortcut?.host || profile(),key:group.key,signature:group.signature}
     const key=JSON.stringify(scope)
     if (!boards.has(key)) boards.set(key,{drafts:new Map(),objective:''})
     const board=boards.get(key)
     drafts=board.drafts
-    view={group,scope,seq:0,drafts,board,shortcut,get auto(){return this.target==='auto'},filter:'all'}
-    $('teamScope').textContent=group.name+' · '+profile()
+    view={group,scope,seq:0,drafts,board,focus:shortcut?.memberId,shortcut:shortcut?.memberId?null:shortcut,get auto(){return this.target==='auto'},filter:'all'}
+    $('teamScope').textContent=group.name+' · '+scope.profile
     $('teamCounts').textContent='读取团队…'
     for (const id of ['teamEmpty','teamPaused','teamLayout','teamHint']) $(id).hidden=true
     for (const id of ['teamRole','teamMetrics','teamBudget']) $(id).open=false

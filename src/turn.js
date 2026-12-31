@@ -4,7 +4,7 @@ import { projectActivity } from './activity.js'
 import { goalAnswer, goalReminder } from './goal.js'
 import { browserCheck, browserTool } from './browser.js'
 import { teamToolNames } from './team-tools.js'
-import { shouldRotate } from './policy.js'
+import { shouldRotate, contextDue, prepareDue } from './policy.js'
 import { relayHandoff } from '../public/rules.js'
 
 const userInput = (text, images=[]) => [...images.map(url=>({type:'image',url})),{type:'text',text,text_elements:[]}]
@@ -94,6 +94,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
     let scheduled, forcing=false, answering=false
     let notifications = 0, toolBatches = 0
     const activeTools = new Set()
+    const mustRotate=()=>shouldRotate(policy,stats.calls) || contextDue(policy,stats)
     const previews = new Map()
     function previewReady(id) {
       // The CLI still owns the process and shuts it down with the turn.
@@ -157,30 +158,31 @@ function executeTurn(session, prompt, options, emit, started, browser) {
         delete stats.contextWindow
         delete stats.context
       }
+      stats.contextDue=contextDue(policy,stats)
       emit({type:'usage',stats:{...stats}})
-      if (policy.auto && !notified && stats.calls >= policy.prepare) {
+      if (!notified && prepareDue(policy,stats)) {
         notified = true
-        if (!finished) emit({type:'activity',status:'已到交接提醒次数，等待当前步骤完成…'})
+        if (!finished) emit({type:'activity',status:'已到交接提醒阈值，等待当前步骤完成…'})
       }
       if (finished) return
-      if (stats.goal && shouldRotate(policy,stats.calls)) scheduleHandoff()
+      if (stats.goal && mustRotate()) scheduleHandoff()
       else if (activeTools.size) prepareHandoff()
     }
     // Allow adjacent tool/turn events to settle. Interrupt the CLI turn only;
     // aborting the job itself would also cancel the next thread.
     function scheduleHandoff() {
-      if (scheduled || finished || !stats.goal || !shouldRotate(policy,stats.calls)) return
+      if (scheduled || finished || !stats.goal || !mustRotate()) return
       scheduled=setImmediate(()=>{
         scheduled=null
-        if (finished || !session.activeTurn || session.interrupting || browser.signal.aborted ||
+        if (finished || !mustRotate() || !session.activeTurn || session.interrupting || browser.signal.aborted ||
           session.turnError || activeTools.size || approvals?.waiting || browser.running.size || answering) return
         forcing=true
-        emit({type:'activity',status:'已达强制交接次数，正在保存进度…'})
+        emit({type:'activity',status:stats.contextDue?'上下文达到强制交接阈值，正在保存进度…':'已达强制交接次数，正在保存进度…'})
         interruptTurn(session)
       })
     }
     function prepareHandoff() {
-      if (!policy.auto || stats.calls < policy.prepare || !session.project ||
+      if (!prepareDue(policy,stats) || !session.project ||
         !session.activeTurn || session.interrupting || session.preparing) return
       session.preparing = true
       // Only steer a working turn. Do not send a stand-alone model request to
@@ -253,11 +255,12 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       if (!approvals || !turnId || request.params?.threadId !== threadId || request.params.turnId !== turnId) return false
       const name=request.params.tool
       if (request.method==='item/tool/call' && !request.params.namespace && (name===browserTool.name || teamToolNames.has(name))) {
-        if (name!==browserTool.name && !session.coordinator) {
+        if (name!==browserTool.name && !session.coordinator && !session.worker) {
           reply({success:false,contentItems:[{type:'inputText',text:'本轮未授权团队调度。'}]})
           return true
         }
         const pending=name===browserTool.name ? browserCheck(request.params.arguments,browserProject(),browser.signal)
+          : session.worker ? session.worker.owner.workerCall(session.worker,name,request.params.arguments,browser.signal)
           : session.coordinator.call(name,request.params.arguments,browser.signal)
         browser.running.add(pending)
         pending.then(result=>{
@@ -316,10 +319,10 @@ function executeTurn(session, prompt, options, emit, started, browser) {
             meter()
             const teamStatus=tool==='dynamicToolCall' && teamToolNames.has(event.item.tool) && ({
               team_status:'查看成员进度…',team_assign:'正在分派任务…',team_wait:'等待成员完成…',
-              team_result:'读取成员成果…',team_message:'正在补充成员任务…'
+              team_review:'正在验收成果…',team_share:'正在分享进展…',team_inbox:'查看协作消息…',team_result:'读取成员成果…',team_message:'正在补充成员任务…'
             })[event.item.tool]
             const status = teamStatus || (preview ? '正在验证网页…' : tool === 'commandExecution' ? '正在运行命令…' : tool === 'fileChange' ? '正在编辑文件…' : '正在使用工具…')
-            emit({ type: 'activity', status })
+            emit({ type: 'activity', status:tool==='sleep'?'正在等待计时结束…':status,phase:tool==='sleep' || event.item.tool==='team_wait'?'waiting':'tool' })
           }
           if (method === 'item/completed') {
             previews.delete(event.item.id)
@@ -361,7 +364,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
             if (item.type === 'agentMessage') update(item.id, item.text, false)
           }
         }
-        if (!outputSize && stats.goal && shouldRotate(policy,stats.calls)) {
+        if (!outputSize && stats.goal && mustRotate()) {
           session.forced=true
           clear()
           return resolve(stats.turnTokens)

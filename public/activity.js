@@ -77,43 +77,82 @@ function browserResult(content,{output,screenshot}) {
   content.append(details)
 }
 
-function stepNode(step, running, chat, open) {
-  const row = el('li')
-  const command = step.kind === 'command'
-  const browser = step.kind === 'browser'
-  const status = !running && step.status === 'inProgress' ? 'unknown' : step.status
-  const head = el(step.detailId ? 'summary' : 'div', 'step-head')
-  head.append(icon(browser ? 'browser' : command ? 'terminal' : 'edit'),
-    el('b', '', command || browser ? step.label : '文件变更' + (step.total ? ' · ' + step.total : '')))
-  if (step.duration != null) {
-    head.append(el('span', 'duration', step.duration < 1000 ? step.duration + ' ms' : (step.duration / 1000).toFixed(1) + ' s'))
+function textBlock(label,text,patch=false) {
+  const block=el('section','log-block')
+  const bar=el('div','detail-toolbar',label)
+  bar.append(copyButton(text,'复制'+label))
+  const pre=el('pre','detail-text')
+  pre.tabIndex=0
+  pre.setAttribute('aria-label',label)
+  if (patch) {
+    // Text nodes only. Keep the original newlines and copy the unstyled diff.
+    const lines=text.split('\n')
+    if (lines.length<=3000) {
+      const nodes=document.createDocumentFragment()
+      for (const [i,line] of lines.entries()) {
+        const mark=line.startsWith('+')?'plus':line.startsWith('-')?'minus':line.startsWith('@@')?'range':''
+        nodes.append(el('span',mark,line+(i===lines.length-1?'':'\n')))
+      }
+      pre.classList.add('log-diff')
+      pre.append(nodes)
+    } else pre.textContent=text
+  } else pre.textContent=text
+  block.append(bar,pre)
+  return block
+}
+
+function stepNode(step,status,chat,open) {
+  const row=el('li','log-step is-'+status)
+  const command=step.kind==='command',browser=step.kind==='browser'
+  const file=step.kind==='patch' && step.total===1 && step.files[0]?.path ? step.files[0] : null
+  const label=file ? file.to?'移动':kinds[file.kind] : command || browser ? step.label : '文件变更'+(step.total?' · '+step.total:'')
+  const head=el(step.detailId?'summary':'div','step-head')
+  const glyph=el('span','step-glyph')
+  glyph.append(icon(browser?'browser':command?'terminal':'edit'))
+  const description=el('span','step-description')
+  description.append(el('b','',label))
+  if (file) {
+    const path=el('bdi','',file.to?file.path+' → '+file.to:file.path)
+    path.title=path.textContent
+    description.append(path)
   }
-  if (command && step.exitCode != null && step.exitCode !== 0) {
-    head.append(el('span', 'exit', '退出码 ' + step.exitCode))
+  head.append(glyph,description)
+  const meta=el('span','step-meta')
+  if (file?.added) meta.append(el('span','added','+'+file.added))
+  if (file?.removed) meta.append(el('span','removed','−'+file.removed))
+  if (step.duration>0) {
+    const ms=step.duration
+    meta.append(el('span','duration',ms<1000 ? ms+' ms' : ms<60000 ? (ms/1000).toFixed(1)+' s' :
+      Math.floor(ms/60000)+' 分 '+Math.floor(ms%60000/1000)+' 秒'))
   }
-  head.append(el('span', 'state ' + status, step.reason || state[status] || state.unknown))
+  const badge=el('span','state '+status)
+  if (status==='completed') {
+    badge.title=state.completed
+    badge.append(icon('check'),el('span','log-sr',state.completed))
+  } else {
+    if (command && step.exitCode!=null && step.exitCode!==0) badge.append(el('span','exit','退出码 '+step.exitCode))
+    badge.append(el('span','',step.reason || state[status] || state.unknown))
+  }
+  meta.append(badge)
+  head.append(meta)
   if (step.detailId) {
     head.append(icon('chevron'))
     const panel=el('details','tool-detail')
     panel.dataset.view='tool'
-    panel.append(head)
     const content=el('div','tool-content')
-    panel.append(content)
+    panel.append(head,content)
     let loaded=false
-    panel.ontoggle=async ()=>{
-      if (!panel.open || loaded || !panel.isConnected) return
+    async function load() {
+      if (!panel.open || loaded || !panel.isConnected || !panel.closest('.work-log')?.open) return
       loaded=true
       content.replaceChildren(el('p','muted','读取详情…'))
       try {
         const result=await api('detail',{id:chat.id,profile:chat.profile,detailId:step.detailId})
         content.replaceChildren()
         if (browser) return browserResult(content,result)
-        for (const [label,text] of [['命令',result.command],['输出',result.output],['文件变更',result.patch]]) {
-          if (!text) continue
-          const bar=el('div','detail-toolbar',label)
-          bar.append(copyButton(text,'复制'+label))
-          content.append(bar,el('pre','detail-text',text))
-        }
+        if (result.command) content.append(textBlock('命令',result.command))
+        if (result.output) content.append(textBlock('输出',result.output))
+        if (result.patch) content.append(textBlock('文件差异',result.patch,true))
         if (command && !result.output) content.append(el('p','muted',status==='inProgress'
           ? '命令执行中，完成后显示输出。' : 'CLI 未返回可显示的输出。'))
       } catch (e) {
@@ -121,75 +160,156 @@ function stepNode(step, running, chat, open) {
         loaded=false
       }
     }
-    panel.open = open ?? defaultOpen('tool')
+    panel.ontoggle=load
+    panel.open=open ?? defaultOpen('tool')
     row.append(panel)
   } else row.append(head)
-  if (step.kind==='patch') {
-    for (const file of step.files) row.append(fileRow(file))
-    if (step.total > step.files.length) row.append(el('div', 'file-row', '另有 ' + (step.total - step.files.length) + ' 个文件'))
+  if (step.kind==='patch' && !file) {
+    for (const item of step.files) row.append(fileRow(item))
+    if (step.total>step.files.length) row.append(el('div','file-row','另有 '+(step.total-step.files.length)+' 个文件'))
   }
   return row
 }
 
-// Keep disclosure state, text selection and focus while streaming updates arrive.
-export function workLog(node, answer, chat, running = false, expanded, previousRows) {
-  const panel = el('details', 'work-log')
-  const heading = el('summary')
-  const title = el('span')
-  const list = el('ol')
-  heading.append(icon('list'), title, icon('chevron'))
+const issue=status=>['failed','declined','unknown'].includes(status)
+
+// Retain the actual detail elements when a log moves or a turn ends. An
+// expanding window must not refetch all the outputs on every new tool event.
+export function workLog(node,answer,chat,running=false) {
+  const panel=el('details','work-log')
+  const heading=el('summary')
+  const title=el('strong','','执行记录')
+  const counts=el('span','log-counts')
+  const list=el('ol')
+  list.setAttribute('aria-label','工具执行步骤')
+  const filters=el('div','log-filters')
+  filters.setAttribute('role','group')
+  filters.setAttribute('aria-label','筛选执行步骤')
+  let filter='all',visible=80,following=true
+  const buttons={}
+  const rows=new Map(),opened=new Map(),retained=new Map()
+  for (const [key,label] of Object.entries({all:'全部',command:'命令',patch:'文件',browser:'浏览器',issue:'异常'})) {
+    const choice=buttons[key]=el('button','',label)
+    choice.type='button'
+    choice.dataset.kind=key
+    choice.onclick=()=>{
+      if (filter===key) return
+      filter=key
+      visible=80
+      following=true
+      update()
+    }
+    filters.append(choice)
+  }
+  const latest=button('down','跳到最新步骤',()=>{
+    following=true
+    list.scrollTop=list.scrollHeight
+    latest.hidden=true
+    list.focus({preventScroll:true})
+  },'最新')
+  latest.hidden=true
+  latest.className='log-latest'
+  filters.append(latest)
+  const more=el('button','text-btn')
+  more.type='button'
+  more.onclick=()=>{
+    const height=list.scrollHeight
+    const top=list.scrollTop
+    visible+=80
+    update()
+    list.scrollTop=top+list.scrollHeight-height
+  }
+  heading.append(icon('list'),title,counts,icon('chevron'))
   panel.dataset.view='log'
-  panel.append(heading, list)
-  const more = el('button','text-btn')
-  let visible = Math.max(80,previousRows?.size||0), offset = 0
-  const opened = previousRows || new Map()
-  const previous = []
-  more.onclick = ()=>{ visible += 80; update() }
-  panel.insertBefore(more,list)
-  function update() {
-    const steps = answer.steps
+  panel.append(heading,filters,more,list)
+  list.onscroll=()=>{
+    following=list.scrollHeight-list.scrollTop-list.clientHeight<36
+    latest.hidden=following || filters.classList.contains('compact')
+  }
+  panel.ontoggle=()=>{
+    if (!panel.open) return
+    for (const detail of list.querySelectorAll('.tool-detail[open]')) detail.ontoggle()
+    if (following) list.scrollTop=list.scrollHeight
+  }
+  function update(live=running) {
+    running=live
+    const steps=answer.steps
     if (!steps?.length) return
+    const auto=running || steps.length<=3
+    panel.dataset.auto=String(auto)
     if (!panel.parentNode) {
-      panel.dataset.auto = String(running || steps.length <= 3)
-      panel.open = expanded ?? defaultOpen('log',running || steps.length <= 3)
+      panel.open=defaultOpen('log',auto)
       node.querySelector('.body').before(panel)
     }
-    const start = Math.max(0,steps.length-visible)
-    more.hidden = !start
-    more.textContent = '查看更早的步骤（还有 '+start+' 步）'
-    if (start !== offset) {
-      for (const row of list.children) {
-        const detail=row.querySelector('details')
-        if (detail) opened.set(Number(row.dataset.index),detail.open)
-      }
-      offset = start
-      list.start = start+1
-      list.replaceChildren()
-      previous.length = 0
+    const total={all:0,command:0,patch:0,browser:0,issue:0}
+    let active=0
+    const entries=[]
+    for (const [index,step] of steps.entries()) {
+      if (!step) continue
+      const status=!live && step.status==='inProgress'?'unknown':step.status
+      total.all++
+      total[step.kind]++
+      if (issue(status)) total.issue++
+      if (status==='inProgress') active++
+      entries.push({index,step,status})
     }
-    const following = list.scrollHeight - list.scrollTop - list.clientHeight < 48
-    let commands = 0, patches = 0, previews = 0, failed = 0, changed = false
-    for (const [index, step] of steps.entries()) {
-      if (step.kind === 'command') commands++
-      if (step.kind === 'patch') patches++
-      if (step.kind === 'browser') previews++
-      if (['failed', 'declined', 'unknown'].includes(step.status)) failed++
-      if (index < offset || previous[index] === step) continue
-      const before = list.children[index-offset]?.querySelector('details')
-      const row = stepNode(step, running, chat, before?.open ?? opened.get(index))
-      row.dataset.index=index
-      if (previous[index]) list.children[index-offset].replaceWith(row)
-      else list.append(row)
-      previous[index] = step
-      changed = true
-    }
-    if (!changed) return
-    title.textContent = [
-      commands && commands + ' 条命令', patches && patches + ' 次文件变更',
-      previews && previews + ' 次浏览器验证',
-      failed && failed + ' 步未完成'
+    if (!total[filter]) filter='all'
+    title.textContent=active?'正在执行':'执行记录'
+    panel.classList.toggle('has-issues',total.issue>0)
+    counts.textContent=[
+      total.command && total.command+' 条命令',total.patch && total.patch+' 次文件变更',
+      total.browser && total.browser+' 次浏览器验证',total.issue && total.issue+' 步未完成'
     ].filter(Boolean).join(' · ')
-    if (following && panel.open) list.scrollTop = list.scrollHeight
+    filters.hidden=total.all<2 || total.all<8 && !total.issue
+    filters.classList.toggle('compact',total.all<8)
+    latest.hidden=following || total.all<8
+    list.tabIndex=total.all>=8?0:-1
+    for (const [key,b] of Object.entries(buttons)) {
+      b.hidden=!total[key] || total.all<8 && !['all','issue'].includes(key)
+      b.setAttribute('aria-pressed',String(filter===key))
+    }
+    const matched=entries.filter(({step,status})=>filter==='all' || step.kind===filter || filter==='issue' && issue(status))
+    let offset=Math.max(0,matched.length-visible)
+    // Keep older steps in place while someone reads an output or selects text.
+    if (!following && list.firstElementChild) {
+      const first=matched.findIndex(item=>item.index===Number(list.firstElementChild.dataset.index))
+      if (first>=0 && first<offset) {
+        offset=first
+        visible=matched.length-first
+      }
+    }
+    more.hidden=!offset
+    more.textContent='查看更早的步骤（还有 '+offset+' 步）'
+    const window=matched.slice(offset)
+    const keep=new Set(window.map(item=>item.index))
+    for (const [index,{row}] of rows) {
+      if (keep.has(index)) continue
+      const detail=row.querySelector('details')
+      if (detail) opened.set(index,detail.open)
+      if (detail?.open) {
+        retained.set(index,rows.get(index))
+        if (retained.size>80) retained.delete(retained.keys().next().value)
+      }
+      row.remove()
+      rows.delete(index)
+    }
+    for (const [i,{index,step,status}] of window.entries()) {
+      const old=rows.get(index)
+      if (old?.step===step && old.status===status) continue
+      const detail=old?.row.querySelector('details')
+      const focused=old?.row.contains(document.activeElement)
+      const prior=retained.get(index)
+      retained.delete(index)
+      const row=prior?.step===step && prior.status===status ? prior.row :
+        stepNode(step,status,chat,detail?.open ?? opened.get(index))
+      row.dataset.index=index
+      if (old) old.row.replaceWith(row)
+      else list.insertBefore(row,list.children[i] || null)
+      if (focused) row.querySelector('summary')?.focus({preventScroll:true})
+      rows.set(index,{step,status,row})
+    }
+    if (following && panel.open) list.scrollTop=list.scrollHeight
+    return panel
   }
   return update
 }

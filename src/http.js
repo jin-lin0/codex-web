@@ -11,7 +11,7 @@ import { browserCheck } from './browser.js'
 import { check, WebError, publicError, fields, chatId } from './validation.js'
 
 const historyRoutes = new Set(['listChats','openChat','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
-const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'taskSettings', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'reveal', 'approval', 'testBrowser', 'team', 'teamRun', ...historyRoutes])
+const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'taskSettings', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'reveal', 'approval', 'testBrowser', 'team', 'teamRun','tasks','cancelQueued','notes','inspect', ...historyRoutes])
 
 function json(res, value, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -71,7 +71,10 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
       const body = await readJson(req, action==='ask' || action==='control')
       check(body && typeof body === 'object' && !Array.isArray(body))
       if (historyRoutes.has(action)) {
-        return json(res,await desk.history(action,body,control.signal,id=>jobs.active(id)||teams.reserved(id)))
+        const result=await desk.history(action,body,control.signal,id=>jobs.active(id)||teams.reserved(id))
+        if (action==='deleteChat' || action==='archiveChat') jobs.forgetResult(body.profile,body.id)
+        if (action==='batchChats') for (const item of result.results || []) if (!item.error) jobs.forgetResult(body.profile,item.id)
+        return json(res,result)
       }
       switch (action) {
         case 'reveal': return json(res,await desk.reveal(body))
@@ -110,6 +113,12 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
           teams.wake()
           return json(res,result)
         }
+        case 'tasks':
+          fields(body,[])
+          return json(res,{...jobs.dashboard(),...teams.dashboard()})
+        case 'cancelQueued': return json(res,teams.cancelQueued(body))
+        case 'notes': return json(res,await teams.notes(body))
+        case 'inspect': return json(res,await desk.inspect(body,control.signal))
         case 'team': return json(res,await teams.manage(body,control.signal))
         case 'teamRun':
           await teams.run(body,control.signal,emit)

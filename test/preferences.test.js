@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyChatDefaults, beginTurn, newChat } from '../public/chat.js'
-import { pref, saveOptions, applyOptions, saveStartPreferences, startPreferences } from '../public/storage.js'
+import { pref, saveOptions, applyOptions, saveStartPreferences, startPreferences, backgroundChoice, backgroundColor, validBackground } from '../public/storage.js'
 
 function storage(t) {
   const values=new Map()
@@ -84,4 +84,20 @@ test('仅聊天不会发送目标，跟随项目时只在工作区启用',t=>{
   saveStartPreferences({mode:'auto',goal:true,limit:10})
   assert.equal(beginTurn(newChat('demo'),'问答').request.goalLimit,undefined)
   assert.equal(beginTurn(newChat('demo',project),'开发').request.goalLimit,10)
+})
+
+test('背景色仅接受预设或六位色值，明暗模式跟随同一选择，非法偏好回到原色',t=>{
+  const values=storage(t)
+  for (const invalid of [null,[],{},'constructor','__proto__','url(example.com)','#000000;','#abcd']) {
+    values.set('background',invalid)
+    assert.equal(validBackground(invalid),false)
+    assert.equal(backgroundChoice(),'original')
+  }
+  values.set('background','sky')
+  assert.equal(backgroundChoice(),'sky')
+  assert.notEqual(backgroundColor('sky',false),backgroundColor('sky',true))
+  assert.equal(backgroundColor('#F9EADB',false),'#f9eadb')
+  assert.equal(backgroundColor('#111122',true),'#111122')
+  assert.notEqual(backgroundColor('#111122',false),'#111122')
+  assert.notEqual(backgroundColor('#ffffff',true),'#ffffff')
 })

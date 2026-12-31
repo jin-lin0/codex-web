@@ -344,3 +344,126 @@ test('自主统筹结束后恢复普通对话，原生工具即使仍已注册�
   assert.equal(app.requests.length,3)
   assert.equal((await load()).members[1].stored,false)
 })
+
+test('手动依赖先验环、按顺序提供前置成果，资料和验收不作为任务落盘',async t=>{
+  const {app,api,base,load,add,run,change}=await teamSetup(t,{respond:e=>replyText(e,'可核对的证据'+e.n)})
+  const team=await add(await add(await load(),'研发'),'验证')
+  const [a,b]=team.members
+  const note=await api('notes',{...base,text:'审阅过的规范',version:''})
+  await assert.rejects(api('notes',{...base,text:'过期',version:''}),/变化/)
+  const items=[{id:b.id,text:'验证成果',revision:0,after:[a.id]},{id:a.id,text:'执行改动',revision:0,after:[b.id]}]
+  assert.equal((await run(team,[],{items})).status,400)
+  assert.equal(app.requests.length,0)
+  items[1].after=[]
+  const events=await Array.fromAsync(readEvents((await run(team,[],{items,memory:note.version})).body))
+  assert.deepEqual(events.filter(e=>e.type==='running').map(e=>e.id),[a.id,b.id])
+  assert.equal(events.at(-1).state,'done',JSON.stringify(events))
+  assert.match(app.requests[0].text,/审阅过的规范/)
+  assert.match(app.requests[1].text,/可核对的证据1/)
+  const next=await load()
+  const review={id:b.id,decision:'revise',note:'补充测试'}
+  await assert.rejects(change(next,'review',{...review,revision:0}),/变化/)
+  const after=await change(next,'review',{...review,revision:1})
+  assert.equal(after.members[1].review.note,'补充测试')
+  const dashboard=await api('tasks')
+  assert.equal(dashboard.recent.length,2)
+  assert.equal(dashboard.occupied,0)
+  assert.doesNotMatch(JSON.stringify(dashboard),/可核对的证据|审阅过的规范/)
+  await app.restart()
+  assert.equal((await (await client(app)).api('notes',base)).text,'')
+})
+
+test('跨配置只向明确核对过的连接派发，使用成员自己的模型和历史',async t=>{
+  const {app,load,add,dirs,run,api}=await teamSetup(t,{respond:e=>replyText(e,'完成核验')})
+  const team=await add(await add(await load(),'统筹'),'复核',{profileName:'ocean',model:'demo-model',effort:'medium'})
+  const m=team.members[1]
+  assert.equal(m.profile,'ocean')
+  const {connection}=await api('defaults',{profile:m.profile,projectId:dirs[0].id})
+  const links=[{profile:m.profile,version:m.version,route:connection.route}]
+  const items=[[m,'检查交付']]
+  assert.equal((await run(team,items,{links})).status,409)
+  assert.equal((await run(team,items,{links:[{...links[0],version:''}],share:true})).status,409)
+  assert.equal(app.requests.length,0)
+  const result=await Array.fromAsync(readEvents((await run(team,items,{links,share:true})).body))
+  assert.equal(result.at(-1).state,'done',JSON.stringify(result))
+  assert.equal((await api('openChat',{id:m.id,profile:m.profile})).messages.at(-1).text,'完成核验')
+  assert.equal((await load()).members[1].revision,1)
+})
+
+test('自主调度单并发下可传递消息、按前置任务出队、读取并验收成果',{timeout:45000},async t=>{
+  let lead=0,worker=0
+  const seen=[]
+  const {load,add,run,api}=await teamSetup(t,{respond:e=>{
+    seen.push(JSON.stringify(e.payload.input))
+    if (e.payload.tools.some(t=>t.name==='team_assign')) {
+      if (++lead===1) return toolAction(e,'team_assign',{member:'开发',task:'实现测试功能'})
+      if (lead===2) return toolAction(e,'team_assign',{member:'测试',task:'检查改动',after:['开发']})
+      if (lead===3) return toolAction(e,'team_wait',{})
+      if (lead===4) return toolAction(e,'team_review',{member:'测试',decision:'accept',note:'已核对'})
+      return replyText(e,'集成完成。\n【目标完成】')
+    }
+    if (++worker===1) return toolAction(e,'team_share',{member:'测试',text:'先检查边界数据'})
+    if (worker===3) return toolAction(e,'team_inbox',{})
+    return replyText(e,'成员结果'+worker+'\n【目标完成】')
+  }})
+  await api('taskSettings',{previous:10,maxTasks:1})
+  const team=await add(await add(await add(await load(),'统筹'),'开发'),'测试')
+  const response=await run(team,[[team.members[0],'协作验证']],autonomous(team))
+  const events=await Array.fromAsync(readEvents(response.body))
+  assert.equal(events.at(-1).state,'done',JSON.stringify(events))
+  assert.equal(worker,4)
+  assert.match(seen[6],/先检查边界数据/)
+  assert.equal((await load()).members[2].review.decision,'accept')
+})
+
+test('保护策略暂停时结束尚未启动的自主分工，等待中的统筹取得失败原因，不重发',{timeout:45000},async t=>{
+  let lead=0,failed=0,received=''
+  const {api,load,add,run}=await teamSetup(t,{
+    failure:({payload})=>{
+      if (payload.tools.some(t=>t.name==='team_assign')) return
+      failed++
+      return {status:400,error:{code:'invalid_request_error',message:'本站不支持上下文压缩'}}
+    },
+    respond:e=>{
+      if (++lead===1) return toolAction(e,'team_assign',{member:'甲',task:'检查路径'})
+      if (lead===2) return toolAction(e,'team_assign',{member:'乙',task:'验证数据'})
+      if (lead===3) return toolAction(e,'team_wait',{})
+      received=JSON.stringify(e.payload.input)
+      return replyText(e,'需要确认。\n【目标受阻】')
+    }
+  },'pirten')
+  await api('taskSettings',{previous:10,maxTasks:1})
+  const team=await add(await add(await add(await load(),'统筹'),'甲'),'乙')
+  const response=await run(team,[[team.members[0],'组织核验']],autonomous(team))
+  const events=await Array.fromAsync(readEvents(response.body))
+  assert.equal(failed,1)
+  assert.match(received,/未启动/)
+  assert.ok(events.some(e=>e.type==='finished' && e.state==='blocked'))
+  assert.equal((await load()).paused,true)
+  const data=await api('tasks')
+  assert.equal(data.active.length+data.queue.length,0)
+  assert.ok(data.recent.some(e=>e.unstarted && e.state==='blocked'))
+})
+
+test('任务中心显示排队原因，成员可优先启动，取消必须匹配本次运行',async t=>{
+  const {api,load,add,run,change}=await teamSetup(t)
+  await api('taskSettings',{previous:10,maxTasks:1})
+  let team=await load()
+  for (const name of ['统筹','甲','乙','丙']) team=await add(team,name)
+  const [lead,a,b,c]=team.members
+  const stream=await run(team,[[lead,'停止测试'],[a,'验证路径'],[b,'检查分组'],[c,'检查输出']])
+  const events=readEvents(stream.body)
+  assert.equal((await events.next()).value.type,'accepted')
+  assert.equal((await events.next()).value.id,lead.id)
+  const board=await api('tasks')
+  assert.equal(board.queue.length,3)
+  assert.equal(board.queue[0].activity,'等待执行名额')
+  const priority=board.queue.find(e=>e.id===b.id)
+  await change(await load(),'priority',{id:b.id,runId:priority.runId})
+  const {id,profile,runId}=board.queue.find(e=>e.id===c.id)
+  await assert.rejects(api('cancelQueued',{id,profile,runId:randomUUID()}))
+  await api('cancelQueued',{id,profile,runId})
+  const rest=await Array.fromAsync(events)
+  assert.deepEqual(rest.filter(e=>e.type==='running').map(e=>e.id),[b.id,a.id])
+  assert.ok((await api('tasks')).recent.some(row=>row.id===id && row.unstarted && row.state==='stopped'))
+})

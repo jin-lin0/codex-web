@@ -34,6 +34,27 @@
   --ok: #67c89c; --float: 0 8px 40px #0006; --shadow: 0 4px 16px #0002;
   --composerShadow:0 8px 36px #0002;
 }
+/* Tint the canvas and its related surfaces together. Keep the action colors
+   independent so the meaning of warnings and primary controls stays stable. */
+:root[data-tinted] {
+  --bg:var(--page-color);
+  --side:color-mix(in srgb,var(--bg) 95%,#384034);
+  --surface:color-mix(in srgb,var(--bg) 22%,white);
+  --subtle:color-mix(in srgb,var(--bg) 66%,white);
+  --hover:color-mix(in srgb,var(--bg) 91%,var(--ink));
+  --border:color-mix(in srgb,var(--bg) 82%,var(--ink));
+  --line:color-mix(in srgb,var(--bg) 90%,var(--ink));
+  --muted:#575c59;
+  --accentText:#a43b12;
+}
+:root[data-tinted][data-theme=dark] {
+  --side:color-mix(in srgb,var(--bg) 81%,black);
+  --surface:color-mix(in srgb,var(--bg) 95%,white);
+  --subtle:color-mix(in srgb,var(--bg) 98%,white);
+  --muted:#c1c4c1;
+  --accentText:#ffac84;
+}
+[data-tinted] .user .body { background:color-mix(in srgb,var(--bg) 91%,var(--ink)) }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--border) transparent }
 body, h1, h2, h3, h4, p { margin: 0 }
 body { background: var(--bg); color: var(--ink); font-size: 14px; -webkit-font-smoothing: antialiased; overflow: hidden }

@@ -152,7 +152,16 @@ export class FileChanges {
       const cwd=isAbsolute(item.cwd || '') ? item.cwd : this.project.path
       const command=String(item.command || '').replace(/^\/\S+\/(?:ba|z)?sh -\w*c '(.*)'$/s,'$1')
       const paths=candidates(command,cwd,this.project)
-      this.commands.set(item.id,{paths,before:sample(paths),at:Date.now()})
+      // A short command can finish before its start notification reaches us.
+      // Prefer the CLI's clock. For older clients give explicit output paths
+      // a bounded grace period, without counting recent inputs as writes.
+      const received=Date.now()
+      const at=Number.isSafeInteger(item.startedAtMs) ? Math.min(received,Math.max(this.at,item.startedAtMs)) : received
+      const outputs=new Set()
+      for (const match of command.slice(0,64000).matchAll(/>{1,2}\s*("[^"\n]+"|'[^'\n]+'|[^\s<>|;&'"()]+)/g)) {
+        for (const file of candidates(match[1],cwd,this.project)) if (paths.has(file)) outputs.add(file)
+      }
+      this.commands.set(item.id,{paths,before:sample(paths),at,outputs})
     } else {
       const command=this.commands.get(item.id)
       if (command) {
@@ -162,15 +171,15 @@ export class FileChanges {
     }
   }
 
-  queueComparison({paths,before,at}) {
+  queueComparison({paths,before,at,outputs}) {
     // Start the I/O at command completion, apply the observations in order.
     const after=sample(paths)
     this.pending=this.pending.then(async()=>{
-      this.afterCommand(paths,await before,await after,at)
+      this.afterCommand(paths,await before,await after,at,outputs)
     }).catch(()=>{this.partial=true})
   }
 
-  afterCommand(paths,old,now,at) {
+  afterCommand(paths,old,now,at,outputs) {
     for (const file of paths) {
       if (!old.has(file) || !now.has(file)) {
         old.delete(file)
@@ -181,7 +190,10 @@ export class FileChanges {
       // process. Prefer the pre-turn state for mounted files.
       if (this.before && !this.before.partial && projectPath(this.project.paths,file)) {
         old.set(file,this.before.files.get(file) || null)
-      } else if (now.get(file)?.born>=at-10 && now.get(file).modified>=at-10) old.set(file,null)
+      } else {
+        const start=Math.max(this.at,at-(outputs.has(file)?500:10))
+        if (now.get(file)?.born>=start && now.get(file).modified>=start) old.set(file,null)
+      }
     }
     compare(old,now,(...args)=>this.record('command',...args))
     if (this.before) for (const [file,state] of now) {

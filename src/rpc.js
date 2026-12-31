@@ -9,7 +9,7 @@ import { WebError, check, profileName, modelName, efforts, verbosity } from './v
 import { profileHome } from './credentials.js'
 import { fileTool, protectedNames, protectedHome } from './sensitive.js'
 import { browserTool } from './browser.js'
-import { teamTools } from './team-tools.js'
+import { teamTools, workerTools } from './team-tools.js'
 
 const execute = promisify(execFile)
 const cliUnavailable = '无法启动 Codex，请检查 codex-profile、Codex CLI 版本及所选配置。'
@@ -400,6 +400,7 @@ export class CodexRpc {
     if (project?.sensitiveTool) dynamicTools.push(fileTool)
     if (project?.browserTool) dynamicTools.push(browserTool)
     if (project?.teamTools) dynamicTools.push(...teamTools)
+    if (project?.workerTools) dynamicTools.push(...workerTools)
     const response = await this.call(threadId ? 'thread/resume' : 'thread/start', {
       ...(threadId ? {threadId, excludeTurns:true} : {ephemeral:!project}),
       ...(!threadId && dynamicTools.length ? {dynamicTools} : {}),

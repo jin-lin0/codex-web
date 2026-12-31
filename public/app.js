@@ -1,6 +1,6 @@
 import { $, icon, el } from './render.js'
 import { pref, saveOptions, applyOptions, startPreferences } from './storage.js'
-import { api } from './api.js'
+import { api,hasWorkspace } from './api.js'
 import { applyChatDefaults, beginTurn, nameOf, newChat, projectRef, runTurn, ticket } from './chat.js'
 import { setupSidebar, mobile, hideMobile } from './sidebar.js'
 import { setupMessages } from './messages.js'
@@ -12,7 +12,22 @@ import { setupChoices } from './choices.js'
 import { setupTemplates } from './templates.js'
 import { handoffDue, limits } from './rules.js'
 
+const {depth}=hasWorkspace ? await import('./preferences.js') : {depth:()=>0}
+
 const jobs = new Map()
+function pinned(profile) {
+  try {
+    const ids=JSON.parse(pref.get('pinned-'+profile))
+    if (Array.isArray(ids)) return ids.filter(id=>typeof id==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))
+  } catch {}
+  return []
+}
+function setPin(chat,value) {
+  const ids=pinned(chat.profile).filter(id=>id!==chat.id)
+  if (value) ids.unshift(chat.id)
+  pref.set('pinned-'+chat.profile,JSON.stringify(ids))
+  chat.pinned=value
+}
 const drafts = new Map()
 let current = newChat(), chats = [], profiles = [], toastTimer
 let listedProfile, listing, cursor, searching, selected
@@ -58,7 +73,9 @@ async function loadHistory(more = false) {
   $('moreHistory').hidden = true
   try {
     if (!profiles.includes(profile)) return
-    const result = await api('listChats',{profile,cursor:more ? cursor : undefined,query:query || undefined},controller.signal)
+    const pins=pinned(profile)
+    const result = await api('listChats',{profile,cursor:more ? cursor : undefined,query:query || undefined,
+      pinned:hasWorkspace && !more && !query && pins.length?pins.slice(0,100):undefined},controller.signal)
     if (controller.signal.aborted || profile !== current.profile) return
     const existing = new Map(chats.filter(c=>c.profile===profile).map(c=>[c.id,c]))
     if (!more && !query) {
@@ -67,10 +84,12 @@ async function loadHistory(more = false) {
         || drafts.has(c.id) || c.draftImages?.length || c.preparing || ids.has(c.id))
     }
     for (const item of result.items) {
+      item.pinned=pins.includes(item.id)
       const prior = existing.get(item.id)
       if (prior) {
         if (query) prior.match = query
         if (jobs.has(item.id)) continue
+        prior.pinned=item.pinned
         prior.stored = true
         prior.native = item.native
         if (!prior.project && item.project) prior.project=item.project
@@ -104,8 +123,11 @@ async function openChat(chat, { fromSidebar = false } = {}) {
   chat.loading = true
   renderHistory()
   try {
-    const data = await api('openChat',handle(chat))
+    const recent=depth()
+    const data = await api('openChat',{...handle(chat),recent:recent || undefined})
     if (selected !== chat) return
+    chat.depth=recent
+    chat.moreHistory=false
     if (jobs.has(chat.id)) return show(chat)
     const hasDraft = (current===chat ? composer.text : drafts.get(chat.id)) || chat.draftImages?.length || chat.preparing
     const draftMode = chat.mode
@@ -122,6 +144,27 @@ async function openChat(chat, { fromSidebar = false } = {}) {
     if (current===chat) renderSession()
     renderHistory()
   }
+}
+
+async function loadOlder(all) {
+  const c=current
+  if (c.loading || !c.moreHistory || jobs.has(c.id)) return
+  const scroll=$('scroll')
+  const recent=all?0:Math.min(10000,(c.depth || 1)+Math.max(1,depth()))
+  c.loading=$('earlier').disabled=true
+  try {
+    const data=await api('openChat',{...handle(c),recent:recent || undefined})
+    if (current!==c || jobs.has(c.id)) return
+    if (c.revision!==data.revision) return toast('历史已有更新，请重新打开对话。')
+    const bottom=scroll.scrollHeight-scroll.scrollTop
+    c.depth=recent
+    c.moreHistory=!!data.moreHistory
+    c.messages=data.messages
+    renderSession()
+    messages.render(c)
+    scroll.scrollTop=scroll.scrollHeight-bottom
+  } catch(e) {toast(e.message)}
+  finally { c.loading=$('earlier').disabled=false;renderSession() }
 }
 
 function confirmAction(title, description, fn, name, label) {
@@ -166,6 +209,7 @@ function historyChanged(action,items) {
     for (const chat of items) {
       drafts.delete(chat.id)
       saveOptions(chat,true)
+      setPin(chat,false)
     }
   } else if (affected(current) && composer.text) drafts.set(current.id,composer.text)
   if (affected(selected)) selected=null
@@ -197,11 +241,12 @@ function renderTitle() {
 }
 function renderHistory() {
   if (listedProfile !== current.profile) loadHistory()
-  const rows = chats.filter(c=>c.profile===current.profile).sort((a,b)=>b.updated-a.updated)
+  const rows = chats.filter(c=>c.profile===current.profile).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned) || b.updated-a.updated)
   sidebar.history(rows, current, jobs, drafts, projects.groups)
 }
 function renderSession() {
   const job = jobs.get(current.id)
+  $('earlier').hidden=!!job || !current.moreHistory
   const stats = current.stats
   const forceDue=handoffDue(current)
   $('title').disabled = !current.messages.length || !!job || !!current.loading
@@ -347,6 +392,7 @@ async function reconnect(profile, restore=false, target) {
     job.request.runId = item.runId
     job.watch = true
     job.teamKey=item.teamKey
+    job.teamHost=item.teamHost
     job.teamRole=item.teamRole
     if (item.teamRole==='lead') chat.leadTeam=item.teamKey
     jobs.set(chat.id,job)
@@ -472,6 +518,7 @@ async function send(retry = false) {
       ()=>current===chat && jobs.get(chat.id)===job && control('stop'),undefined,'停止全组')
   }
   if (job) return control('stop')
+  if (!retry && workspace.expand()) return
   if (chat.readOnly) return toast(chat.readOnly)
   if (chat.stale) return openChat(chat)
   if (!projects.has(chat.project) || (chat.mode==='workspace' && !chat.project)) return projects.open(chat)
@@ -507,6 +554,7 @@ async function send(retry = false) {
 }
 
 async function monitor(chat,turn) {
+  turn.recent=depth()
   await runTurn(chat, turn, (type,data) => {
     if (type === 'ready') save(chat)
     if (type === 'warning') toast(turn.warning)
@@ -567,6 +615,7 @@ const templates = setupTemplates(renderControls)
 const openSettings = setupSettings(toast, refresh, chooseProfile, policy => {
   if (policy && current.stats) {
     current.stats.force=policy.auto?policy.force:null
+    current.stats.contextDue=!!(policy.auto && policy.contextForce && current.stats.context>=policy.contextForce)
     renderSession()
   }
   return composer.reloadDefaults()
@@ -611,7 +660,7 @@ const messages = setupMessages(action => {
     },undefined,'重新执行')
   }
   return send(true)
-}, saveAsTemplate)
+}, saveAsTemplate, message=>workspace.fork(message))
 $('handoff').onclick = () => {
   current.handoff = !current.handoff
   renderSession()
@@ -654,8 +703,9 @@ $('projectCrumb').onclick=()=>projects.open(current)
 
 let teamRefresh, teamPanel
 const teamActions={
-  profile:()=>current.profile,chats:()=>chats,toast,confirm:confirmAction,
+  profile:()=>current.profile,profiles:()=>profiles,chats:()=>chats,toast,confirm:confirmAction,
   async openChat(profile,id) {
+    if (profile!==current.profile) create({profile,project:null})
     await reconnect(profile,false,id)
     if (current.profile!==profile) return
     let chat=chats.find(c=>c.profile===profile && c.id===id)
@@ -675,6 +725,7 @@ const teamActions={
   }
 }
 async function showTeam(group,lead) {
+  if (!hasWorkspace) return restart()
   // Static assets can be newer than a long-running server. Keep the rest of
   // chat available while its existing jobs still own the native writers.
   if (!teamPanel) {
@@ -692,7 +743,7 @@ $('teamShortcut').onclick=()=>{
   const job=jobs.get(current.id)
   const group=projects.groups.find(item=>item.key===(job?.teamKey || current.leadTeam))
   if (!group) return
-  if (job) return showTeam(group)
+  if (job) return showTeam(group,job.teamRole==='lead'?undefined:{memberId:current.id,host:job.teamHost})
   const chat=current, text=composer.text
   if (chat.draftImages?.length || chat.preparing) return toast('统筹目标仅支持文字。请先单独处理图片。')
   showTeam(group,{id:chat.id,text,submitted(){
@@ -701,7 +752,18 @@ $('teamShortcut').onclick=()=>{
   }})
 }
 
+const restart=()=>toast('已有任务结束后重启本机服务并刷新网页，即可使用新功能。')
+const workspace=hasWorkspace ? (await import('./workspace.js')).setupWorkspace({
+  chat:()=>current,composer,jobs,toast,confirm:confirmAction,projects,
+  openChat:teamActions.openChat,showTeam,templates,loadOlder,create,send
+}) : {expand:()=>false,fork:restart}
+if (!hasWorkspace) $('taskCenter').onclick=$('workMenu').onclick=restart
+Object.assign(teamActions,{notes:workspace.notes,git:workspace.git})
 const sidebar = setupSidebar({
+  pin(chat) {
+    setPin(chat,!chat.pinned)
+    renderHistory()
+  },
   create: () => create(), show:chat => openChat(chat, { fromSidebar: true }), search,
   addProject:()=>projects.open(null),
   editProject:item=>projects.open(null,item),

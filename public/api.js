@@ -1,3 +1,6 @@
+// An already running server can serve newer files while its jobs finish.
+export const hasWorkspace=globalThis.document?.querySelector?.('meta[name=desk-workspace]')?.content==='1'
+
 const disconnected = '本地服务已断开，请检查服务是否运行。'
 
 export async function api(action, body = {}, signal) {

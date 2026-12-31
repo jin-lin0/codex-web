@@ -4,12 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
   <meta name="desk-token" content="__DESK_TOKEN__">
+  <meta name="desk-workspace" content="__DESK_WORKSPACE__">
   <meta name="color-scheme" content="light dark">
   <title>Codex Web</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/detail.css">
   <link rel="stylesheet" href="/teams.css">
+  <link rel="stylesheet" href="/workspace.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -18,7 +20,8 @@
     <aside id="sidebar" aria-label="对话历史">
       <div class="brand"><img src="/icon.svg" alt="">Codex Web<button class="icon-btn" id="collapse" aria-label="收起侧栏" title="收起侧栏" data-icon="panel"></button></div>
       <div class="quick">
-        <button id="newChat" class="primary" title="新建对话"><i data-icon="compose"></i>新建对话</button>
+        <div class="quick-start"><button id="newChat" class="primary" title="新建对话"><i data-icon="compose"></i>新建对话</button>
+          <button id="taskCenter" class="outline" aria-haspopup="dialog"><i data-icon="list"></i>任务<b hidden></b></button></div>
         <label class="search"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索对话或项目" aria-label="搜索对话、项目或配置"><kbd id="shortcut">⌘ K</kbd></label>
       </div>
       <section class="history">
@@ -53,6 +56,7 @@
           <button class="title" id="title" type="button" disabled>新对话</button>
           <span id="mobileBrand">Codex Web</span>
         </div>
+        <button id="workMenu" class="icon-btn" data-icon="more" aria-label="对话与项目工具" title="对话与项目工具" aria-haspopup="dialog"></button>
         <button id="showFiles" title="会话文件变更" aria-label="会话文件变更" aria-haspopup="dialog" aria-controls="changesDialog" hidden><i data-icon="fileCode"></i><span>文件变更</span><b></b></button>
         <div class="account-control">
           <button type="button" id="picker" aria-expanded="false" aria-controls="choices" aria-haspopup="true" class="control" title="切换 CLI 配置"></button>
@@ -72,7 +76,7 @@
       </header>
       <div id="notice" hidden role="alert"></div>
       <section id="conversation" class="empty">
-        <div class="scroll" id="scroll"><div id="messages" class="measure"></div></div>
+        <div class="scroll" id="scroll"><button class="text-btn" id="earlier" hidden>加载更早的消息</button><div id="messages" class="measure"></div></div>
         <div id="entry" class="measure">
           <button id="latest" class="icon-btn" aria-label="滚动到底部" data-icon="down" hidden></button>
           <div id="home">
@@ -178,11 +182,21 @@
     </main>
   </div>
 
+  <dialog id="workDialog" class="desk-modal" aria-labelledby="workTitle">
+    <header class="dialog-title"><h2 id="workTitle"></h2><button class="icon-btn close" aria-label="关闭" data-icon="x"></button></header>
+    <div id="workBody" class="dialog-body"></div>
+  </dialog>
+  <dialog id="reviewResult" class="desk-modal" aria-labelledby="reviewTitle">
+    <header class="dialog-title"><h2 id="reviewTitle">验收成果</h2><button class="icon-btn close" aria-label="关闭" data-icon="x"></button></header>
+    <div class="dialog-body"><p id="reviewEvidence"></p><pre id="resultText"></pre><textarea id="reviewNote" rows="2" maxlength="800" placeholder="返工时说明具体问题" aria-label="验收意见"></textarea></div>
+    <footer><button id="reviseResult" class="outline">退回并起草任务</button><button id="acceptResult" class="primary">通过验收</button></footer>
+  </dialog>
   <dialog id="teamDialog" aria-labelledby="teamTitle">
     <header class="team-header">
       <h2 id="teamTitle"><i data-icon="team"></i>团队协作</h2>
       <span id="teamScope"></span>
       <button id="teamCapacity" aria-expanded="false" aria-controls="teamHint"><span id="teamCounts">读取中</span><i data-icon="chevron"></i></button>
+      <button id="teamNotes" class="icon-btn" data-icon="fileCode" title="项目资料" aria-label="项目资料"></button>
       <button class="icon-btn" id="teamRefresh" title="刷新团队" aria-label="刷新团队" data-icon="refresh"></button>
       <button class="icon-btn close" data-icon="x" aria-label="关闭"></button>
     </header>
@@ -224,11 +238,14 @@
           <details id="teamRole"><summary><i data-icon="folder"></i><span id="teamRoot"></span><i data-icon="chevron"></i></summary>
             <p id="teamBrief"></p><p id="teamPaths"></p>
           </details>
+          <p class="error" id="memberWarning" hidden></p>
+          <div class="team-inline" id="acceptRow" hidden><span class="team-note" id="acceptState"></span><button id="reviewMember" class="link-btn">验收成果</button><button id="saveEvidence" class="link-btn">整理到资料</button></div>
           <div id="teamActivity" hidden>
             <strong id="teamStatus"></strong>
             <p id="teamAssignment"></p>
             <div class="team-inline">
               <button id="teamPauseLead" class="outline" hidden>暂停调度</button>
+              <button id="teamPriority" class="outline" hidden>优先派发</button>
               <button id="teamStop" class="text-btn" hidden>停止</button>
               <button id="teamAlternative" class="outline" hidden></button>
             </div>
@@ -284,11 +301,13 @@
       <p id="teamPermission"></p>
       <div id="teamAutoReview" hidden></div>
       <label class="team-check"><input type="checkbox" id="teamAll">全部选择<span class="team-note" id="teamSelectNote">未勾选的任务会保留为草稿</span></label>
+      <label class="team-check" id="noteConsent" hidden><input type="checkbox" id="includeNote">附上项目资料</label>
       <div id="teamReviewList"></div>
+      <label class="team-check" id="shareConsent" hidden><input type="checkbox" id="teamShare"><span></span></label>
       <p id="teamConflict" hidden>有共享目录，请避免并发修改同一文件。</p>
       <p class="team-note" id="teamReviewNote"></p>
     </section>
-    <footer><button class="text-btn" id="teamBack">返回编辑</button><button class="primary" id="teamSend">确认派发</button></footer>
+    <footer><span id="sendIssue" role="status"></span><button class="text-btn" id="teamBack">返回编辑</button><button class="primary" id="teamSend">确认派发</button></footer>
   </dialog>
   <dialog id="teamEditor" aria-labelledby="teamEditTitle">
     <header class="dialog-title"><h2 id="teamEditTitle">添加成员</h2><button class="icon-btn close" data-icon="x" aria-label="关闭"></button></header>
@@ -298,6 +317,15 @@
       <label>挂载范围<select id="memberRoot"></select></label>
       <p class="team-note">共享目录中的改动对其他成员可见。</p>
       <label id="memberAttachRow">长期对话<select id="memberAttach"></select></label>
+      <details id="memberAdvanced"><summary>配置、模型和独立工作树</summary>
+        <div class="member-options">
+          <label>CLI 配置<select id="memberProfile"></select></label>
+          <label>模型<input id="memberModel" maxlength="120" autocomplete="off" placeholder="跟随配置"></label>
+          <label>推理强度<select id="memberEffort"></select></label>
+          <label id="treeRow">独立工作树<select id="memberTree"></select></label>
+        </div>
+        <button type="button" id="treeManager" class="link-btn">管理 Git 工作树</button>
+      </details>
       <label class="team-check"><input type="checkbox" id="memberLead">设为统筹</label>
       <p class="error" role="alert" id="memberError" hidden></p>
       <div class="row"><button type="button" class="text-btn" id="memberRemove" hidden>移出团队</button><button type="button" class="text-btn" id="memberCancel">取消</button><button class="primary" id="memberSave">保存成员</button></div>
@@ -458,8 +486,11 @@
             <div class="thresholds" id="thresholds" hidden>
               <label title="提醒模型在当前步骤结束后整理进度">交接提醒<input type="number" name="prepare" min="1" max="9999" required></label>
               <label title="目标模式等前台工具和审批结束后交接，已识别的常驻预览服务不会阻塞。普通对话在下次发送时交接。">强制交接<input type="number" name="force" min="2" max="10000" required></label>
+              <label>上下文提醒 %<input type="number" name="contextWarn" min="0" max="100" required title="0 表示关闭"></label>
+              <label>上下文交接 %<input type="number" name="contextForce" min="0" max="100" required title="0 表示关闭"></label>
             </div>
-
+            <label class="switch-row">优先处理可执行工作，减少空等<input type="checkbox" role="switch" name="avoidIdle"></label>
+            <label class="option-row">无进展提醒（分钟，0 关闭）<input type="number" name="stallMinutes" min="0" max="1440" required></label>
             <label class="switch-row">关闭网页后继续执行<input type="checkbox" role="switch" name="background"></label>
             <label class="switch-row">仅从 CLI 获取模型列表<input type="checkbox" role="switch" name="cliModels"></label>
           </fieldset>
@@ -489,6 +520,8 @@
             <legend>团队协作</legend>
             <label class="option-row">团队派发上限<input type="number" name="teamLimit" min="0" required aria-describedby="teamLimitHint"></label>
             <p class="muted" id="teamLimitHint">本配置的所有项目共用，0 表示跟随本机。派发时扣除该配置正在运行的对话，手动发起普通对话仍按本机上限。</p>
+            <label class="option-row">为手动对话预留名额<input type="number" name="teamReserve" min="0" max="100" required></label>
+            <label class="switch-row">遇到限流或本机繁忙时降低并发<input type="checkbox" role="switch" name="adaptive"></label>
             <label class="switch-row">团队保护<input type="checkbox" role="switch" name="teamGuard"></label>
             <p class="muted">检查重复任务和常见凭证，派发的任务关闭子代理、使用本地交接摘要。失败后暂停该配置的团队队列。</p>
           </fieldset>
@@ -639,6 +672,24 @@
     </section>
     <section id="displayPanel" class="settings-panel" role="tabpanel" aria-labelledby="openDisplay" hidden>
       <form id="displayForm" class="dialog-body settings-scroll">
+        <div class="row-group" id="appearanceOptions">
+          <div class="option-row"><span id="themeLabel"><i data-icon="sun"></i>外观模式</span>
+            <div class="segments" role="radiogroup" aria-labelledby="themeLabel">
+              <label><input type="radio" name="themeChoice" value="system"><span>系统</span></label>
+              <label><input type="radio" name="themeChoice" value="light"><span>浅色</span></label>
+              <label><input type="radio" name="themeChoice" value="dark"><span>深色</span></label>
+            </div>
+          </div>
+          <div class="field-head"><h3 id="colorLabel">背景颜色</h3>
+            <button class="link-btn" type="button" id="resetColor">恢复原色</button>
+          </div>
+          <div id="backgrounds" role="radiogroup" aria-labelledby="colorLabel"></div>
+          <div id="customBackground" hidden>
+            <input id="colorPicker" type="color" aria-label="选取背景颜色" value="#efede9">
+            <input id="colorHex" type="text" aria-label="背景色十六进制值" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#efede9" aria-describedby="colorHint">
+            <small id="colorHint" class="muted" role="status"></small>
+          </div>
+        </div>
         <div class="row-group" id="startOptions">
           <div class="field-head"><h3>新建和重新打开对话</h3></div>
           <div class="option-row">
@@ -650,31 +701,12 @@
             <span><i data-icon="target"></i>默认开启目标</span>
             <input type="checkbox" id="defaultGoal" role="switch" aria-describedby="defaultGoalHint">
           </label>
-          <p class="muted" id="defaultGoalHint">新建或从侧栏打开对话时，为下一条工具模式消息预选目标。发送前可关闭。</p>
           <div class="option-row" id="defaultLimitRow" hidden>
             <span><i data-icon="refresh"></i><label for="defaultGoalLimit">最多自动续做</label></span>
             <div class="start-limit"><input type="number" id="defaultGoalLimit" value="100" min="1" max="100" required disabled aria-describedby="defaultLimitError">次</div>
           </div>
+          <p class="muted" id="defaultGoalHint">工具对话默认使用目标模式，发送前可关闭。</p>
           <p id="defaultLimitError" class="error" role="alert" hidden>请输入 1 到 100 之间的整数。</p>
-        </div>
-        <div class="row-group" id="taskOptions">
-          <div class="option-row">
-            <span><i data-icon="terminal"></i><label for="maxTasks">同时运行的任务上限</label></span>
-            <div class="start-limit"><input type="number" id="maxTasks" min="1" required disabled aria-describedby="taskHint">个</div>
-          </div>
-          <p class="muted" id="taskHint">所有配置、项目和设备共用，包含普通对话和团队任务。调低上限不会中断已开始的任务。</p>
-          <p id="taskError" class="error" role="alert" hidden></p>
-        </div>
-        <div class="row-group">
-          <div class="option-row"><span id="themeLabel"><i data-icon="sun"></i>外观</span>
-            <div class="segments" role="radiogroup" aria-labelledby="themeLabel">
-              <label><input type="radio" name="themeChoice" value="system"><span>系统</span></label>
-              <label><input type="radio" name="themeChoice" value="light"><span>浅色</span></label>
-              <label><input type="radio" name="themeChoice" value="dark"><span>深色</span></label>
-            </div>
-          </div>
-        </div>
-        <div class="row-group">
           <div class="option-row"><span id="scopeLabel"><i data-icon="cube"></i>输入框模型设置</span>
             <div class="segments" role="radiogroup" aria-labelledby="scopeLabel">
               <label><input type="radio" name="modelScope" value="chat"><span>仅当前</span></label>
@@ -705,6 +737,23 @@
               <label><input type="radio" name="viewHandoff" value="closed"><span>折叠</span></label>
             </div>
           </div>
+        </div>
+        <div class="row-group" id="taskOptions">
+          <div class="field-head"><h3>任务和历史</h3></div>
+          <div class="option-row">
+            <span><i data-icon="terminal"></i><label for="maxTasks">同时运行的任务上限</label></span>
+            <div class="start-limit"><input type="number" id="maxTasks" min="1" required disabled aria-describedby="taskHint">个</div>
+          </div>
+          <p class="muted" id="taskHint">所有配置、项目和设备共用上限。调低上限不会中断已有任务。</p>
+          <label class="option-row"><span><i data-icon="alert"></i>审批、异常和完成通知</span><input type="checkbox" role="switch" id="notifyTasks"></label>
+          <p class="muted">接收通知时需保持页面打开。</p>
+          <label class="option-row"><span><i data-icon="clock"></i>首次读取历史段数</span><input type="number" min="0" max="100" required id="historyDepth"></label>
+          <p class="muted">设为 0 时一次读取全部历史。</p>
+          <p id="taskError" class="error" role="alert" hidden></p>
+        </div>
+        <div class="row-group" id="transferOptions">
+          <div class="desk-line"><button class="link-btn" type="button" id="exportPrefs">导出偏好</button><button class="link-btn" type="button" id="importPrefs">导入偏好</button><input type="file" accept=".json" hidden id="prefFile"></div>
+          <p class="muted">仅导出外观、记录展开方式、模型设置范围和历史段数。</p>
         </div>
       </form>
       <footer>

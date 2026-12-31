@@ -268,6 +268,7 @@ export function setupTemplates(onChange) {
       $('moreTemplates').onclick=()=>{ expanded=!expanded; draw() }
       draw()
     },
+    commands(chat) {return items[templateGroup(chat)]},
     choices(chat,insert) {
       const results=items[templateGroup(chat)].map(item=>templateButton(item,insert))
       $('templateChoices').replaceChildren(...results)

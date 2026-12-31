@@ -83,7 +83,7 @@ function receive(chat, job, data) {
   switch (data.type) {
     case 'snapshot': {
       const {prompt,prior,steers,queue,mode,model,effort,revision,route,project} = data
-      Object.assign(chat,{mode,model,effort,revision,route,project})
+      Object.assign(chat,{mode,model,effort,revision,route,project,depth:data.recent,moreHistory:!!data.moreHistory})
       job.since = data.updated || job.since
       job.request.prompt = prompt
       job.answer = {role:'assistant',text:'',stopped:true}
@@ -165,7 +165,7 @@ export async function runTurn(chat, job, changed, request = api) {
   try {
     for (let attempt=0;;attempt++) {
       try {
-        const stream = await request(watch?'watch':'ask',watch?ticket(job):job.request,job.controller.signal)
+        const stream = await request(watch?'watch':'ask',watch?{...ticket(job),...(job.recent && {recent:job.recent})}:job.request,job.controller.signal)
         for await (const data of readEvents(stream)) {
           if (receive(chat,job,data)) return
           changed(data.type,data)

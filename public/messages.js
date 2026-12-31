@@ -3,10 +3,11 @@ import { ticket } from './chat.js'
 import { api } from './api.js'
 import { workLog } from './activity.js'
 
-function savedMessage(item, chat, retry, expanded, previousRows) {
+function savedMessage(item, chat, retry, log) {
   const node = messageNode(item, chat.profile, retry)
   if (item.steps?.length) {
-    workLog(node, item, chat, false, expanded, previousRows)()
+    if (log) node.querySelector('.body').before(log)
+    else workLog(node,item,chat)()
     if (item.error || item.stopped) {
       node.querySelector('.actions').before(el('p', 'muted', '已执行的操作不会自动撤销。重试会重新提交整个任务，请先检查文件改动。'))
     }
@@ -157,10 +158,10 @@ function streamingMessage(chat, job) {
     }
   }
   update()
-  return { node, update }
+  return { node, update, steps }
 }
 
-export function setupMessages(retry, saveAsTemplate) {
+export function setupMessages(retry, saveAsTemplate, fork) {
   const scroll = $('scroll')
   const list = $('messages')
   let follow = true, stream, frame, ticker
@@ -209,7 +210,8 @@ export function setupMessages(retry, saveAsTemplate) {
         const last = message === chat.messages.at(-1)
         const node=savedMessage(message, chat, last ? retry : null)
         if (message.role==='user' && message.text && !message.goalStep) {
-          node.querySelector('.actions').append(button('list','存为模板',()=>saveAsTemplate(message.text)))
+          node.querySelector('.actions').append(button('list','存为模板',()=>saveAsTemplate(message.text)),
+            button('compare','在新对话编辑并分支',()=>fork(message)))
         }
         list.append(node)
       }
@@ -230,12 +232,15 @@ export function setupMessages(retry, saveAsTemplate) {
       timeTask(null)
       cancelAnimationFrame(frame)
       frame = null
-      const expanded = stream?.node.querySelector('.work-log')?.open
-      const previousRows=new Map()
-      for (const row of stream?.node.querySelectorAll('.work-log li') || []) {
-        previousRows.set(Number(row.dataset.index),row.querySelector('details')?.open)
+      if (stream) {
+        const log=stream.steps(false)
+        const list=log?.querySelector('ol')
+        const scrollTop=list?.scrollTop
+        const focused=log?.contains(document.activeElement) && document.activeElement
+        stream.node.replaceWith(savedMessage(answer,chat,retry,log))
+        if (list) list.scrollTop=scrollTop
+        if (focused) focused.focus({preventScroll:true})
       }
-      stream?.node.replaceWith(savedMessage(answer, chat, retry, expanded, previousRows))
       stream = null
       waiting(false)
       if (follow) toBottom()

@@ -165,7 +165,11 @@ test('模型多次调用分别统计、交接摘要保留旧线程及首问前�
   assert.doesNotMatch(JSON.stringify(payloads.at(-1).input),/function_call_output/)
   await app.restart()
   const reopened=await client(app)
+  const recent=await reopened.api('openChat',{...key,recent:1})
+  assert.equal(recent.moreHistory,true)
+  assert.equal(recent.messages.length,2)
   const chat=await reopened.api('openChat',key)
+  assert.deepEqual(recent.messages.map(m=>m.text),chat.messages.slice(-2).map(m=>m.text))
   assert.equal(chat.messages.filter(m=>m.handoff).length,1)
   assert.equal(chat.messages.length,4)
   assert.equal((await reopened.api('listChats',{profile:body.profile})).items.length,1)
@@ -322,7 +326,7 @@ test('CLI 在工具执行后远程压缩被拒，目标带着摘要交接，保�
   await writeFile(file,'model_auto_compact_token_limit = 200000\n'+config)
   const {profile}=key
   const {version,policy}=await api('policy',{profile})
-  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  await api('policy',{profile,version,policy:{...policy,auto:true,contextWarn:0,contextForce:0}})
   const {events,done}=await send('核对压缩前的工作',{goalLimit:1})
   const next=events.filter(e=>e.type==='next')
   assert.equal(next.length,1)
@@ -748,4 +752,27 @@ test('CLI 的 MCP 服务可以独立于插件禁用，兼容旧版合并选项',
   await api('policy',{profile,version:saved.version,policy:{...saved.policy,disableApps:true,disableMcp:false}})
   await send('use CLI MCP',{profile,mode:'ask',handoff:true})
   assert.ok((await stat(marker)).isFile())
+})
+
+test('上下文先于调用次数到达阈值，下一次发送时交接，可只读最近一段',async t=>{
+  const {send,api,key}=await setup(t,{respond:e=>{
+    const send=(type,data)=>{
+      if (type==='response.completed') data.response.usage={input_tokens:90000,output_tokens:50,total_tokens:90050}
+      e.send(type,data)
+    }
+    return replyText({...e,send},'已核验')
+  }})
+  const profile=key.profile
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true,contextWarn:1,contextForce:2}})
+  const first=await send('第一次核验')
+  assert.ok(first.done.stats.context>=2)
+  assert.equal(first.done.stats.contextDue,true)
+  assert.ok(handoffDue({stats:first.done.stats,mode:'ask'}))
+  const second=await send('第二次核验')
+  assert.equal(second.done.stats.segment,2)
+  const recent=await api('openChat',{...key,recent:1})
+  assert.equal(recent.moreHistory,true)
+  assert.equal(recent.messages[0].text,'第二次核验')
+  assert.equal((await api('openChat',key)).messages.length,4)
 })

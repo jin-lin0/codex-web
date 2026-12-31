@@ -135,30 +135,97 @@ fieldset:disabled { opacity: .7 }
 .streaming:not([hidden]) ~ .progress { margin-top: 12px }
 
 /* Project activity */
-.work-log { margin:10px 0 16px; background:var(--surface); color:var(--text); border:1px solid var(--line); border-radius:14px; overflow:hidden; font-size:13px }
-.work-log > summary, .step-head, .file-row { display: flex; align-items: center; gap: 9px }
-.work-log > summary { font-size:13px; line-height:1.6; min-height:42px; padding:10px 14px; list-style:none; color:var(--text); background:var(--subtle); font-variant-numeric:tabular-nums }
-.work-log > summary::-webkit-details-marker { display: none }
-.work-log > summary:hover { background: var(--hover) }
-.work-log > summary:focus-visible { outline-offset: -2px }
-.work-log svg { width: 16px; height: 16px; color: var(--muted) }
-.work-log > summary svg:last-child { margin-left: auto }
-.work-log[open] > summary svg:last-child { transform: rotate(180deg) }
-.work-log > summary > svg:first-child { color:var(--accentText) }
-.work-log ol { list-style:none; margin:0; padding:0 15px; max-height:min(38dvh,360px); overflow:auto; overscroll-behavior:contain }
-.work-log li { padding:11px 0 }
-.work-log li + li { border-top:1px solid var(--line) }
-.step-head { flex-wrap: wrap; gap: 4px 9px; line-height: 1.6 }
-.step-head b { font-weight: 500; color: var(--ink); margin-right: auto }
-.duration, .state, .exit, .file-row { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
-.state.completed, .added { color: #23744f }
-[data-theme="dark"] :is(.state.completed,.added) { color: var(--ok) }
-.state.failed, .removed, .exit { color: var(--bad) }
-.state.inProgress, .state.declined { color: var(--accentText) }
-.state.inProgress::before { content: ''; display: inline-block; width: 6px; height: 6px; background: currentColor; border-radius: 50%; margin-right: 5px; vertical-align: 2px; animation: blink .9s ease-in-out infinite alternate }
-.file-row { margin: 5px 0 0 25px; align-items: baseline; line-height: 1.6 }
-.file-row span { flex: none }
-.file-row bdi { font-family: var(--code); color: var(--text); margin-right: auto; white-space: pre-wrap }
+/* Execution timeline */
+.work-log { position:relative; container:log / inline-size; margin:10px 0 18px; border-radius:15px; background:var(--surface); color:var(--text); box-shadow:inset 0 0 0 1px var(--border); overflow:hidden; font-size:13px; font-variant-numeric:tabular-nums }
+.work-log > summary { min-height:46px; padding:10px 16px; display:flex; align-items:center; gap:10px; cursor:pointer; list-style:none; line-height:1.55 }
+.work-log > summary::-webkit-details-marker { display:none }
+.work-log > summary:hover { background:color-mix(in srgb,var(--hover) 58%,transparent) }
+.work-log > summary:focus-visible,.step-head:focus-visible { outline-offset:-2px }
+.work-log > summary strong { font-weight:600; color:var(--ink); flex:none }
+.work-log svg { width:16px; height:16px; color:var(--muted) }
+.work-log > summary > svg:first-child { color:var(--text) }
+.work-log > summary svg:last-child { margin-left:auto }
+.work-log[open] > summary svg:last-child { transform:rotate(180deg) }
+.log-counts { font-size:12px; color:var(--muted) }
+.work-log.has-issues:not([open]) .log-counts { color:var(--bad) }
+.log-filters { display:flex; gap:4px; align-items:center; margin:0 16px 6px; flex-wrap:wrap }
+.log-filters button { color:var(--muted); font-size:12px; padding:5px 10px; border-radius:7px; min-height:28px }
+.log-filters .log-latest { margin-left:auto; color:var(--accentText); gap:3px; padding-inline:4px }
+.log-latest .icon { width:13px; color:inherit }
+.work-log ol:focus-visible { outline:2px solid var(--accentLine); outline-offset:-2px }
+.log-filters button[aria-pressed=true] { color:var(--ink); background:var(--hover); font-weight:550 }
+.log-filters button[data-kind=issue] { color:var(--bad) }
+.log-filters button[data-kind=issue][aria-pressed=true] { background:color-mix(in srgb,var(--bad) 10%,var(--surface)) }
+.work-log > .text-btn { width:100%; color:var(--accentText); font-size:12px }
+.work-log ol { list-style:none; margin:0 1px 1px; padding:4px 8px 8px; max-height:min(42dvh,410px); overflow:auto; overscroll-behavior:contain; border-top:1px solid var(--line) }
+.work-log ol:not(:has(> li:nth-child(7))):has(.tool-detail[open]) { max-height:min(55dvh,520px) }
+.log-step { position:relative; min-width:0 }
+.log-step:not(:last-child)::before { content:""; position:absolute; left:19px; top:31px; bottom:-10px; border-left:1px solid var(--border); pointer-events:none }
+.step-head { display:flex; align-items:center; min-height:41px; gap:10px; padding:6px 9px; line-height:1.55; border-radius:9px; position:relative }
+summary.step-head:hover,.tool-detail[open] > .step-head { background:var(--subtle) }
+.step-glyph { display:grid; place-items:center; width:21px; height:21px; flex:none }
+.step-description,.step-meta,.state,.file-row { display:flex; align-items:center; gap:8px; min-width:0 }
+.step-description { flex:1; overflow:hidden }
+.step-description b { color:var(--text); font-weight:500 }
+.tool-detail[open] .step-description bdi { overflow-wrap:anywhere; white-space:normal; overflow:visible }
+.step-description:has(bdi) b { flex:none }
+.step-description bdi,.file-row bdi { font:12.5px/1.6 var(--code); color:var(--ink); min-width:0 }
+.step-description bdi { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.step-meta,.file-row { color:var(--muted); font-size:12px }
+.step-meta { gap:12px; justify-content:flex-end }
+.step-meta > span:not(.state) { white-space:nowrap }
+.state { gap:6px }
+.state.completed svg,.added { color:var(--ok) }
+.state.completed svg { width:14px; height:14px; stroke-width:2.1 }
+.removed,.state.failed,.is-failed .step-glyph svg { color:var(--bad) }
+.is-failed .step-head { background:color-mix(in srgb,var(--bad) 6%,var(--surface)) }
+.is-failed summary.step-head:hover { background:color-mix(in srgb,var(--bad) 10%,var(--surface)) }
+.state.inProgress,.state.declined,.state.unknown,.is-inProgress .step-glyph svg { color:var(--accentText) }
+.state.inProgress::before { content:''; width:6px; height:6px; background:currentColor; border-radius:50%; animation:blink .9s ease-in-out infinite alternate }
+.exit { white-space:nowrap; padding:1px 6px; font-size:11px; border-radius:5px; background:color-mix(in srgb,var(--bad) 9%,transparent) }
+.file-row { margin:0 12px 5px 40px; align-items:baseline; line-height:1.6 }
+.file-row span { flex:none }
+.file-row bdi { margin-right:auto; white-space:pre-wrap; overflow-wrap:anywhere }
+.log-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.work-log .tool-content { margin:0 8px 10px 39px; min-width:0 }
+@container log (min-width:530px) {
+  .work-log[open]:has(.compact:not([hidden])) > summary { padding-right:128px }
+  .work-log[open]:has(.compact:not([hidden])) > summary svg:last-child { position:absolute; right:16px }
+  .log-filters.compact { position:absolute; top:9px; right:42px; margin:0; gap:2px }
+}
+.log-block { border-radius:10px; border:1px solid var(--line); overflow:hidden; margin:3px 0 8px; background:var(--subtle) }
+.log-block .detail-toolbar { padding:5px 8px 5px 13px; border-bottom:1px solid var(--line) }
+.message .log-block pre.detail-text { padding:9px 13px; margin:0; background:transparent; border-radius:0; line-height:1.7 }
+.message .log-block pre.detail-text:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+.message .log-block pre.log-diff { background:var(--surface) }
+.log-diff span { display:block; padding-inline:13px; margin-inline:-13px }
+.log-diff span:last-child:empty { display:none }
+.log-diff .plus { color:var(--ok); background:color-mix(in srgb,var(--ok) 10%,transparent) }
+.log-diff .minus { color:var(--bad); background:color-mix(in srgb,var(--bad) 8%,transparent) }
+.log-diff .range { color:var(--muted); background:var(--subtle) }
+@media (max-width:600px) {
+  .work-log > summary { display:grid; grid-template-columns:auto 1fr auto; column-gap:8px; row-gap:2px }
+  .log-counts { grid-column:2/4; overflow-wrap:anywhere }
+  .work-log > summary svg:last-child { grid-area:1/3 }
+  .work-log ol { padding-inline:4px; max-height:48dvh }
+  .work-log .tool-content { margin-inline:5px }
+  .work-log .log-step:has(.tool-detail[open])::before { display:none }
+  .log-filters { margin-inline:9px; gap:1px }
+  .log-filters button { min-height:32px; padding-inline:6px }
+  .step-head { padding-inline:6px; gap:6px; min-height:44px }
+  .step-description { gap:6px }
+  .step-meta { gap:6px; font-size:11px }
+  .step-description:has(bdi) + .step-meta .duration { display:none }
+  .log-step:not(:last-child)::before { left:16px; bottom:-12px; top:34px }
+  .file-row { margin-left:33px }
+  .log-step:is(.is-failed,.is-unknown,.is-declined) .step-head { display:grid; grid-template-columns:21px minmax(0,1fr) auto; gap:2px 6px }
+  .log-step:is(.is-failed,.is-unknown,.is-declined) .step-meta { grid-row:2; grid-column:2/4; justify-content:flex-start; flex-wrap:wrap }
+  .log-step:is(.is-failed,.is-unknown,.is-declined) .state { flex-wrap:wrap }
+  .log-step:is(.is-failed,.is-unknown,.is-declined) .step-head > svg { grid-area:1/3 }
+}
+@media (prefers-reduced-motion:reduce) {
+  .state.inProgress::before { animation:none }
+}
 @media (max-width: 1000px) {
   :root { --rail: 232px }
   .measure { width: calc(100% - 44px) }
@@ -188,7 +255,6 @@ fieldset:disabled { opacity: .7 }
 }
 @media (max-width: 590px) {
   .work-log > summary { padding: 10px }
-  .work-log ol { padding: 0 10px }
   .file-row { margin-left: 0; gap: 6px }
   .control, #project { padding: 0 7px; font-size: 12px; gap: 5px }
   .toolbar { gap:3px }
@@ -1053,4 +1119,39 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
   #conversation:not(.empty) #modelContext svg:last-child.icon, #conversation:not(.empty) #modelContext i:last-child svg { width:12px; height:12px }
   #conversation:not(.empty) #sessionBar { margin-inline:6px; margin-bottom:5px }
   #conversation:not(.empty) #handoff { font-size:12px }
+}
+
+/* Appearance and reading preferences */
+#displayForm { gap:18px }
+#displayForm .option-row { min-height:40px }
+#displayForm #appearanceOptions { gap:12px }
+#displayForm #resetColor:disabled { opacity:0; pointer-events:none }
+#backgrounds { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px }
+#backgrounds label { position:relative; cursor:pointer; display:grid; gap:6px; justify-items:center; font-size:12px; color:var(--muted) }
+#settings #backgrounds input { position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0; opacity:0; cursor:pointer }
+.color-sample { width:100%; height:44px; border-radius:9px; display:grid; place-items:center; background:var(--sample); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 14%,transparent) }
+#backgrounds input[value=custom] + .color-sample { background:linear-gradient(125deg,#f1caca,#f6e0b6,#c5e9d6,#bbd9fe,#e2caf5) }
+#backgrounds input:checked + .color-sample { background:var(--sample); box-shadow:0 0 0 2px var(--accent); color:var(--accentText) }
+#backgrounds input:checked ~ span:last-child { font-weight:600; color:var(--ink) }
+#backgrounds input:focus-visible + .color-sample { outline:2px solid var(--ink); outline-offset:3px }
+#backgrounds input:not(:checked):hover + .color-sample { outline:1px solid var(--muted) }
+.color-sample svg { visibility:hidden }
+#backgrounds input:checked + span svg { visibility:visible; stroke-width:2.5 }
+#customBackground { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+#settings #colorPicker { cursor:pointer; padding:3px; width:40px; height:36px }
+#colorPicker::-webkit-color-swatch-wrapper { padding:0 }
+#colorPicker::-webkit-color-swatch { border:0; border-radius:6px }
+#settings #colorHex { width:110px; height:36px; font:14px var(--code) }
+#settings #colorHex[aria-invalid=true] { border-color:var(--bad) }
+#displayForm #transferOptions { gap:5px }
+#transferOptions .link-btn:first-child { padding-left:0 }
+#displayForm #historyDepth { width:82px; height:36px; text-align:center }
+#displayForm #taskOptions .option-row { min-height:36px }
+@media (max-width:600px) {
+  #backgrounds { gap:8px }
+  .color-sample { height:36px }
+  #settings #colorHex { font-size:16px }
+  #displayForm #appearanceOptions { gap:9px }
+  #displayForm .option-row > span { white-space:normal }
+  #displayForm .option-row .segments { flex-shrink:0 }
 }

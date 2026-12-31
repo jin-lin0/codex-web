@@ -15,7 +15,7 @@ export function relayHandoff(source) {
   if (source?.sessionLimit) return {sessionLimit:source.sessionLimit}
 }
 export function handoffDue({stats,mode,project}) {
-  return !!stats?.force && (stats.calls>=stats.force || (!!relayHandoff(stats) && (mode || defaultMode(project))!=='chat'))
+  return !!stats?.force && (stats.calls>=stats.force || stats.contextDue || (!!relayHandoff(stats) && (mode || defaultMode(project))!=='chat'))
 }
 export function profileName(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,200}$/.test(value)

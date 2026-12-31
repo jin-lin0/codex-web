@@ -3,6 +3,9 @@ import { Goal } from './goal.js'
 import { assignmentResult, teamProgress } from './team-tools.js'
 import { validateChat, validateImages, check, chatId, fields, profileName, publicError, WebError } from './validation.js'
 import { limits } from '../public/rules.js'
+import { TaskClock, taskRow } from './tasks.js'
+import { prepareDue } from './policy.js'
+import { displayText } from './details.js'
 
 // A job owns the CLI run. HTTP streams subscribe to a bounded projection of the
 // latest turn, never to raw RPC events. Reconnecting must not resubmit a task.
@@ -10,6 +13,9 @@ class Job {
   constructor(body,team) {
     this.body = body
     this.team = team
+    this.clock=new TaskClock()
+    this.edits=new Map()
+    this.conflicts=new Set()
     this.previousSteps=[]
     this.runId = body.runId || randomUUID()
     this.controller = new AbortController()
@@ -50,12 +56,14 @@ class Job {
         this.goal?.update(event.text)
         break
     }
+    this.clock.observe(event,this)
+    if (event.type==='done' || event.type==='error') this.terminal=event
     for (const send of this.listeners) send(event)
   }
   summary() {
     const {profile,id,prompt,model,effort,mode,revision,route} = this.body
     return {id,profile,model,effort,revision,route,mode,runId:this.runId,
-      ...(this.team && {teamKey:this.team.key,waiting:this.pending.size>0,
+      ...(this.team && {teamKey:this.team.key,teamHost:this.team.host,waiting:this.pending.size>0,
         teamRole:this.team.coordinator?'lead':this.team.worker?'member':undefined}),
       name:this.team?.name || (this.goal?.objective ?? prompt).trim().slice(0,55),project:this.ready?.project,updated:this.since,
       goal:this.goal?.status(),goalStep:this.goal?.step}
@@ -64,8 +72,8 @@ class Job {
     const images=this.queue.flatMap(item=>item.images || [])
     return {unsent:this.queue.map(item=>item.text),unsentImages:images.length ? images : undefined}
   }
-  replay(send, prior) {
-    send({type:'snapshot',...this.summary(),prompt:this.body.prompt,images:this.images,prior,steers:this.steers,queue:this.queue})
+  replay(send, prior, page) {
+    send({type:'snapshot',...this.summary(),...page,prompt:this.body.prompt,images:this.images,prior,steers:this.steers,queue:this.queue})
     for (const e of [this.status,this.ready,this.started && {type:'started'},...this.steps,this.changes,
       {type:'replace',text:this.text},this.usage,this.compacted && {type:'compacted'},this.progress,...this.pending.values()]) if (e) send(e)
   }
@@ -82,6 +90,7 @@ class Job {
 
 export class Jobs {
   #active = new Map()
+  #recent=[]
   constructor(desk) { this.desk = desk }
 
   occupied(profile) {
@@ -94,6 +103,43 @@ export class Jobs {
 
   get available() { return this.desk.maxTasks-this.occupied() }
 
+  dashboard() {
+    return {maxTasks:this.desk.maxTasks,occupied:this.occupied(),
+      active:[...this.#active.values()].map(j=>taskRow(j)),recent:this.#recent}
+  }
+
+  remember(row) {
+    this.#recent.unshift(row)
+    this.#recent.length=Math.min(100,this.#recent.length)
+  }
+
+  forgetResult(profile,id) {
+    this.#recent=this.#recent.filter(r=>r.profile!==profile || r.id!==id)
+  }
+
+  #observeWrites(job,changes) {
+    if (!job.team) return
+    for (const change of changes.files || []) {
+      if (change.source==='directory') continue
+      for (const path of [change.path,change.to]) {
+        if (!path) continue
+        const key=editKey(job.body,path)
+        if (job.edits.has(key)) continue
+        job.edits.set(key,path)
+        for (const other of this.#active.values()) {
+          if (other===job || !other.team || other.team.key!==job.team.key || other.team.host!==job.team.host) continue
+          if (!other.edits.has(key)) continue
+          for (const [a,b] of [[job,other],[other,job]]) {
+            const warning=displayText('与「'+b.team.name+'」同时修改了 '+a.edits.get(key),260)
+            if (a.conflicts.has(warning)) continue
+            a.conflicts.add(warning)
+            a.publish({type:'warning',message:warning})
+          }
+        }
+      }
+    }
+  }
+
   hasAssignment(profile,hash) {
     return [...this.#active.values()].some(j=>j.body.profile===profile && j.team?.hash===hash)
   }
@@ -103,6 +149,7 @@ export class Jobs {
     if (!job || job.body.profile!==profile) return
     const stats=job.usage?.stats || job.ready?.stats
     return {runId:job.runId,mode:job.body.mode,waiting:job.pending.size>0,goal:job.goal?.status(),progress:teamProgress(job),
+      conflicts:[...job.conflicts],clock:job.clock.view(job.policy?.stallMinutes),
       since:job.since,activity:job.progress?.status,assignment:job.team?.assignment,stats,stopping:job.controller.signal.aborted}
   }
 
@@ -120,15 +167,17 @@ export class Jobs {
     return job
   }
   async watch(body,signal,send) {
-    fields(body,['id','runId','profile'])
+    fields(body,['id','runId','profile','recent'])
+    check(body.recent===undefined || Number.isSafeInteger(body.recent) && body.recent>0 && body.recent<=100)
     const job = this.find(body)
     const prompt = job.body
     if (job.body.revision && !job.started) await Promise.race([job.runStarted.promise,job.finished])
     this.find(body)
-    const prior = await this.desk.prior(body.id).catch(()=>[])
+    const page={recent:body.recent}
+    const prior = await this.desk.prior(body.id,page).catch(()=>[])
     this.find(body)
     if (job.body !== prompt) return this.watch(body,signal,send)
-    job.replay(send,prior)
+    job.replay(send,prior,page)
     job.attach(send,signal)
     await job.finished
   }
@@ -192,7 +241,10 @@ export class Jobs {
         let end
         await this.desk.ask(job.body,job.controller.signal,event=>{
           if (event.type === 'done') end = event
-          else job.publish(event)
+          else {
+            if (event.type==='changes') this.#observeWrites(job,event.changes)
+            job.publish(event)
+          }
         },policy=>{
           job.policy = policy
           if (!policy.background && !job.listeners.size) job.controller.abort()
@@ -204,7 +256,7 @@ export class Jobs {
         const continuing = ['continue','review','handoff'].includes(state)
         const automatic = !job.queue.length && (continuing || (end.continueTask && !job.automatic))
         if ((!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
-          if (team?.worker && !end.interrupted && end.stored) team.worker.result=assignmentResult(job,end)
+          if (team?.result && !end.interrupted && end.stored) team.result(assignmentResult(job,end))
           job.publish({...end,...job.remaining()})
           break
         }
@@ -221,7 +273,7 @@ export class Jobs {
           ? '【网页自动交接】请核对工作区和交接摘要，继续本次尚未完成的工作，避免重复执行已完成的操作。'
           : queued.text
         if (!automatic) job.goal?.update(text)
-        const goalHandoff = state==='handoff' || (state==='continue' && job.policy.auto && end.stats.calls>=job.policy.prepare)
+        const goalHandoff = state==='handoff' || (state==='continue' && prepareDue(job.policy,end.stats))
         job.automatic = automatic
         job.body = {...job.body,prompt:text,images:queued?.images,revision:end.revision,route:job.ready.route,
           goalLimit:job.goal?.limit,handoff:!!(goalHandoff || end.continueTask)}
@@ -239,6 +291,11 @@ export class Jobs {
         coordinator.stop()
         await Promise.all([...coordinator.assignments.values()].map(e=>e.done.promise))
       }
+      if (job.terminal) {
+        this.remember(taskRow(job,job.terminal))
+        if (team) team.reported=true
+      }
+      if (team) team.conflicts=[...job.conflicts]
       this.#active.delete(body.id)
       done.resolve()
       job.listeners.clear()
@@ -250,4 +307,11 @@ export class Jobs {
     for (const job of this.#active.values()) job.controller.abort()
     return Promise.all([...this.#active.values()].map(job=>job.finished))
   }
+}
+
+function editKey(body,path) {
+  if (/^(?:~)?\//.test(path)) return path
+  const group=/^\[(\d+)\] [^/]+\/(.+)$/.exec(path)
+  const ids=[body.projectId,...(body.additionalProjectIds||[])]
+  return (group?ids[Number(group[1])-1]:ids[0])+'/'+(group?.[2] || path)
 }

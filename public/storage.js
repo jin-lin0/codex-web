@@ -72,3 +72,34 @@ export function applyOptions(chat) {
   if (chat.project && Array.isArray(values.extra)) chat.project.extra = values.extra
   return chat
 }
+
+// One background choice follows the light/dark mode, including OS changes.
+export const backgrounds={
+  original:['原色','#fefefd','#1e1f20'],
+  sand:['暖沙','#faf3e6','#29251f'],
+  sage:['青瓷','#edf5ef','#1c2824'],
+  sky:['雾蓝','#edf3fb','#1c2533'],
+  iris:['紫藤','#f4effa','#292332']
+}
+export function validBackground(value) {
+  return typeof value==='string' && (Object.hasOwn(backgrounds,value) || /^#[0-9a-f]{6}$/i.test(value))
+}
+
+export function backgroundChoice() {
+  const saved=pref.get('background')
+  return validBackground(saved)?saved:'original'
+}
+
+// Keep the chosen RGB value where possible. Only move towards a neutral
+// endpoint if the requested shade would obscure text in this display mode.
+export function backgroundColor(choice,dark) {
+  if (!validBackground(choice)) choice='original'
+  if (Object.hasOwn(backgrounds,choice)) return backgrounds[choice][dark?2:1]
+  const rgb=choice.slice(1).match(/../g).map(v=>parseInt(v,16))
+  for (let n=0;n<=100;n++) {
+    const shade=rgb.map(v=>Math.round(v+((dark?0:255)-v)*n/100))
+    const [r,g,b]=shade.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+    const luminance=.2126*r+.7152*g+.0722*b
+    if (dark?luminance<=.04:luminance>=.78) return '#'+shade.map(v=>v.toString(16).padStart(2,'0')).join('')
+  }
+}

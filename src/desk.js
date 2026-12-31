@@ -6,7 +6,7 @@ import { workspaceGuidance, CodexRpc, listProfiles, cliEnvironment, initProfile 
 import { canWrite, checkHome, managed, matchesKey, profileHome, profileSnapshot, profileStamp, validateKey } from './credentials.js'
 import { confirmedUrl, previewModels, checkImageModel } from './models.js'
 import { saveSummarySettings, summarySettings, summarize } from './summary.js'
-import { readPolicy, savePolicy, shouldRotate } from './policy.js'
+import { readPolicy, savePolicy, shouldRotate, contextDue } from './policy.js'
 import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
 import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, saveChanges, supplements, readLocal, writeLocal } from './threads.js'
 import { settingsFile } from './settings-file.js'
@@ -14,6 +14,7 @@ import { FileChanges } from './changes.js'
 import { conversationRoute, History, readNative, textHistory, priorMessages } from './history.js'
 import { Details } from './details.js'
 import { proxySelector } from './preview-proxy.js'
+import { inspect } from './inspection.js'
 import { Projects } from './projects.js'
 import { showInFinder } from './finder.js'
 import { defaultMode, providerNote, relayHandoff, isElevatedMode, permissionModes } from '../public/rules.js'
@@ -55,7 +56,7 @@ export class Desk {
     const group=workspaces.find(item=>item.key===key)
     check(group && !group.missing,'项目已移除或工作目录已变化，请重新确认。',409)
     const {policy,version}=await readPolicy(home,profile)
-    return {profile,key,home,policy,version,dirs:group.dirs.map(d=>d.id)}
+    return {profile,key,home,policy,version,name:group.name,dirs:group.dirs.map(d=>d.id)}
   }
 
   get maxTasks() { return this.#maxTasks }
@@ -90,6 +91,18 @@ export class Desk {
   }
 
   projectFiles(body, signal) { return this.#projects.files(body,signal) }
+
+  async inspect(body,signal) {
+    validateProjectIds(body)
+    check(body.projectId)
+    const root=await this.#resolveProject(body.projectId)
+    const result=await inspect(root.path,body,signal)
+    if (['tree','createTree'].includes(body.action)) {
+      const {project}=await this.selectProject({path:result.path},signal)
+      result.id=project.id
+    }
+    return result
+  }
 
   async reveal(body) {
     fields(body,['path','projectId','additionalProjectIds'])
@@ -187,12 +200,12 @@ export class Desk {
     }
   }
 
-  async prior(id) {
+  async prior(id,page) {
     const session = this.#sessions.get(id)
     if (!session?.busy || !session.activeTurn || !session.record) return []
     const home = profileHome(session.profile,this.#options.env)
     return priorMessages(session.rpc,home,session.record,{
-      omitTurn:session.activeTurn,capture:this.details.capture(session.profile,id)
+      omitTurn:session.activeTurn,page,recent:page?.recent,capture:this.details.capture(session.profile,id)
     })
   }
 
@@ -367,7 +380,7 @@ export class Desk {
     check(!saved?.archived,'会话已归档，请先恢复。',409,'historyMissing')
     const {policy,version} = await readPolicy(home,profile)
     if (team) check(team.version===version && stamp===team.stamp,'配置已变化，请核对后重新分派。',409)
-    const guarded=!!team && policy.teamGuard
+    const guarded=!!team && (team.guard || policy.teamGuard)
     const coordinator=team?.coordinator
     const policyVersion=(coordinator?'lead:':team?.worker?'worker:':guarded?'guard:':'')+version
     if (guarded || coordinator || team?.worker) policy.allowAgents=false
@@ -382,10 +395,11 @@ export class Desk {
     check(!signal.aborted, '已停止。')
     check(!this.#writing.has(profile), '正在更新配置，请稍后重试。', 409)
     const callsKey = project ? 'nativeCalls' : 'textCalls'
-    const rotate = !!saved && (body.handoff || (coordinator && saved.threadId && !saved.teamTools) || shouldRotate(policy, saved.stats?.[callsKey] ?? 0)
-      || !!(project && policy.auto && relayHandoff(saved.stats)))
+    const rotate = !!saved && (body.handoff || (saved.threadId && (coordinator && saved.teamTools!==2 || team?.worker && !saved.workerTools)) || shouldRotate(policy, saved.stats?.[callsKey] ?? 0)
+      || !!(project && policy.auto && relayHandoff(saved.stats)) || contextDue(policy,saved.stats))
     if (project) {
       project.teamTools=!!coordinator
+      project.workerTools=!!team?.worker
       project.sensitiveTool = saved?.threadId && !rotate ? !!saved.sensitiveTool :
         project.paths.length>0 && project.sensitiveFiles==='ask'
       project.browserTool = policy.browserCheck && (!saved?.threadId || rotate || !!saved.browserTool)
@@ -412,6 +426,7 @@ export class Desk {
     session.busy = true
     session.teamGuard=guarded
     session.coordinator=coordinator
+    session.worker=team?.worker
     session.leadTeam=coordinator ? team.key : undefined
     session.interrupted = session.interrupting = session.forced = false
     session.continueTask = session.preparing = session.prepared = false
@@ -503,6 +518,9 @@ export class Desk {
         const instructions = []
         if (!resume && policy.initial.trim()) instructions.push(policy.initial.trim())
         if (project && changedScope) instructions.push(workspaceGuidance(project,policy.allowAgents))
+        if (project && (policy.avoidIdle ? !resume || !saved.avoidIdle : resume && saved.avoidIdle)) instructions.push(policy.avoidIdle
+          ? '没有明确要求定时等待时，不要长时间休眠、轮询或空转。先推进独立的有效工作，外部条件未满足且没有其他工作时报告具体阻碍并暂停。'
+          : '按本次目标和用户指示处理等待。')
         if (project?.sensitiveFiles==='ask' && !project.sensitiveTool && project.paths.length) {
           emit({type:'warning',message:'当前线程未注册敏感文件审批工具。交接到新线程后可用，当前仍直接拒绝。'})
         }
@@ -539,7 +557,7 @@ export class Desk {
       check(!signal.aborted && this.#sessions.get(id) === session, '已停止。')
       if (newNative) await bindThread(home,id,session)
       if (goal) {
-        const guidance=[goal.instructions(rotate),coordinator?.instructions()].filter(Boolean).join('\n')
+        const guidance=[goal.instructions(rotate),coordinator?.instructions(),team?.worker?.owner.workerGuidance(team.worker)].filter(Boolean).join('\n')
         await rpc.injectHistory(session.threadId,[{role:'user',text:guidance}])
         check(!signal.aborted,'已停止。')
       }
@@ -611,7 +629,7 @@ export class Desk {
       if (signal.aborted) throw new WebError('已停止。',409,'interrupted')
       throw error
     } finally {
-      session.coordinator=null
+      session.coordinator=session.worker=null
       signal.removeEventListener('abort', interrupt)
     }
   }
@@ -631,8 +649,16 @@ export class Desk {
         ids.add(item.id)
       }
     } else if (action !== 'listChats') chatId(body.id)
-    else fields(body,['profile','cursor','query','archived'])
+    else fields(body,['profile','cursor','query','archived','pinned'])
+    // Preserve the state at submission, even if a job ends during CLI startup.
+    const busyMessage='对话正在使用，请稍后重试。'
+    const busy=id=>active(id) || this.#sessions.get(id)?.busy || this.#historyBusy.has(id)
+    const occupied=new Set(batch ? body.items.filter(item=>busy(item.id)).map(item=>item.id) : [])
+    if (!batch && body.id) check(!busy(body.id),busyMessage,409)
     await this.#verify(profile)
+    if (batch && occupied.size===body.items.length) {
+      return {results:body.items.map(({id})=>({id,error:busyMessage}))}
+    }
     const home = profileHome(profile,this.#options.env)
     await checkThreadHome(home)
     check(!signal.aborted && !this.#writing.has(profile) && this.#settings.size < 8,'服务忙，请稍后重试。',409)
@@ -642,7 +668,7 @@ export class Desk {
       const {id} = params
       const session = this.#sessions.get(id)
       check(!session || session.profile === profile, '对话与配置不匹配。', 409)
-      check(!active(id) && !session?.busy && !this.#historyBusy.has(id),'对话正在使用，请稍后重试。',409)
+      check(!occupied.has(id) && !busy(id),busyMessage,409)
       if (session && method !== 'previewChat') this.forget(id)
       if (id) this.#historyBusy.add(id)
       try {

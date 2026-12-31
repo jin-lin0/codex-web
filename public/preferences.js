@@ -1,6 +1,5 @@
 import {$,el,icon} from './render.js'
-import {pref,backgroundChoice,backgroundColor,backgrounds,validBackground} from './storage.js'
-import {previewTheme} from './sidebar.js'
+import {pref,backgroundChoice,backgroundColor,backgrounds,validBackground,previewTheme} from './storage.js'
 
 export function depth() {
   const value=Number(pref.get('history-depth') ?? 3)
@@ -56,7 +55,7 @@ function palette(form,changed) {
   }
   $('resetColor').onclick=()=>select('original')
   $('settings').addEventListener('close',()=>{
-    if (!$('settings').open) previewTheme(pref.get('theme') || 'system')
+    if (!$('settings').open) previewTheme()
   })
   return {select,value}
 }

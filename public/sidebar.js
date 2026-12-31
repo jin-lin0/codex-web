@@ -1,22 +1,19 @@
 import { $, el, icon, button } from './render.js'
 import { nameOf } from './chat.js'
-import { pref, backgroundChoice, backgroundColor } from './storage.js'
+import { pref, previewTheme, themeChoice } from './storage.js'
 import { workspaceKey } from './projects.js'
 
 export const mobile = matchMedia('(max-width:780px)')
 
 const scheme = matchMedia('(prefers-color-scheme: dark)')
-export function previewTheme(choice,background=backgroundChoice()) {
-  const value = choice === 'system' ? (scheme.matches ? 'dark' : 'light') : choice
-  const root=document.documentElement
-  root.dataset.theme=value
-  root.toggleAttribute('data-tinted',background!=='original')
-  root.style.setProperty('--page-color',backgroundColor(background,value==='dark'))
-  return value
-}
 export function setTheme(choice) {
   pref.set('theme',choice)
-  const value=previewTheme(choice)
+  previewTheme(choice)
+  renderThemeButton()
+}
+
+function renderThemeButton() {
+  const value=document.documentElement.dataset.theme
   $('theme').replaceChildren(icon(value === 'dark' ? 'sun' : 'moon'))
   $('theme').title = value === 'dark' ? '切换浅色模式' : '切换深色模式'
   $('theme').setAttribute('aria-label', $('theme').title)
@@ -263,8 +260,13 @@ export function setupSidebar(actions) {
   })
   $('historyScroll').addEventListener('scroll',()=>dismissMenu())
   window.addEventListener('resize',()=>dismissMenu())
-  setTheme(pref.get('theme') || 'system')
-  scheme.onchange = () => { if (pref.get('theme')==='system') setTheme('system') }
+  renderThemeButton()
+  scheme.onchange = () => {
+    if (themeChoice()==='system') {
+      previewTheme()
+      renderThemeButton()
+    }
+  }
   $('theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')
   $('expand').onclick = () => { sidebar(true); $('collapse').focus() }
   $('collapse').onclick = $('scrim').onclick = () => { sidebar(false); $('expand').focus() }

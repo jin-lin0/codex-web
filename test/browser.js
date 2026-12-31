@@ -1896,6 +1896,22 @@ async function testTeam() {
   console.log('项目团队分工、并行派发、汇总草稿和成员对话均通过')
 }
 
+// Hold the main module across first paint. A post-startup color check alone
+// misses a flash of the default palette on every reload.
+async function reloadBeforeApp(theme,background) {
+  await cdp('Fetch.enable',{patterns:[{urlPattern:app.url+'/app.js'}]})
+  try {
+    await cdp('Page.reload',{ignoreCache:true})
+    await until('document.querySelector("main") && !document.querySelector("#profileList .option") && performance.getEntriesByName("first-contentful-paint").length')
+    const initial=await evaluate(`[document.documentElement.dataset.theme,getComputedStyle(document.querySelector("main")).backgroundColor]`)
+    assert.deepEqual(initial,[theme,background])
+  } finally {
+    await cdp('Fetch.disable')
+  }
+  await until('document.querySelectorAll("#profileList .option").length===4 && !document.getElementById("tune").disabled')
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("main")).backgroundColor'),background)
+}
+
 async function testAppearance() {
   const color=()=>evaluate('getComputedStyle(document.querySelector("main")).backgroundColor')
   const original=await color()
@@ -1917,14 +1933,24 @@ async function testAppearance() {
   await capture('appearance-settings')
   await press('#saveDisplay')
   await press('#settings .close')
-  await cdp('Page.reload')
-  await until('document.querySelectorAll("#profileList .option").length===4 && !document.getElementById("tune").disabled')
-  assert.equal(await color(),'rgb(249, 234, 219)')
+  await reloadBeforeApp('light','rgb(249, 234, 219)')
   await press('#theme')
   assert.notEqual(await color(),'rgb(249, 234, 219)')
+  await reloadBeforeApp('dark',await color())
   await press('#manage')
   await press('#openDisplay')
   await press('#displayForm [name=themeChoice][value=system]')
+  await press('#backgrounds input[value=sky]')
+  await press('#saveDisplay')
+  await press('#settings .close')
+  try {
+    await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]})
+    await reloadBeforeApp('dark','rgb(28, 37, 51)')
+  } finally {
+    await cdp('Emulation.setEmulatedMedia',{features:[]})
+  }
+  await press('#manage')
+  await press('#openDisplay')
   await press('#resetColor')
   await press('#saveDisplay')
   await press('#settings .close')

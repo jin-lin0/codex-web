@@ -3,7 +3,7 @@ import { effortText, modelName, profileName, relayUrl, providerNote, permissionM
 import { modelPicker, resetModelLists } from './models.js'
 import { syncChoice } from './choices.js'
 import { $, copyButton, el } from './render.js'
-import { pref, saveView, viewPreferences, startPreferences, saveStartPreferences } from './storage.js'
+import { pref, saveView, viewPreferences, startPreferences, saveStartPreferences, themeChoice } from './storage.js'
 import { setTheme } from './sidebar.js'
 import { setupSummaryPanel } from './summary.js'
 import { setupHistoryPanel } from './history.js'
@@ -67,7 +67,7 @@ function setupDisplayPanel(startChanged,lock) {
     const start=startPreferences()
     $('defaultModeHint').textContent=modeHints[mode.value]
     limit.disabled=$('defaultLimitRow').hidden=!goal.checked
-    const dirty=extras.dirty() || tasksChanged() || scope.value!==optionScope() || form.elements.themeChoice.value!==(pref.get('theme') || 'system')
+    const dirty=extras.dirty() || tasksChanged() || scope.value!==optionScope() || form.elements.themeChoice.value!==themeChoice()
       || Object.entries(values()).some(([key,value])=>saved[key]!==value)
       || Object.entries(startValues(start)).some(([key,value])=>start[key]!==value)
     $('openDisplay').classList.toggle('dirty',dirty)
@@ -139,7 +139,7 @@ function setupDisplayPanel(startChanged,lock) {
     syncChoice(mode)
     goal.checked=start.goal
     limit.value=start.limit
-    form.elements.themeChoice.value=pref.get('theme') || 'system'
+    form.elements.themeChoice.value=themeChoice()
     extras.reset()
     scope.value=optionScope()
     choose(viewPreferences())

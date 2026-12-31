@@ -103,3 +103,21 @@ export function backgroundColor(choice,dark) {
     if (dark?luminance<=.04:luminance>=.78) return '#'+shade.map(v=>v.toString(16).padStart(2,'0')).join('')
   }
 }
+
+// This module also runs as the render-blocking entry in <head>. Restoring
+// appearance must not need the sidebar, the app module or any API responses.
+export function themeChoice() {
+  const saved=pref.get('theme')
+  return saved==='dark' || saved==='light' ? saved : 'system'
+}
+
+export function previewTheme(choice=themeChoice(),background=backgroundChoice()) {
+  const dark=choice==='dark' || (choice==='system' && matchMedia('(prefers-color-scheme: dark)').matches)
+  const root=document.documentElement
+  root.dataset.theme=dark?'dark':'light'
+  root.toggleAttribute('data-tinted',background!=='original')
+  root.style.setProperty('--page-color',backgroundColor(background,dark))
+  return root.dataset.theme
+}
+
+if (typeof document!=='undefined') previewTheme()

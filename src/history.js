@@ -256,6 +256,9 @@ async function earlierPage(rpc,home,thread,record,body,capture) {
 
 export async function priorMessages(rpc,home,record,options={}) {
   const blocks = await supplements(home,record)
+  if (options.forSummary) {
+    for (const block of blocks) block.messages=completedMessages(block.messages)
+  }
   if (!record?.threadId) return blocks.flatMap(b=>b.messages)
   const thread = await readNative(rpc,home,record.threadId)
   const changes=options.capture ? await readChanges(home,record.id).catch(()=>null) : null
@@ -269,13 +272,15 @@ function endsTurn(message) {
   return message.role==='assistant' && !message.interim
 }
 
-function completedMessages(messages) {
+export function completedMessages(messages) {
   const result = []
   let start = 0
   for (const [i,answer] of messages.entries()) {
     if (!endsTurn(answer)) continue
     if (!answer.error && !answer.stopped && answer.text) {
-      for (const {role,text,images} of messages.slice(start,i+1)) result.push({role,text,images})
+      for (const {role,text,images} of messages.slice(start,i+1)) {
+        if (role==='user' || role==='assistant') result.push({role,text,images})
+      }
     }
     start=i+1
   }

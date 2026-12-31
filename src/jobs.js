@@ -42,7 +42,23 @@ class Job {
       case 'ready': this.ready = event; break
       case 'started': this.started = true; this.runStarted.resolve(); break
       case 'delta': this.text += event.text; this.progress = null; break
-      case 'replace': this.text = event.text; this.progress = null; break
+      case 'replace': {
+        const end = event.previousEnd ?? this.text.length
+        const change = event.text.length - this.text.length
+        this.text = event.text
+        this.progress = null
+        if (this.steers.length) {
+          const offsets = this.steers.map(input=>{
+            // Keep positions inside a corrected item within its new bounds.
+            let offset = input.offset && input.offset >= end ? input.offset + change : Math.min(input.offset,end+change)
+            if (offset>0 && /[\uDC00-\uDFFF]/.test(this.text[offset])) offset--
+            input.offset = offset
+            return offset
+          })
+          event={type:'replace',text:this.text,offsets}
+        }
+        break
+      }
       case 'step': this.steps[event.index] = event; break
       case 'changes': this.changes = event; break
       case 'compacted': this.compacted = true; break
@@ -217,7 +233,8 @@ export class Jobs {
         job.steering=true
         try {
           await this.desk.follow(body.id,action,body)
-          if (current === job.body) job.publish({type:'steered',text,images,offset:job.text.length})
+          check(current===job.body && !job.terminal,'本轮已结束，无法确认补充是否保存，请先核对对话记录。',409)
+          job.publish({type:'steered',text,images,offset:job.text.length})
         } finally { job.steering=false }
       }
     }
@@ -240,7 +257,7 @@ export class Jobs {
       while (true) {
         let end
         await this.desk.ask(job.body,job.controller.signal,event=>{
-          if (event.type === 'done') end = event
+          if (event.type==='done' || event.type==='error') end = event
           else {
             if (event.type==='changes') this.#observeWrites(job,event.changes)
             job.publish(event)
@@ -250,6 +267,10 @@ export class Jobs {
           if (!policy.background && !job.listeners.size) job.controller.abort()
         },job.goal,team,job.steers)
         check(end,'任务连接已关闭。',409)
+        if (end.type==='error') {
+          job.publish({...end,...job.remaining()})
+          break
+        }
         // A goal may span many CLI threads. Ordinary requests retain the single
         // follow-up guard. Only an explicit Web request can create a goal.
         const state=job.goal && end.stats.goal.state

@@ -201,6 +201,11 @@ function executeTurn(session, prompt, options, emit, started, browser) {
 
     function clear() {
       finished = true
+      if (!session.project && turnId) {
+        session.answer = {role:'assistant',text:[...messages.values()].join('\n\n'),
+          provider:session.info.providerName,model:options.model,effort:options.effort,usage:stats.turnTokens,
+          ...(session.interrupted && {stopped:true})}
+      }
       clearImmediate(scheduled)
       clearTimeout(session.killTimer)
       clearTimeout(errorTimer)
@@ -247,7 +252,16 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       if (id === lastMessage && (append || next.startsWith(old))) {
         const part = append ? text : next.slice(old.length)
         emit({ type: 'delta', text: (first && messages.size > 1 ? '\n\n' : '') + part })
-      } else emit({ type: 'replace', text: [...messages.values()].join('\n\n') })
+      } else {
+        // A late completion can correct an earlier assistant item. Mark its
+        // previous end so later user inputs move with the following items.
+        let previousEnd = old.length
+        for (const [key,value] of messages) {
+          if (key===id) break
+          previousEnd += value.length + 2
+        }
+        emit({type:'replace',text:[...messages.values()].join('\n\n'),previousEnd})
+      }
     }
 
     rpc.onClose = () => fail(session.stopReason ?? session.turnError ?? new WebError('Codex 已断开，重新发送即可恢复对话。', 502))
@@ -378,8 +392,6 @@ function executeTurn(session, prompt, options, emit, started, browser) {
             emit({type:'replace',text:[...messages.values()].join('\n\n').trimEnd()})
           }
         } else session.continueTask = session.prepared && /(?:^|\n)【交接后继续】\s*$/.test(messages.get(lastMessage))
-        if (!session.project) session.answer = {role:'assistant',text:[...messages.values()].join('\n\n'),
-          provider:session.info.providerName,model:options.model,effort:options.effort,usage:stats.turnTokens}
         clear()
         resolve(stats.turnTokens)
       }

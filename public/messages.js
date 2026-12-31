@@ -1,5 +1,5 @@
 import { $, el, icon, button, messageNode, messageMeta } from './render.js'
-import { ticket } from './chat.js'
+import { lastTurnStart, ticket } from './chat.js'
 import { api } from './api.js'
 import { workLog } from './activity.js'
 
@@ -257,9 +257,14 @@ export function setupMessages(retry, saveAsTemplate, fork, loadOlder) {
   }
   return {
     render,prepend,
-    // Keep the live answer and pending approvals mounted across a steer.
-    insertInput(chat) {
+    // Keep expanded tools and any in-progress answers to questions mounted
+    // even if the CLI corrects an earlier part of this turn.
+    updateInputs(chat,replace) {
       if (!stream) return
+      if (replace) {
+        const start=lastTurnStart(chat.messages)+1
+        while (list.childElementCount>start+1) stream.node.previousElementSibling.remove()
+      }
       for (const item of chat.messages.slice(list.childElementCount-1,-1)) {
         stream.node.before(historyNode(item,chat))
       }

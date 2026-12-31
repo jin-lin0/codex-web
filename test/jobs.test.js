@@ -9,6 +9,8 @@ import { handoffDue } from '../public/rules.js'
 import { handoff } from '../src/policy.js'
 import { goalReminder } from '../src/goal.js'
 import { Approvals } from '../src/approvals.js'
+import { Jobs } from '../src/jobs.js'
+import { beginTurn, newChat, runTurn } from '../public/chat.js'
 
 async function setup(t,options={}) {
   const app = await fixture(options)
@@ -577,6 +579,113 @@ test('即时补充使用原生当前轮，配置的保留时间内继续复用�
     const inputs=messages.filter(m=>m.role==='user')
     assert.deepEqual(inputs.map(m=>m.text),['停止测试','additional instruction','next'])
     assert.equal(inputs[1].steer,true)
+  }
+})
+
+test('仅聊天补充后停止，重开保留记录，恢复工具线程和交接时只导入已完成的问答',async t=>{
+  const {api,post,app,body,job,key,send}=await setup(t)
+  await send('原生起点')
+  await send('已完成的问答',{mode:'chat'})
+  const stream=await post('ask',{...body,mode:'chat'})
+  let sent=false,done
+  for await (const e of readEvents(stream.body)) {
+    if (e.type==='delta' && !sent) {
+      sent=true
+      await api('control',{...job,action:'steer',text:'未完成的补充 · 停止测试'})
+    }
+    if (e.type==='steered') await api('control',{...job,action:'stop'})
+    done=e
+  }
+  assert.equal(done.interrupted,true)
+  assert.equal(done.stored,true)
+  assert.equal(done.revision,3)
+  const chat=await api('openChat',key)
+  assert.equal(chat.messages.at(-1).stopped,true)
+  assert.equal(chat.messages.at(-2).text,'未完成的补充 · 停止测试')
+  assert.equal(chat.messages.at(-2).steer,true)
+  assert.equal(chat.messages.at(-3).interim,true)
+  body.revision=done.revision
+  await send('回到工具线程')
+  assert.match(app.requests.at(-1).text,/已完成的问答/)
+  assert.doesNotMatch(app.requests.at(-1).text,/停止测试|未完成的补充/)
+  assert.equal((await api('openChat',key)).messages.filter(m=>m.steer).length,1)
+  await send('手动交接',{handoff:true})
+  assert.match(app.requests.at(-1).text,/已完成的问答/)
+  assert.doesNotMatch(app.requests.at(-1).text,/停止测试|未完成的补充/)
+})
+
+test('仅聊天补充后服务报错，保留本轮和队列草稿，重启后重试不重复导入失败内容',async t=>{
+  const {api,post,job,body,key,app}=await setup(t,{failure:({n})=>n===2 &&
+    {status:400,error:{type:'invalid_request_error',message:'private-relay-detail'}}})
+  const events=[]
+  const stream=await post('ask',{...body,mode:'chat'})
+  for await (const event of readEvents(stream.body)) {
+    if (event.type==='delta' && !events.some(e=>e.type==='delta')) {
+      await api('control',{...job,action:'queue',text:'留在草稿'})
+      await api('control',{...job,action:'steer',text:'出错前的补充'})
+    }
+    events.push(event)
+  }
+  const terminal=events.at(-1)
+  assert.equal(terminal.type,'error')
+  assert.equal(terminal.stored,true)
+  assert.deepEqual(terminal.unsent,['留在草稿'])
+  assert.equal(app.requests.length,2)
+  const chat=newChat('demo')
+  const active=beginTurn(chat,body.prompt)
+  await runTurn(chat,active,()=>{},async()=>new Response(events.map(e=>JSON.stringify(e)).join('\n')).body)
+  assert.equal(chat.revision,1)
+  assert.equal(chat.stored,true)
+  assert.equal(active.answer.error,terminal.message)
+  await app.restart()
+  const fresh=await client(app)
+  const saved=await fresh.api('openChat',key)
+  assert.equal(saved.messages.at(-2).text,'出错前的补充')
+  assert.equal(saved.messages.at(-1).error,terminal.message)
+  assert.doesNotMatch(JSON.stringify(saved),/private-relay-detail|留在草稿/)
+  const retry=beginTurn(chat,'',true)
+  assert.equal(chat.messages.filter(m=>m.steer).length,1)
+  assert.equal(retry.request.prompt,body.prompt+'\n出错前的补充')
+  const next=await fresh.post('ask',{...retry.request,...key})
+  assert.equal((await Array.fromAsync(readEvents(next.body))).at(-1).type,'done')
+  assert.deepEqual(app.requests.at(-1).text.match(/停止测试|出错前的补充/g),['停止测试','出错前的补充'])
+  assert.deepEqual(app.requests.at(-1).replies,[])
+})
+
+test('前段回复修正后补充仍在原位置，任务结束后才返回的补充不误报成功',async()=>{
+  const finished=Promise.withResolvers(),late=Promise.withResolvers()
+  let publish
+  const jobs=new Jobs({maxTasks:1,async ask(body,signal,emit,onPolicy) {
+    publish=emit
+    onPolicy({promptLimit:100,background:true})
+    emit({type:'started'})
+    await finished.promise
+    emit({type:'done',stored:true,revision:1})
+  },async follow(id,action,{text}) { if (text==='迟到') await late.promise },
+  async prior(){return []}})
+  const chat=newChat('demo')
+  const active=beginTurn(chat,'检查')
+  const {id,profile,runId}=active.request
+  const key={id,profile,runId}
+  const events=[],replay=[]
+  const running=jobs.start(active.request,active.controller.signal,event=>events.push(event))
+  const steer=text=>jobs.control({...key,action:'steer',text})
+  publish({type:'delta',text:'较长的最初回复'})
+  await steer('补充一')
+  publish({type:'delta',text:'\n\n第二段'})
+  await steer('补充二')
+  publish({type:'delta',text:'\n\n第三段'})
+  publish({type:'replace',text:'好\n\n第二段\n\n第三段',previousEnd:7})
+  const watch=jobs.watch(key,active.controller.signal,event=>replay.push(event))
+  const pending=steer('迟到')
+  finished.resolve()
+  await Promise.all([running,watch])
+  late.resolve()
+  await assert.rejects(pending,/本轮已结束/)
+  const expected=['检查','好','补充一','第二段','补充二','第三段']
+  for (const stream of [events,replay]) {
+    await runTurn(chat,active,()=>{},async()=>new Response(stream.map(e=>JSON.stringify(e)).join('\n')).body)
+    assert.deepEqual(chat.messages.map(m=>m.text),expected)
   }
 })
 

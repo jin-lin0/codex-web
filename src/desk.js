@@ -11,7 +11,7 @@ import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
 import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, saveChanges, supplements, readLocal, writeLocal } from './threads.js'
 import { settingsFile } from './settings-file.js'
 import { FileChanges } from './changes.js'
-import { conversationRoute, History, readNative, textHistory, priorMessages } from './history.js'
+import { conversationRoute, History, readNative, textHistory, priorMessages, completedMessages } from './history.js'
 import { Details } from './details.js'
 import { proxySelector } from './preview-proxy.js'
 import { inspect } from './inspection.js'
@@ -187,12 +187,14 @@ export class Desk {
     const session = this.#sessions.get(id)
     check(session?.activeTurn && !session.interrupting,'当前任务已结束或仍在连接。',409)
     if (action === 'answer') return session.approvals.answer(requestId,answers)
+    const turn=session.activeTurn
     if (images) {
-      const turn=session.activeTurn
       await checkImageModel(session.rpc,session.info.provider,session.activeModel)
       check(this.#sessions.get(id)===session && session.activeTurn===turn && !session.interrupting,'当前任务已结束。',409)
     }
     await steerTurn(session,text,images)
+    check(this.#sessions.get(id)===session && session.activeTurn===turn,
+      '本轮已结束，无法确认补充是否保存，请先核对对话记录。',409)
     if (images) session.hasImages=true
   }
 
@@ -427,6 +429,7 @@ export class Desk {
     session.interrupted = session.interrupting = session.forced = false
     session.continueTask = session.preparing = session.prepared = false
     session.capture = this.details.capture(profile,id)
+    session.answer = null
     session.hasImages = !!body.images
     session.turnId = session.turnError = null
     session.rotated = !!rotate
@@ -484,7 +487,7 @@ export class Desk {
               const prior = await readNative(rpc,home,saved.threadId,defaultProvider)
               previousName = prior.name || (goal ? prior.preview?.trim().slice(0,80) : undefined)
             }
-            const messages = await priorMessages(rpc,home,saved)
+            const messages = await priorMessages(rpc,home,saved,{forSummary:true})
             const result = await summarize({options:this.#options,home,record:saved,messages,rotate:rotate && !guarded,signal,emit,
               available:name=>!this.#stopped && !this.#writing.has(name) && this.#sessions.get(id)===session})
             check(!signal.aborted && this.#sessions.get(id)===session,'已停止。')
@@ -522,7 +525,7 @@ export class Desk {
         if (resume) {
           if (saved.pending) {
             const blocks = await supplements(home,saved)
-            await rpc.injectHistory(session.threadId,blocks.at(-1).messages)
+            await rpc.injectHistory(session.threadId,completedMessages(blocks.at(-1).messages))
           }
           restored = 'native'
         } else if (history?.length) {
@@ -557,7 +560,7 @@ export class Desk {
       }
       emit({ type: 'ready', ...session.info, ...options,native:!!session.record?.threadId,sensitiveTool:!!session.record?.sensitiveTool,
         route: session.route, resumed: !!restored, restored, rotated:!!rotate, handoffNote:session.handoffNote, stats:{...stats},project:session.projectRef })
-      let usage, turn, changes
+      let usage, turn, changes, failure
       if (project) {
         session.files=new FileChanges(session.project,event=>{ changes=event.changes; emit(event) })
         await session.files.start()
@@ -568,6 +571,15 @@ export class Desk {
           turn=session.activeTurn
           if (project) checkpoint = bindThread(home,id,session).catch(()=>false)
         },signal)
+      } catch (error) {
+        // Only the web transcript can retain accepted inputs in a temporary
+        // thread. Keep the failure terminal so no queued task starts.
+        if (project || !steers.length || !session.answer) throw error
+        if (signal.aborted) session.interrupted = session.answer.stopped = true
+        else {
+          failure=error
+          session.answer.error=publicError(error)
+        }
       } finally {
         try {
           if (turn && session.files) {
@@ -586,7 +598,9 @@ export class Desk {
       session.lastOptions = options
       stats[callsKey] = stats.calls
       if (project) stats.nativeTotal = session.cliTotal
-      const persist = project || !session.interrupted
+      // A stopped temporary thread has no CLI history. Keep acknowledged
+      // additions visible, without replaying that unfinished turn later.
+      const persist = project || !session.interrupted || steers.length>0
       if (persist) session.revision++
       let stored = false
       try {
@@ -600,7 +614,7 @@ export class Desk {
       }
       if (this.#sessions.get(id) !== session) return
       // Release the native writer by default. A profile can opt into a short lease.
-      if (session.interrupted || session.forced || !stored || (project && !policy.keepAlive)) stop()
+      if (failure || session.interrupted || session.forced || !stored || (project && !policy.keepAlive)) stop()
       else {
         session.last = Date.now()
         session.busy = false
@@ -608,7 +622,9 @@ export class Desk {
         rpc.onClose = stop
         this.#trimIdle()
       }
-      emit({ type: 'done', usage, stats, continueTask:session.continueTask,interrupted:session.interrupted,revision: session.revision, stored, native:!!session.record?.threadId })
+      const result={usage,stats,revision:session.revision,stored,native:!!session.record?.threadId}
+      if (failure) emit({type:'error',...result,message:session.answer.error,code:failure instanceof WebError ? failure.code : undefined})
+      else emit({type:'done',...result,continueTask:session.continueTask,interrupted:session.interrupted})
     } catch (error) {
       await checkpoint
       if (project && checkpoint && session.record?.threadId === session.threadId) {

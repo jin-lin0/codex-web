@@ -198,7 +198,7 @@ export async function saveThread(home, id, session, prompt, images, steers) {
       ...(session.rotated && {handoff:true,handoffNote:session.handoffNote})},...reply.messages,{...session.answer,text:reply.text})
     if (session.shortContext) record.shortText = true
     if (!record.threadId) record.preview ??= prompt.slice(0,80)
-    record.pending = true
+    if (!session.interrupted && !session.answer.error) record.pending = true
     await saveText(home,record,blocks)
   }
   await writeIndex(home, record)

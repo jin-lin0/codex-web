@@ -592,9 +592,9 @@ async function monitor(chat,turn) {
     if (type === 'approval' || type === 'resolved') renderHistory()
     if (current !== chat) return
     if (type==='changes' || type==='ready') renderChanges()
-    if (type==='steered') {
-      messages.insertInput(chat)
-    } else if (['next','snapshot'].includes(type) || (type==='ready' && data.rotated) || (type==='replace' && turn.steers.length)) {
+    if (type==='steered' || (type==='replace' && turn.steers.length)) {
+      messages.updateInputs(chat,type==='replace')
+    } else if (['next','snapshot'].includes(type) || (type==='ready' && data.rotated)) {
       renderControls()
       messages.render(chat,turn,false,true)
       renderTitle()

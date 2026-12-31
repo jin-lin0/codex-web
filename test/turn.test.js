@@ -22,6 +22,18 @@ function turn(calls=98) {
   return {session,events,requests,controller,ids,emit,start,output,complete,result}
 }
 
+test('较早的回复延迟修正时，记录原结尾位置，包含前文及段落分隔符',async()=>{
+  const {emit,events,complete,result}=turn(0)
+  const delta=(itemId,delta)=>emit('item/agentMessage/delta',{itemId,delta})
+  delta('first','第一段')
+  delta('middle','修正前')
+  delta('last','第三段')
+  emit('item/completed',{item:{type:'agentMessage',id:'middle',text:'改'}})
+  assert.deepEqual(events.at(-1),{type:'replace',text:'第一段\n\n改\n\n第三段',previousEnd:'第一段\n\n修正前'.length})
+  complete('completed')
+  await result
+})
+
 test('上下文使用最近一次用量和 CLI 实际报告的窗口，不使用累计用量或固定窗口',async()=>{
   const {session,emit,complete,result}=turn(0)
   const usage=(last,window)=>emit('thread/tokenUsage/updated',{tokenUsage:{

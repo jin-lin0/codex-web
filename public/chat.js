@@ -49,7 +49,11 @@ export function beginTurn(chat, prompt, retry = false) {
     const input = lastInput(chat.messages)
     prompt = input.text
     images = input.images
-    chat.messages.splice(lastTurnStart(chat.messages))
+    // An unfinished turn with accepted additions is already in history.
+    // Keep it visible when resending, just as it will appear on reload.
+    if (!chat.stored || !chat.messages.at(-2)?.steer) {
+      chat.messages.splice(lastTurnStart(chat.messages))
+    }
   }
   const answer = { role: 'assistant', text: '', stopped: true }
   if (!images?.length) images=undefined
@@ -159,6 +163,7 @@ function receive(chat, job, data) {
       answer.text += job.steers.length && !answer.text ? data.text.replace(/^\n\n/,'') : data.text
       break
     case 'replace': {
+      if (data.offsets) job.steers.forEach((input,i)=>{ input.offset=data.offsets[i] })
       const reply = splitReply(data.text,job.steers)
       if (job.steers.length) {
         const start = lastTurnStart(chat.messages)+1
@@ -181,6 +186,7 @@ function receive(chat, job, data) {
     case 'resolved': job.approvals.delete(data.requestId); job.status = '正在继续…'; break
     case 'done': finish(chat,job,data); return true
     case 'error':
+      if (data.revision!==undefined) finish(chat,job,data)
       job.unsent = data.unsent
       job.unsentImages = data.unsentImages
       throw Object.assign(new Error(data.message),{code:data.code,terminal:true})

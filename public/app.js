@@ -283,7 +283,7 @@ function renderSession() {
   $('projectCrumb').disabled=!!job
   const parts = []
   if (job?.goal) {
-    const state=job.goal.state==='wait'?'等待复查':job.goal.state==='input'?'等待答复':job.goal.persistent?'持续执行中':'目标执行中'
+    const state=job.goal.state==='wait'?(job.goal.retry?'等待重试':'等待复查'):job.goal.state==='input'?'等待答复':job.goal.persistent?'持续优化中':'目标执行中'
     parts.push(state+' · 续做 '+job.goal.used+'/'+job.goal.limit)
   }
   if (stats) {

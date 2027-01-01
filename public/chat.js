@@ -128,7 +128,7 @@ function receive(chat, job, data) {
       job.approvals.clear()
       job.queue = data.queue
       job.started = false
-      job.status = ({review:'正在核对目标…',wait:'正在复查…',verify:'正在复核成果…'})[data.goalStep]
+      job.status = ({review:'正在核对目标…',wait:'正在复查…',retry:'正在重试…',verify:'正在复核成果…',replan:'正在重新规划…'})[data.goalStep]
         || (data.goalStep ? '正在继续目标…' : '正在发送下一条消息…')
       break
     case 'status': job.request.runId = data.runId; break

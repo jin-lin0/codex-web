@@ -71,7 +71,7 @@ function setupDisplayPanel(startChanged,lock) {
     limit.disabled=$('defaultLimitRow').hidden=!goal.checked
     persistent.disabled=$('defaultPersistentRow').hidden=!goal.checked
     $('defaultGoalHint').textContent=goal.checked && persistent.checked
-      ? '完成后继续复核，暂时受阻时定时复查。每次自动续做都会使用额度。'
+      ? '受阻时换方向优化，完成后独立复核。等待外部条件时最多连续复查两次。每次自动续做都会使用额度。'
       : '工具对话默认使用目标模式，发送前可关闭。'
     const dirty=extras.dirty() || tasksChanged() || scope.value!==optionScope() || form.elements.themeChoice.value!==themeChoice()
       || Object.entries(values()).some(([key,value])=>saved[key]!==value)

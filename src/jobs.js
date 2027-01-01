@@ -343,7 +343,7 @@ export class Jobs {
             end={...end,interrupted:true,stats:{...end.stats,goal:job.goal.status('stopped')}}
           }
         }
-        const continuing = waiting || ['continue','review','verify','handoff'].includes(state)
+        const continuing = waiting || ['continue','review','verify','replan','handoff'].includes(state)
         const automatic = !job.queue.length && (continuing || (end.continueTask && !job.automatic))
         if ((!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
           if (team?.result && !end.interrupted && end.stored) team.result(assignmentResult(job,end))
@@ -357,13 +357,13 @@ export class Jobs {
           for (const e of review) e.reminded=true
         }
         if (!continuing) job.goal=null
-        if (job.goal) job.goal.step=automatic ? state : undefined
+        if (job.goal) job.goal.step=automatic ? (end.stats.goal.retry?'retry':state) : undefined
         const queued = automatic ? null : job.queue.shift()
         const text = job.goal?.step ? job.goal.next()+(review?.length?' 请调用 team_wait 取得成员的实际结果，复核后再结束。':'') : automatic
           ? '【网页自动交接】请核对工作区和交接摘要，继续本次尚未完成的工作，避免重复执行已完成的操作。'
           : queued.text
         if (!automatic) job.goal?.update(text)
-        const goalHandoff = state==='handoff' || ((state==='continue' || state==='verify' || waiting) && prepareDue(job.policy,end.stats))
+        const goalHandoff = state==='handoff' || (continuing && state!=='review' && prepareDue(job.policy,end.stats))
         job.automatic = automatic
         job.body = {...job.body,prompt:text,images:queued?.images,revision:end.revision,route:job.ready.route,
           goalLimit:job.goal?.limit,goalPersistent:job.goal?.persistent || undefined,handoff:!!(goalHandoff || end.continueTask)}

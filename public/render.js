@@ -262,7 +262,7 @@ export function messageMeta(node, profile, item) {
 const goalStates = {
   handoff:'已达强制交接次数',
   complete:'目标已完成', blocked:'目标未完成', limit:'已达续做上限',
-  unclear:'目标暂停 · 无法确认进度', stalled:'目标暂停 · 进度重复', error:'目标中断'
+  unclear:'目标暂停 · 无法确认进度', stalled:'目标暂停 · 无新进展', error:'目标中断'
 }
 
 export function messageNode(item, profile, retry) {
@@ -300,7 +300,7 @@ export function messageNode(item, profile, retry) {
   if (item.goalStep) {
     const step=el('details','goal-step')
     const title=el('summary')
-    const label=({review:'自动核对目标',wait:'定时复查',verify:'自动复核成果'})[item.goalStep] || '自动续做'
+    const label=({review:'自动核对目标',wait:'定时复查',retry:'自动重试',verify:'自动复核成果',replan:'重新规划'})[item.goalStep] || '自动续做'
     title.append(icon('target'),label,icon('chevron'))
     step.append(title,el('div','plain',item.text.split('\n')[0]))
     node.append(step)

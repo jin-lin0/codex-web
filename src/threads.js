@@ -221,10 +221,13 @@ export async function readAnalyses(home,id) {
   return await readJson(home,id,'web-analyses') || {}
 }
 
-export async function saveAnalysis(home,id,turn,result) {
+export async function saveAnalysis(home,id,turn,result,pending) {
   chatId(turn)
   const log=await readAnalyses(home,id)
   log[turn]=result
+  // Keep one private, bounded retry context outside the per-turn results
+  // projected into browser history. A successful review clears it.
+  log.pending=pending && {turn,...pending}
   await writeJson(home,id,log,'web-analyses')
 }
 

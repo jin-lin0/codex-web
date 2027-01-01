@@ -147,6 +147,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
         if (Number.isSafeInteger(delta) && delta > 0) {
           stats.turnTokens += delta
           stats.totalTokens += delta
+          session.onProgress?.()
         }
       }
       if (Number.isSafeInteger(last) && last>=0 && Number.isSafeInteger(usage.modelContextWindow) && usage.modelContextWindow>0) {
@@ -228,6 +229,13 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       const failure = !reported && session.turnError || turnError(turn.error,session.hasImages)
       const reason = relayHandoff(failure)
       if (turn.status!=='failed' || !session.project || !session.activeTurn) return fail(failure)
+      if (session.analysis) {
+        // A disconnect or an error notification alone cannot confirm that a
+        // tool has stopped. Only a terminal failure can authorize a new turn.
+        if (!browser.signal.aborted && !approvals.waiting && !activeTools.size &&
+            !browser.running.size && ['rateLimit','unavailable'].includes(failure.code)) failure.retryAnalysis=true
+        return fail(failure)
+      }
       if (reason) {
         Object.assign(stats,reason)
         emit({type:'usage',stats:{...stats}})
@@ -259,6 +267,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       if (outputSize > 2000000) return fail(new WebError('回答过长，已停止生成。'))
       const first = !messages.has(id)
       messages.set(id, next)
+      session.onProgress?.()
       if (first) lastMessage = id
       if (id === lastMessage && (append || next.startsWith(old))) {
         const part = append ? text : next.slice(old.length)
@@ -301,6 +310,11 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       if (event.threadId !== threadId) return
       const id = event.turnId ?? event.turn?.id
       if (turnId && id && turnId !== id) return
+      if (session.onProgress && (
+        (method==='item/started' || method==='item/completed') && event.item?.type && event.item.type!=='userMessage' ||
+        event.delta && ['item/reasoning/summaryTextDelta','item/reasoning/textDelta','item/commandExecution/outputDelta',
+          'item/fileChange/outputDelta','item/plan/delta'].includes(method)
+      )) session.onProgress()
       if (method === 'turn/started') begin(id)
       if (method === 'model/rerouted' && session.pinnedModel) {
         return fail(new WebError(session.analysis?'指定的分析模型不可用。':'指定的摘要模型不可用。',502))

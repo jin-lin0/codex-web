@@ -22,7 +22,8 @@ class Job {
     this.listeners = new Set()
     this.queue = []
     this.automatic = false
-    this.goal = body.goalLimit ? new Goal(body.prompt,body.goalLimit,body.goalPersistent) : null
+    this.goal = body.retryAnalysis ? new Goal('',0,true)
+      : body.goalLimit ? new Goal(body.prompt,body.goalLimit,body.goalPersistent) : null
     this.reset()
   }
   reset() {
@@ -82,7 +83,8 @@ class Job {
     return {id,profile,model,effort,revision,route,mode,runId:this.runId,
       ...(this.team && {teamKey:this.team.key,teamHost:this.team.host,waiting:this.pending.size>0,
         teamRole:this.team.coordinator?'lead':this.team.worker?'member':undefined}),
-      name:this.team?.name || (this.goal?.objective ?? prompt).trim().slice(0,55),project:this.ready?.project,updated:this.since,
+      name:this.team?.name || (this.goal?.objective ?? prompt).trim().slice(0,55) || '重新分析',project:this.ready?.project,updated:this.since,
+      ...(this.body.retryAnalysis && {reanalyzing:true}),
       goal:this.wait?.goal || this.goal?.status(),goalStep:this.goal?.step}
   }
   remaining() {
@@ -368,7 +370,7 @@ export class Jobs {
         if (!automatic) job.goal?.update(text)
         const goalHandoff = state==='handoff' || (continuing && state!=='review' && prepareDue(job.policy,end.stats))
         job.automatic = automatic
-        job.body = {...job.body,prompt:text,images:queued?.images,revision:end.revision,route:job.ready.route,
+        job.body = {...job.body,retryAnalysis:undefined,prompt:text,images:queued?.images,revision:end.revision,route:job.ready.route,
           goalLimit:job.goal?.limit,goalPersistent:job.goal?.persistent || undefined,handoff:!!(goalHandoff || end.continueTask)}
         if (team) job.previousSteps=job.previousSteps.concat(job.steps.filter(Boolean).map(e=>e.step)).slice(-500)
         job.reset()

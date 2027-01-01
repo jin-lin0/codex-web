@@ -10,7 +10,7 @@ import { setupComposer } from './composer.js'
 import { setupSettings } from './settings.js'
 import { setupChoices } from './choices.js'
 import { setupTemplates } from './templates.js'
-import { handoffDue, limits } from './rules.js'
+import { defaultMode, handoffDue, limits, permissionModes } from './rules.js'
 
 const {depth}=hasWorkspace ? await import('./preferences.js') : {depth:()=>0}
 
@@ -571,7 +571,7 @@ async function send(retry = false) {
   }
   if (chat.loading) return
   if (chat.paging) return toast('正在读取历史，请稍后发送。')
-  if (chat.goalLimit && !$('goalLimit').reportValidity()) return
+  if (!retry?.analysisVersion && chat.goalLimit && !$('goalLimit').reportValidity()) return
   if (chat.mode==='full' && chat.confirmation?.mode!=='full') return composer.bindFullRoute(()=>send(retry))
   if (chat.mode==='enhanced' && chat.confirmation?.mode!=='enhanced') return composer.confirmEnhanced(()=>send(retry))
   const turn = beginTurn(chat, prompt, retry)
@@ -681,8 +681,26 @@ function saveAsTemplate(text) {
   openSettings(profiles,current.profile,'openTemplates',current)
   templates.fromDraft(text)
 }
+async function retryAnalysis(chat,last) {
+  const mode=chat.mode || defaultMode(chat.project)
+  if (mode==='chat') return toast('请先选择工具模式，再重新分析。')
+  try {
+    const settings=await api('iteration')
+    if (chat!==current || last!==chat.messages.at(-1) || jobs.has(chat.id)) return
+    if (settings.timeoutMinutes===undefined) return toast('请重启本机服务并刷新页面，再重新分析。')
+    const target=settings.profile ? settings.profile+' · '+settings.model : '当前主模型'
+    const goal=chat.stats?.goal
+    const budget=goal ? '（剩余 '+(goal.limit-goal.used)+' 次）' : ''
+    confirmAction('重新分析上次成果？',
+      '使用'+permissionModes[mode]+'，将已保存的目标和成果交给 '+target+' 重新分析。不会重发原问题。有建议时主模型会继续执行'+budget+'。',
+      ()=>chat===current && last===chat.messages.at(-1) && !jobs.has(chat.id) && send({analysisVersion:settings.version}),
+      undefined,'重新分析')
+  } catch (error) { toast(error.message) }
+}
+
 const messages = setupMessages(action => {
   const last = current.messages.at(-1)
+  if (action==='analysis') return retryAnalysis(current,last)
   if (last?.needsNewChat) return create()
   if (action==='continue') {
     composer.setText(composer.text || '请先核对已完成的操作和当前文件状态，再继续上次未完成的任务，避免重复执行。')

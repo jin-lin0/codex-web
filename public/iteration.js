@@ -7,6 +7,7 @@ import { modelName, effortText, providerNote } from './rules.js'
 export function setupIterationPanel(lock) {
   const form=$('iterationForm'), profile=$('iterationProfile'), model=$('iterationModel')
   const effort=$('iterationEffort'), prompt=$('iterationPrompt'), consent=$('iterationConsent')
+  const timeout=$('iterationTimeout')
   const save=$('saveIteration'), status=$('iterationStatus'), error=$('iterationError')
   const picker=modelPicker('iterationModel',{request:()=>target && {
     profile:profile.value,provider:target.id,route:target.route
@@ -17,13 +18,13 @@ export function setupIterationPanel(lock) {
 
   function values() {
     return {profile:profile.value,route:target?.route || '',model:profile.value?model.value.trim():'',
-      effort:effort.value,prompt:prompt.value.trim()}
+      effort:effort.value,prompt:prompt.value.trim(),...(!timeout.disabled && {timeoutMinutes:timeout.valueAsNumber})}
   }
   function changed() {
     const data=values()
     const dirty=saved && Object.keys(data).some(key=>data[key]!==saved[key])
     $('openIteration').classList.toggle('dirty',!!dirty)
-    save.disabled=!dirty || !data.prompt || !!data.profile && (!target || !modelName(data.model) || !consent.checked)
+    save.disabled=!dirty || !data.prompt || !timeout.validity.valid || !!data.profile && (!target || !modelName(data.model) || !consent.checked)
     status.textContent=''
   }
   async function select() {
@@ -63,7 +64,7 @@ export function setupIterationPanel(lock) {
     changed()
   }
   profile.onchange=select
-  consent.onchange=effort.onchange=prompt.oninput=changed
+  consent.onchange=effort.onchange=prompt.oninput=timeout.oninput=changed
   $('restoreIteration').onclick=()=>{ prompt.value=saved.defaultPrompt; changed() }
   form.onsubmit=async event=>{
     event.preventDefault()
@@ -99,6 +100,10 @@ export function setupIterationPanel(lock) {
       profile.replaceChildren(new Option('跟随主模型（独立会话）',''),...options)
       profile.value=data.profile
       effort.value=data.effort
+      // Static files can update before the running local service restarts.
+      timeout.disabled=data.timeoutMinutes===undefined
+      timeout.value=data.timeoutMinutes ?? 5
+      if (timeout.disabled) $('iterationTiming').textContent='当前服务仍使用旧版 5 分钟时限。重启本机服务并刷新页面后可调整。'
       syncChoice(profile)
       syncChoice(effort)
       prompt.value=data.prompt

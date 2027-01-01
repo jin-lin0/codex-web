@@ -319,7 +319,8 @@ export function messageNode(item, profile, retry) {
     card.open=true
     const title=el('summary')
     const label=({error:'分析失败，已停止',suggestion:'分析建议',complete:'分析确认完成',blocked:'暂无可行方向'})[state]
-    title.append(icon('target'),[label,profile,model,usage && usage.toLocaleString()+' tokens'].filter(Boolean).join(' · '),icon('chevron'))
+    const retries=item.analysis.retries
+    title.append(icon('target'),[label,profile,model,retries && '重试 '+retries+' 次',usage && usage.toLocaleString()+' tokens'].filter(Boolean).join(' · '),icon('chevron'))
     card.append(title,el('div','plain',text))
     node.append(card)
   }
@@ -336,7 +337,11 @@ export function messageNode(item, profile, retry) {
   const buttons = el('div', 'actions')
   if (item.text && !item.goalStep) buttons.append(copyButton(item.text))
   if (item.stopped) buttons.append(el('small','','已停止'))
-  if (retry && (item.stopped || item.error)) {
+  if (retry && item.analysis?.state==='error' && item.goalState==='error') {
+    const again=button('refresh','仅重新分析已保存的成果',()=>retry('analysis'),'重新分析')
+    again.className='retry'
+    buttons.append(again)
+  } else if (retry && (item.stopped || item.error)) {
     const label = item.needsNewChat ? '新建对话' : '重试'
     if (!item.needsNewChat && (item.steps?.length || item.stopped)) {
       const resume = button('arrow','继续任务',()=>retry('continue'),'继续')

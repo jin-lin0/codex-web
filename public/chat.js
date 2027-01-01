@@ -44,7 +44,11 @@ export function lastInput(messages) {
 // A job owns the pending turn, never DOM nodes. It can run in a background chat.
 export function beginTurn(chat, prompt, retry = false) {
   let images=chat.draftImages
-  if (retry) {
+  const retryAnalysis=retry?.analysisVersion
+  if (retryAnalysis) {
+    prompt=''
+    images=undefined
+  } else if (retry) {
     const last = chat.messages.at(-1)
     if (!last?.error && !last?.stopped) throw new Error('只能重试未完成的回答。')
     const input = lastInput(chat.messages)
@@ -56,21 +60,22 @@ export function beginTurn(chat, prompt, retry = false) {
       chat.messages.splice(lastTurnStart(chat.messages))
     }
   }
-  const answer = { role: 'assistant', text: '', stopped: true }
+  const answer = retryAnalysis ? chat.messages.at(-1) : { role: 'assistant', text: '', stopped: true }
   if (!images?.length) images=undefined
-  chat.messages.push({ role: 'user', text: prompt, images }, answer)
+  if (!retryAnalysis) chat.messages.push({ role: 'user', text: prompt, images }, answer)
   chat.updated = Date.now()
   const mode=chat.mode || defaultMode(chat.project)
-  const goalLimit=mode==='chat' ? undefined : chat.goalLimit
+  const goalLimit=mode==='chat' || retryAnalysis ? undefined : chat.goalLimit
   const persistent=!!goalLimit && chat.goalPersistent===true
   delete chat.goalLimit
   delete chat.goalPersistent
   const { id, profile, model, effort, route, revision } = chat
   return {
-    goal:goalLimit ? {state:'running',used:0,limit:goalLimit,persistent} : undefined,
+    reanalyzing:!!retryAnalysis,
+    goal:retryAnalysis ? chat.stats?.goal : goalLimit ? {state:'running',used:0,limit:goalLimit,persistent} : undefined,
     answer, since:chat.updated, queue:[], steers:[], controller: new AbortController(), approvals: new Map(), replacements: 0, stepVersion: 0,
     status: '正在连接 ' + profile + '…',
-    request: { id, profile, goalLimit, ...(persistent && {goalPersistent:true}),runId:crypto.randomUUID(), handoff:!!chat.handoff, model, effort, route, revision, mode,
+    request: { id, profile, goalLimit, ...(persistent && {goalPersistent:true}),runId:crypto.randomUUID(), retryAnalysis, handoff:!retryAnalysis && !!chat.handoff, model, effort, route, revision, mode,
       ...(chat.confirmation?.mode===mode && {[mode+'Route']:chat.confirmation.route}), projectId: chat.project?.id,
       additionalProjectIds: chat.project?.extra?.map(p => p.id), prompt, images }
   }
@@ -88,10 +93,10 @@ function finish(chat,job,data) {
   chat.native = data.native
   chat.stats = data.stats
   job.answer.usage = data.usage
-  job.answer.stopped = !!data.interrupted
+  job.answer.stopped = !job.reanalyzing && !!data.interrupted
   if (data.stats?.goal) {
-    job.answer.goalState=data.stats.goal.state
-    if (data.stats.goal.analysis) job.answer.analysis=data.stats.goal.analysis
+    if (!job.reanalyzing || !data.interrupted) job.answer.goalState=data.stats.goal.state
+    if (data.stats.goal.analysis || (job.reanalyzing && !data.interrupted)) job.answer.analysis=data.stats.goal.analysis
     if (data.stats.goal.retry) job.answer.goalRetry=true
     Object.assign(job.answer,relayHandoff(data.stats))
   }
@@ -109,10 +114,17 @@ function receive(chat, job, data) {
       job.since = data.updated || job.since
       job.request.prompt = prompt
       job.steers = steers
-      const reply = splitReply(data.text || '',steers)
-      job.answer = {role:'assistant',text:reply.text,stopped:true}
+      job.reanalyzing=!!data.reanalyzing
+      if (job.reanalyzing) {
+        if (prior.at(-1)?.role!=='assistant') throw Object.assign(new Error('请重新打开对话核对进度。'),{code:'ended'})
+        chat.messages=prior
+        job.answer=prior.at(-1)
+      } else {
+        const reply = splitReply(data.text || '',steers)
+        job.answer = {role:'assistant',text:reply.text,stopped:true}
+        chat.messages = [...prior,{role:'user',text:prompt,images:data.images,goalStep:data.goalStep},...reply.messages,job.answer]
+      }
       job.goal=data.goal
-      chat.messages = [...prior,{role:'user',text:prompt,images:data.images,goalStep:data.goalStep},...reply.messages,job.answer]
       job.approvals.clear()
       job.queue = queue
       job.started = false
@@ -121,6 +133,7 @@ function receive(chat, job, data) {
     case 'next':
       finishSteps(answer)
       finish(chat,job,data.end)
+      job.reanalyzing=false
       job.request.prompt = data.prompt
       job.steers = []
       job.answer = {role:'assistant',text:'',stopped:true}
@@ -155,6 +168,11 @@ function receive(chat, job, data) {
       chat.project = data.project ?? chat.project
       chat.stats = data.stats
       chat.handoff = false
+      if (job.reanalyzing) {
+        job.goal=data.stats.goal
+        job.status='正在重新分析…'
+        break
+      }
       if (data.rotated) Object.assign(chat.messages[lastTurnStart(chat.messages)],{handoff:true,handoffNote:data.handoffNote})
       answer.provider = data.providerName || data.provider
       answer.model = data.model
@@ -229,6 +247,15 @@ export async function runTurn(chat, job, changed, request = api) {
       }
     }
   } catch (error) {
+    if (job.reanalyzing) {
+      job.reload=['ended','running','historyChanged','interrupted'].includes(error.code)
+      if (error.code==='projectExpired') job.projectExpired=true
+      if (!job.reload) {
+        job.warning=error.message
+        changed('warning')
+      }
+      return
+    }
     if (job.goal) {
       job.answer.goalState=error.code==='interrupted'?'stopped':'error'
       chat.stats={...chat.stats,goal:{...job.goal,state:job.answer.goalState}}

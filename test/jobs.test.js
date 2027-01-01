@@ -797,9 +797,14 @@ test('独立分析使用指定模型及强度，建议交回原会话，历史�
   for (const extra of [{goalPersistent:true},{goalPersistent:'true',goalLimit:2},{goalPersistent:true,goalLimit:2,mode:'chat'}]) {
     assert.equal((await post('ask',{...body,...extra})).status,400)
   }
-  const {version}=await api('iteration')
+  const {version,timeoutMinutes}=await api('iteration')
+  assert.equal(timeoutMinutes,30)
   const {providers,provider}=await api('settings',{profile:'ocean'})
   const settings={version,profile:'ocean',model:'reviewer',effort:'high',prompt:'侧重交互体验',route:providers.find(p=>p.id===provider).route,confirmed:true}
+  for (const value of [0,-1,1.5,181,'30',null]) {
+    assert.equal((await post('iteration',{...settings,timeoutMinutes:value})).status,400)
+  }
+  settings.timeoutMinutes=45
   assert.equal((await post('iteration',{...settings,confirmed:false})).status,400)
   assert.equal((await post('iteration',{...settings,effort:'invalid'})).status,400)
   assert.equal((await post('iteration',{...settings,route:'0'.repeat(64)})).status,409)
@@ -828,6 +833,7 @@ test('独立分析使用指定模型及强度，建议交回原会话，历史�
   await app.restart()
   const fresh=await client(app)
   assert.equal((await fresh.api('iteration')).model,'reviewer')
+  assert.equal((await fresh.api('iteration')).timeoutMinutes,45)
   assert.equal((await fresh.api('previewChat',key)).messages[1].analysis.text,'检查触控边界。')
   await fresh.api('deleteChat',{...key,native:true})
   await assert.rejects(stat(log),{code:'ENOENT'})
@@ -1192,4 +1198,124 @@ test('分析服务报错保留主模型答复，任务记为失败，不发送�
   assert.equal((await api('tasks')).recent[0].state,'failed')
   assert.equal((await api('openChat',key)).messages.at(-1).text,'已完成初版。')
   assert.equal(app.requests.length,2)
+})
+
+function reviewPrompt(request) {
+  const index=request.text.indexOf('【持续迭代分析】')
+  assert.ok(index>=0)
+  return request.text.slice(index)
+}
+
+test('重新分析只复用已保存的成果，重启后保留原目标和剩余次数，按建议续做',async t=>{
+  const replies=['第一轮。\n【目标继续】','第二轮。\n【目标完成】','缺少结论','检查遗漏。\n【建议继续】','已核实。\n【目标完成】']
+  const {app,api,send,key,home,index,body}=await setup(t,{respond:e=>replyText(e,replies[e.n-1])})
+  const {version:retryAnalysis}=await api('iteration')
+  const {done}=await send('核对交付',{goalLimit:2,goalPersistent:true})
+  assert.equal(done.stats.goal.used,1)
+  assert.equal(done.stats.goal.state,'error')
+  const record=await index()
+  const path=join(home,'web-analyses',key.id+'.json')
+  assert.equal(JSON.parse(await readFile(path)).pending.turn,record.turnId)
+  await app.restart()
+  const fresh=await client(app)
+  const chat=await fresh.api('openChat',key)
+  assert.ok(!JSON.stringify(chat).includes('"reports"'))
+  assert.equal(chat.messages.at(-1).text,'第二轮。')
+  const retry={...body,retryAnalysis,prompt:''}
+  for (const fields of [{goalLimit:10},{prompt:'替换原目标'},{images:[]},{mode:'chat'},{retryAnalysis:true}]) {
+    assert.equal((await fresh.post('ask',{...retry,...fields})).status,400)
+  }
+  assert.equal((await fresh.post('ask',{...retry,retryAnalysis:'f'.repeat(64)})).status,409)
+  const res=await fresh.post('ask',retry)
+  const events=await Array.fromAsync(readEvents(res.body))
+  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.goalStep),['suggestion'])
+  assert.equal(events.at(-1).stats.goal.state,'complete')
+  assert.equal(events.at(-1).stats.goal.used,2)
+  assert.equal(app.requests.length,5)
+  assert.equal(reviewPrompt(app.requests[3]),reviewPrompt(app.requests[2]))
+  assert.match(app.requests[4].text,/检查遗漏/)
+  const reopened=await fresh.api('openChat',key)
+  assert.equal(reopened.messages.length,chat.messages.length+2)
+  assert.equal(reopened.messages.at(-3).analysis.state,'suggestion')
+  assert.equal(JSON.parse(await readFile(path)).pending,undefined)
+  const stale=await fresh.post('ask',{...retry,revision:reopened.revision})
+  assert.equal((await Array.fromAsync(readEvents(stale.body))).at(-1).code,'historyChanged')
+  assert.equal(app.requests.length,5)
+})
+
+test('旧版分析超时可从交接记录恢复，重新分析不新建主轮次',async t=>{
+  const replies=['推进了一步。\n【目标继续】','已有成果。\n【目标完成】','缺少结论','验收通过。\n【确认完成】']
+  const {app,api,send,key,home,index}=await setup(t,{respond:e=>replyText(e,replies[e.n-1])})
+  const {policy,version}=await api('policy',{profile:key.profile})
+  await api('policy',{profile:key.profile,version,policy:{...policy,auto:true,prepare:1,force:10}})
+  await send('原始任务',{goalLimit:5,goalPersistent:true})
+  const before=await index()
+  assert.ok(before.previous?.length)
+  const path=join(home,'web-analyses',key.id+'.json')
+  await writeFile(path,JSON.stringify({[before.turnId]:{state:'error',text:'分析超时。'}}))
+  const {done}=await send('',{retryAnalysis:(await api('iteration')).version})
+  assert.equal(done.stats.goal.state,'complete')
+  assert.equal(done.stats.goal.used,1)
+  assert.equal(app.requests.length,4)
+  assert.match(app.requests[3].text,/原始任务/)
+  assert.match(app.requests[3].text,/已有成果/)
+  const after=await index()
+  assert.equal(after.threadId,before.threadId)
+  assert.equal(after.turnId,before.turnId)
+  assert.equal(after.revision,before.revision)
+  assert.equal((await api('openChat',key)).messages.at(-1).analysis.text,'验收通过。')
+})
+
+test('独立分析临时网关错误重试，不重放主任务，不消耗续做次数',{timeout:40000},async t=>{
+  const {app,send,home}=await setup(t,{
+    respond:e=>replyText(e,e.n===1?'已交付。\n【目标完成】':'符合要求。\n【确认完成】'),
+    failure:({n})=>n===2 && {status:502,error:{message:'private-analysis-detail'}}
+  })
+  const file=join(home,'config.toml')
+  await writeFile(file,await readFile(file,'utf8')+'request_max_retries = 0\nstream_max_retries = 0\n')
+  const {done,events}=await send('检查接口',{goalLimit:10,goalPersistent:true})
+  assert.equal(done.stats.goal.state,'complete',JSON.stringify(done.stats.goal))
+  assert.equal(done.stats.goal.used,0)
+  assert.equal(done.stats.goal.analysis.retries,1)
+  assert.ok(events.some(e=>e.phase==='analysis' && e.status.includes('秒后重试')))
+  assert.doesNotMatch(JSON.stringify(events),/private-analysis-detail/)
+  assert.equal(app.requests.length,3)
+  assert.equal(reviewPrompt(app.requests[1]),reviewPrompt(app.requests[2]))
+})
+
+test('重新分析退避时重连只显示原回答，停止后可再次分析',{timeout:40000},async t=>{
+  const {app,api,post,body,job,send,home,key}=await setup(t,{
+    respond:e=>replyText(e,['主模型成果。\n【目标完成】','无标记','','确认达标。\n【确认完成】'][e.n-1]),
+    failure:({n})=>n===3 && {status:503,error:{message:'private-analysis-error'}}
+  })
+  const file=join(home,'config.toml')
+  await writeFile(file,await readFile(file,'utf8')+'request_max_retries = 0\nstream_max_retries = 0\n')
+  await send('原始目标',{goalLimit:2,goalPersistent:true})
+  const {version:retryAnalysis}=await api('iteration')
+  const running=await post('ask',{...body,prompt:'',retryAnalysis})
+  let end,watch
+  for await (const e of readEvents(running.body)) {
+    if (e.phase==='analysis' && e.status.includes('秒后重试')) {
+      const stream=await post('watch',job)
+      watch=Array.fromAsync(readEvents(stream.body))
+      await api('control',{...job,action:'stop'})
+    }
+    end=e
+  }
+  assert.equal(end.interrupted,true)
+  const events=await watch
+  const snapshot=events[0]
+  assert.ok(snapshot.reanalyzing)
+  assert.equal(snapshot.prior.length,2)
+  const chat=newChat('demo')
+  const turn=beginTurn(chat,'连接任务')
+  turn.watch=true
+  const stream=new Response(events.map(e=>JSON.stringify(e)+'\n').join('')).body
+  await runTurn(chat,turn,()=>{},async()=>stream)
+  assert.equal(chat.messages.length,2)
+  assert.equal(chat.messages[1].text,'主模型成果。')
+  assert.equal(chat.messages[1].stopped,false)
+  assert.equal((await api('openChat',key)).messages.at(-1).analysis.state,'error')
+  assert.equal((await send('',{retryAnalysis})).done.stats.goal.state,'complete')
+  assert.equal(app.requests.length,4)
 })

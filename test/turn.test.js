@@ -258,3 +258,34 @@ test('压缩拒绝通知要等失败确认，最终限流或新线程首个请�
   await assert.rejects(repeated.result,{code:'compactionUnsupported'})
   assert.ok(!repeated.session.forced)
 })
+
+test('分析只按本轮真实进展重置空闲时间，拒绝重放活动工具、断连或认证失败',async()=>{
+  const live=turn(0)
+  live.session.analysis=true
+  let ticks=0
+  live.session.onProgress=()=>ticks++
+  live.emit('item/reasoning/textDelta',{threadId:'elsewhere',delta:'忽略'})
+  live.emit('item/reasoning/textDelta',{turnId:'other',delta:'忽略'})
+  live.emit('item/commandExecution/outputDelta',{delta:''})
+  live.emit('error',{willRetry:true})
+  assert.equal(ticks,0)
+  live.emit('item/reasoning/textDelta',{delta:'继续'})
+  live.start('one','ls')
+  live.output('one','结果')
+  live.emit('item/agentMessage/delta',{itemId:'a',delta:'收到'})
+  assert.equal(ticks,4)
+  const failure={codexErrorInfo:{httpConnectionFailed:{httpStatusCode:503}}}
+  live.complete('failed',failure)
+  await assert.rejects(live.result,e=>e.code==='unavailable' && !e.retryAnalysis)
+  for (const code of [502,503,429,401,400]) {
+    const attempt=turn(0)
+    attempt.session.analysis=true
+    attempt.complete('failed',{codexErrorInfo:{httpConnectionFailed:{httpStatusCode:code}}})
+    await assert.rejects(attempt.result,e=>!!e.retryAnalysis===[502,503,429].includes(code))
+  }
+  const disconnected=turn(0)
+  disconnected.session.analysis=true
+  disconnected.emit('error',{error:failure})
+  disconnected.session.rpc.onClose()
+  await assert.rejects(disconnected.result,e=>e.code==='unavailable' && !e.retryAnalysis)
+})

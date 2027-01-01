@@ -595,7 +595,11 @@
               <input id="iterationConsent" type="checkbox"><span id="iterationConsentText"></span>
             </label>
           </div>
-          <label>推理强度<select id="iterationEffort"></select></label>
+          <div class="field-row">
+            <label>推理强度<select id="iterationEffort"></select></label>
+            <label>分析总时限（分钟）<input id="iterationTimeout" type="number" min="1" max="180" step="1" required aria-describedby="iterationTiming"></label>
+          </div>
+          <p id="iterationTiming" class="muted">连续 5 分钟无进展时停止。临时服务故障最多自动重试 2 次，等待和重试均计入总时限（1–180 分钟）。失败后可在原回答下重新分析。</p>
           <div class="row-group">
             <div class="field-head">
               <label for="iterationPrompt">分析指令</label>

@@ -102,7 +102,7 @@ export function validateProjectIds(input) {
 
 export function validateChat(input, max = limits.prompt) {
   fields(input, ['id', 'profile', 'prompt', 'images', 'effort', 'model', 'route', 'revision', 'projectId',
-    'additionalProjectIds', 'mode', 'enhancedRoute','fullRoute','handoff','runId','goalLimit','goalPersistent'])
+    'additionalProjectIds', 'mode', 'enhancedRoute','fullRoute','handoff','runId','goalLimit','goalPersistent','retryAnalysis'])
   validateImages(input.images)
   check(input.goalPersistent===undefined || (typeof input.goalPersistent==='boolean' && input.goalLimit!==undefined),'持续执行需要启用目标模式。')
   if (input.goalLimit !== undefined) {
@@ -124,7 +124,11 @@ export function validateChat(input, max = limits.prompt) {
   }
   validateProjectIds(input)
   chatId(input.id)
-  check(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= max,
+  if (input.retryAnalysis!==undefined) {
+    check(typeof input.retryAnalysis==='string' && /^[0-9a-f]{64}$/.test(input.retryAnalysis) &&
+      input.revision>0 && input.route && input.prompt==='' && !input.images && !input.handoff &&
+      input.goalLimit===undefined && input.mode && input.mode!=='chat','重新分析需要已保存的工具对话。')
+  } else check(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= max,
     '请输入问题，单条上限为 ' + max.toLocaleString('en-US') + ' 个字符。')
   check(input.model === '' || modelName(input.model), '模型名称不正确。')
   check(input.effort === '' || efforts.includes(input.effort), '推理强度不正确。')

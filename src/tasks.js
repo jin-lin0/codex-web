@@ -18,7 +18,7 @@ export class TaskClock {
     this.changed=now
   }
   observe(event,job,now=Date.now()) {
-    if (['delta','replace','step','changes','ready','started','steered','resolved','next','approval'].includes(event.type)) this.progress=now
+    if (event.progress || ['delta','replace','step','changes','ready','started','steered','resolved','next','approval'].includes(event.type)) this.progress=now
     if (event.type==='step' && event.step.status!=='inProgress') {
       this.failures=event.step.status==='failed' ? this.failures+1 : 0
     }

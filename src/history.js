@@ -287,6 +287,48 @@ export async function priorMessages(rpc,home,record,options={}) {
   return messages
 }
 
+// Only the last failed independent review is resumable. Its budget and turn
+// boundary must come from the local index, even for pre-checkpoint chats.
+export async function restoreAnalysis(rpc,home,record,goal) {
+  const {turnId,goalTurns,stats}=record
+  const {used,limit,persistent,state}=stats?.goal || {}
+  const log=await readAnalyses(home,record.id)
+  check(!record.starting && persistent===true && state==='error' && goalTurns?.[turnId]?.state==='error' &&
+    log[turnId]?.state==='error' && Number.isInteger(used) && used>=0 && Number.isInteger(limit) &&
+    used<limit && limit<=100,'最近一轮没有可重试的独立分析。',409,'historyChanged')
+  Object.assign(goal,{used,limit,step:goalTurns[turnId].step})
+  if (log.pending?.turn===turnId) {
+    const {objective,updates,reports,repeatedChecks,reason}=log.pending
+    check(typeof objective==='string' && Array.isArray(updates) && Array.isArray(reports) && reports.length,
+      '无法读取上次分析进度。',409)
+    Object.assign(goal,{objective,updates,reports,repeatedChecks})
+    return reason
+  }
+
+  // Older versions only saved results. Walk back exactly the recorded number
+  // of automatic continuations, never crossing a missing or ambiguous boundary.
+  const messages=await priorMessages(rpc,home,record,{recent:used+1,analyses:log})
+  const turns=[]
+  for (const m of messages) {
+    if (m.role==='user' && !m.steer) turns.push([])
+    turns.at(-1)?.push(m)
+  }
+  const recent=turns.slice(-used-1)
+  check(recent.length===used+1 && recent.every(([input,...rest],i)=>
+    !!input.goalStep===(i>0) && rest.at(-1)?.goalState) && recent.at(-1).at(-1).analysis?.state==='error',
+    '旧记录无法确认原目标范围，请核对历史后继续。',409)
+  goal.objective=recent[0][0].text
+  for (const [round,items] of recent.entries()) {
+    for (const m of items) if (m.steer) goal.update(m.text)
+    const answer=items.at(-1)
+    goal.used=round
+    goal.record({text:items.filter(m=>m.role==='assistant').map(m=>m.text).join('\n\n'),
+      steps:answer.steps?.map(step=>({step}))})
+    if (answer.analysis?.state==='suggestion') goal.analyzed(answer.analysis)
+  }
+  return 'legacy'
+}
+
 function endsTurn(message) {
   return message.role==='assistant' && !message.interim
 }

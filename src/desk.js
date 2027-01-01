@@ -13,7 +13,7 @@ import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, s
 import { settingsFile } from './settings-file.js'
 import { FileChanges } from './changes.js'
 import { Verification, verificationNote } from './verification.js'
-import { conversationRoute, History, readNative, textHistory, priorMessages, completedMessages } from './history.js'
+import { conversationRoute, History, readNative, textHistory, priorMessages, completedMessages, restoreAnalysis } from './history.js'
 import { Details } from './details.js'
 import { proxySelector } from './preview-proxy.js'
 import { inspect } from './inspection.js'
@@ -240,7 +240,7 @@ export class Desk {
     if (!session?.busy || (!session.activeTurn && !session.analyzing) || !session.record) return []
     const home = profileHome(session.profile,this.#options.env)
     return priorMessages(session.rpc,home,session.record,{
-      omitTurn:session.activeTurn || session.turnId,page,recent:page?.recent,projects:this.#projects,capture:this.details.capture(session.profile,id)
+      omitTurn:session.reanalyzing ? undefined : session.activeTurn || session.turnId,page,recent:page?.recent,projects:this.#projects,capture:this.details.capture(session.profile,id)
     })
   }
 
@@ -394,6 +394,39 @@ export class Desk {
     }
   }
 
+  async #review(session,home,goal,signal,emit,progress) {
+    const {record,stats,turnId,projectId,additional,project}=session
+    const {id}=record
+    // The main answer is already durable. A queued correction takes priority
+    // over starting another review or following its recommendation.
+    if (progress().queued) stats.goal=goal.status('continue')
+    else {
+      emit({type:'activity',phase:'analysis',status:goal.repeatedChecks?'多轮验证结果相同，正在分析其他改进方向…':'正在准备独立分析…'})
+      session.analyzing=true
+      let result
+      try {
+        result=await analyze({options:this.#options,settings:goal.settings,main:session,goal,signal,emit,
+          queued:()=>progress().queued,
+          verifyWorkspace:()=>this.#workspace(projectId,additional,project.stamps),
+          available:name=>!this.#stopped && !this.#writing.has(name) && this.#sessions.get(id)===session})
+      } finally { session.analyzing=false }
+      if (signal.aborted) {
+        session.interrupted=true
+        stats.goal=goal.status('stopped')
+        if (session.reanalyzing) return
+      } else if (!result || (progress().queued && result.state!=='error')) stats.goal=goal.status('continue')
+      else stats.goal=goal.analyzed(result)
+    }
+    if (stats.goal.analysis || session.reanalyzing) {
+      const pending=stats.goal.state==='error' ? goal.analysisContext(session.goalAnswer.state) : undefined
+      await saveAnalysis(home,id,turnId,stats.goal.analysis,pending)
+      record.hasAnalysis=true
+    }
+    record.stats={...stats,goal:{...stats.goal,analysis:undefined}}
+    record.goalTurns[turnId].state=stats.goal.state
+    await writeIndex(home,record)
+  }
+
   async ask(body, signal, emit, onPolicy = ()=>{}, goal = null, team = null, steers = [], progress = ()=>({})) {
     validateChat(body,256000)
     const { profile, id, model, effort, revision, route, projectId, additionalProjectIds: additional = [] } = body
@@ -401,6 +434,7 @@ export class Desk {
     await this.#verify(profile)
     const home = profileHome(profile, this.#options.env)
     const mode = body.mode ?? defaultMode(projectId)
+    const retry=body.retryAnalysis
     const confirmedRoute = body.fullRoute ?? body.enhancedRoute
     const workspace = await this.#workspace(projectId, additional)
     // Each permission change launches a new sandbox and rechecks the roots.
@@ -415,6 +449,11 @@ export class Desk {
     check(!saved?.archived,'会话已归档，请先恢复。',409,'historyMissing')
     const {policy,version} = await readPolicy(home,profile)
     if (goal?.persistent && !goal.settings) goal.settings=await iterationSettings(this.#options.env)
+    if (retry) {
+      check(!team && saved?.threadId && (saved.additional || []).join()===additional.join(),
+        '请在原对话和原工作目录中重新分析。',409)
+      check(goal?.settings?.version===retry,'分析设置已变化，请重新确认。',409)
+    }
     if (team) check(team.version===version && stamp===team.stamp,'配置已变化，请核对后重新分派。',409)
     const guarded=!!team && (team.guard || policy.teamGuard)
     const coordinator=team?.coordinator
@@ -447,7 +486,7 @@ export class Desk {
     check(!session?.busy && !this.#historyBusy.has(id), '该对话正在使用，请稍后重试。', 409)
     check(!session || session.projectId === projectId, '请新建对话以切换项目。', 409)
     check(!session || session.profile === profile, '请新建对话以切换配置。', 409)
-    if (session && (rotate || session.policyVersion !== policyVersion || session.stamp !== stamp || session.mode !== mode || session.confirmedRoute !== confirmedRoute
+    if (session && (retry || rotate || session.policyVersion !== policyVersion || session.stamp !== stamp || session.mode !== mode || session.confirmedRoute !== confirmedRoute
       || session.revision !== revision || session.additional.join() !== additional.join()
       || session.project?.stamps?.join() !== project?.stamps?.join())) {
       this.forget(id)
@@ -456,7 +495,7 @@ export class Desk {
     const fresh = !session
     if (fresh) {
       this.#trimIdle(1)
-      session = { rpc: new CodexRpc(profile, this.#options, project, true,policy), policy,policyVersion,projectId, additional, project, profile,
+      session = { rpc: new CodexRpc(profile, this.#options, retry ? null : project, true,policy), policy,policyVersion,projectId, additional, project, profile,
         stamp, revision, mode, projectRef:workspace?.ref ?? null, confirmedRoute }
       this.#sessions.set(id, session)
     }
@@ -517,6 +556,26 @@ export class Desk {
         const resume = project && saved?.threadId && !rotate
         let previousName
         if (saved) check(saved.revision === revision,'会话已有更新，请从侧栏重新打开后继续。',409,'historyChanged')
+        if (retry) {
+          // Check the original writer without opening, rotating, injecting into
+          // or submitting a turn on the primary CLI thread.
+          await readNative(rpc,home,saved.threadId,defaultProvider)
+          check(await rpc.atCheckpoint(saved.threadId,saved.turnId),
+            '原生会话已有更新，请重新打开。',409,'historyChanged')
+          const reason=await restoreAnalysis(rpc,home,saved,goal)
+          const defaults=await rpc.displayConfig(project.path)
+          check(!signal.aborted && this.#sessions.get(id)===session,'已停止。')
+          const options={model:model || defaults.model,effort:effort || defaults.effort}
+          Object.assign(session,{threadId:saved.threadId,turnId:saved.turnId,providerRoute:provider.route,
+            activeModel:options.model,lastOptions:options,goalAnswer:{state:reason},stats:{...saved.stats,goal:goal.status('analyze')}})
+          emit({type:'ready',native:true,route:session.route,project:session.projectRef,stats:{...session.stats},
+            sensitiveTool:!!saved.sensitiveTool,...options})
+          session.reanalyzing=session.analyzing=true
+          emit({type:'started'})
+          await this.#review(session,home,goal,signal,emit,progress)
+          emit({type:'done',stats:session.stats,usage:saved.stats.turnTokens,revision,stored:true,native:true,interrupted:session.interrupted})
+          return
+        }
         if (resume) {
           await readNative(rpc,home,saved.threadId,defaultProvider)
           check(await rpc.atCheckpoint(saved.threadId,saved.turnId),
@@ -672,33 +731,7 @@ export class Desk {
       }
       if (stored && goal?.persistent) goal.record(progress(),verification?.note)
       if (stored && stats.goal?.state==='analyze') {
-        // Persist the primary turn before involving another model. A queued
-        // correction wins over both the analysis and its proposed next step.
-        if (progress().queued) stats.goal=goal.status('continue')
-        else {
-          emit({type:'activity',phase:'analysis',status:goal.repeatedChecks?'多轮验证结果相同，正在分析其他改进方向…':'正在准备独立分析…'})
-          session.analyzing=true
-          let result
-          try {
-            if (workspace) await this.#workspace(projectId,additional,workspace.stamps)
-            result=await analyze({options:this.#options,settings:goal.settings,main:session,goal,signal,emit,
-              available:name=>!this.#stopped && !this.#writing.has(name) && this.#sessions.get(id)===session})
-          } catch (error) {
-            result={state:'error',text:publicError(error)}
-          } finally { session.analyzing=false }
-          if (signal.aborted) {
-            session.interrupted=true
-            stats.goal=goal.status('stopped')
-          } else if (progress().queued && result.state!=='error') stats.goal=goal.status('continue')
-          else stats.goal=goal.analyzed(result)
-        }
-        if (stats.goal.analysis) {
-          await saveAnalysis(home,id,session.turnId,stats.goal.analysis)
-          session.record.hasAnalysis=true
-          session.record.stats={...stats,goal:{...stats.goal,analysis:undefined}}
-        }
-        session.record.goalTurns[session.turnId].state=stats.goal.state
-        await writeIndex(home,session.record)
+        await this.#review(session,home,goal,signal,emit,progress)
       }
       if (this.#sessions.get(id) !== session) return
       // Release the native writer by default. A profile can opt into a short lease.
@@ -727,6 +760,7 @@ export class Desk {
       if (signal.aborted) throw new WebError('已停止。',409,'interrupted')
       throw error
     } finally {
+      if (retry) stop()
       session.coordinator=session.worker=null
       signal.removeEventListener('abort', interrupt)
     }

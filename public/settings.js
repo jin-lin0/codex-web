@@ -178,7 +178,8 @@ function setupPolicyPanel(lock, applied) {
     result.className='muted'
     result.textContent='正在检测…'
     try {
-      const graphics=await api('testBrowser',{},controller.signal)
+      const {browserDisableAudioOutput}=values()
+      const graphics=await api('testBrowser',{browserDisableAudioOutput},controller.signal)
       if (controller.signal.aborted) return
       result.className=graphics.canvas2d && graphics.webgl2?'passed':'danger'
       result.textContent='Canvas '+(graphics.canvas2d?'可用':'不可用')+' · WebGL 2 '+(graphics.webgl2?'可用':'不可用')
@@ -203,6 +204,9 @@ function setupPolicyPanel(lock, applied) {
     if (!changes.auto) {
       for (const key of ['prepare','force','contextWarn','contextForce']) changes[key]=saved.policy[key]
     }
+    if (!changes.browserCheck && 'browserDisableAudioOutput' in changes) {
+      changes.browserDisableAudioOutput=saved.policy.browserDisableAudioOutput
+    }
     if (changes.browserProxy && (!changes.browserCheck || changes.browserProxy!=='local')) {
       if (!changes.browserCheck) changes.browserProxy=saved.policy.browserProxy
       changes.browserProxyUrl=saved.policy.browserProxyUrl
@@ -215,6 +219,10 @@ function setupPolicyPanel(lock, applied) {
     $('teamPolicy').hidden=$('teamPolicy').disabled=next.teamLimit===undefined
     $('browserPolicy').hidden=next.browserCheck===undefined
     $('browserOptions').hidden=!next.browserCheck
+    $('browserAudioPolicy').hidden=next.browserDisableAudioOutput===undefined
+    $('browserAudioHint').textContent=next.browserDisableAudioOutput===undefined
+      ? '等任务结束后重启本机服务，即可设置验证浏览器的音频输出。'
+      : '默认开启，仅影响验证用的临时浏览器。'
     $('proxyOptions').hidden=!next.browserProxy
     const localProxy=next.browserCheck && next.browserProxy==='local'
     $('proxyAddress').hidden=form.elements.browserProxyUrl.disabled=!localProxy

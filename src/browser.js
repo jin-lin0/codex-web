@@ -21,7 +21,7 @@ export const browserTool={
     selectors:{type:'array',items:selector,maxItems:50,description:'CSS selectors to measure after actions.'},
     actions:{type:'array',maxItems:48,items:{type:'object',additionalProperties:false,required:['type','selector'],
       properties:{type:{type:'string',enum:actions},selector,value:{type:'string',maxLength:4000,
-        description:'Text for fill or one of '+Object.keys(keys).join(', ')+' for press.'}}}}
+        description:'Text for fill. For press, specify a target selector and a single letter A-Z, digit 0-9, or one of '+Object.keys(keys).join(', ')+'.'}}}}
   }}
 }
 
@@ -40,11 +40,12 @@ function options(args,project) {
   check(!html || html.length<=schema.html.maxLength,'离线 HTML 超过 250000 字符，请改用本地项目网址。')
   check(Array.isArray(selectors) && selectors.length<=schema.selectors.maxItems && selectors.every(valid),'请选择最多 50 个有效的 CSS 选择器。')
   check(Array.isArray(steps) && steps.length<=schema.actions.maxItems,'一次验证最多执行 48 步。')
-  for (const step of steps) {
+  for (const [index,step] of steps.entries()) {
     fields(step,['type','selector','value'])
-    check(actions.includes(step.type) && valid(step.selector))
+    check(actions.includes(step.type) && valid(step.selector),'第 '+(index+1)+' 步需要支持的操作和有效的目标选择器 selector。')
     if (step.type==='fill') check(typeof step.value==='string' && step.value.length<=schema.actions.items.properties.value.maxLength)
-    if (step.type==='press') check(typeof step.value==='string' && Object.hasOwn(keys,step.value))
+    if (step.type==='press') check(typeof step.value==='string' && (Object.hasOwn(keys,step.value) || /^[a-zA-Z0-9]$/.test(step.value)),
+      '第 '+(index+1)+' 步请使用单个英文字母、数字或 '+Object.keys(keys).join('、')+'。')
   }
   const page=url===undefined ? null : pageURL(url,project.webPort)
   return {width,height,mobile,steps,selectors,waitMs,screenshot,source:{url:page,
@@ -176,8 +177,10 @@ async function render(client,input,signal,stage) {
     }
     if (type==='fill') await send('Input.insertText',{text:value})
     if (type==='press') {
+      const key=value==='Space' ? ' ' : value.length===1 ? value.toLowerCase() : value
+      const code=Object.hasOwn(keys,value) ? value : (/\d/.test(value)?'Digit':'Key')+value.toUpperCase()
       for (const action of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',{
-        type:action,key:value==='Space'?' ':value,code:value,windowsVirtualKeyCode:keys[value]})
+        type:action,key,code,windowsVirtualKeyCode:keys[value] ?? value.toUpperCase().charCodeAt(0)})
     }
     performed.push({type,selector})
     await pause(80)
@@ -223,7 +226,7 @@ export async function browserCheck(args,project,abort) {
     return await previews.run(abort,()=>withDeadline(abort,60000,timeout,async signal=>{
       if (input.source.url) input.source.access=await pageAccess(input.source.url,project,signal)
       phase='启动 Chrome'
-      return withChrome(signal,client=>render(client,input,signal,value=>{phase=value}))
+      return withChrome(signal,client=>render(client,input,signal,value=>{phase=value}),project.browserDisableAudioOutput)
     }))
   } catch (error) {
     const text=abort.aborted ? '浏览器验证已停止。' : error instanceof WebError ? error.message : '浏览器验证失败 · '+phase+'，请检查 Chrome 和网址。'

@@ -2,7 +2,7 @@ import { lstat, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { manageProfile, openInVSCode, providerData, threadInfo } from './profiles.js'
-import { workspaceGuidance, CodexRpc, listProfiles, cliEnvironment, initProfile } from './rpc.js'
+import { workspaceGuidance, toolGuidanceVersion, CodexRpc, listProfiles, cliEnvironment, initProfile } from './rpc.js'
 import { canWrite, checkHome, managed, matchesKey, profileHome, profileSnapshot, profileStamp, validateKey } from './credentials.js'
 import { confirmedUrl, previewModels, checkImageModel } from './models.js'
 import { analyze, iterationSettings, saveIterationSettings } from './iteration.js'
@@ -12,6 +12,7 @@ import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
 import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, saveAnalysis, saveChanges, supplements, readLocal, writeLocal } from './threads.js'
 import { settingsFile } from './settings-file.js'
 import { FileChanges } from './changes.js'
+import { Verification, verificationNote } from './verification.js'
 import { conversationRoute, History, readNative, textHistory, priorMessages, completedMessages } from './history.js'
 import { Details } from './details.js'
 import { proxySelector } from './preview-proxy.js'
@@ -43,7 +44,7 @@ export class Desk {
   #maxTasks = defaultMaxTasks
 
   constructor(options) {
-    this.#options = { ...options, env: cliEnvironment(options.env) }
+    this.#options = { ...options, env: cliEnvironment(options.env), cleanups:new Set() }
     this.#projects = new Projects(options)
   }
 
@@ -403,7 +404,7 @@ export class Desk {
     const workspace = await this.#workspace(projectId, additional)
     // Each permission change launches a new sandbox and rechecks the roots.
     const project = mode === 'chat' ? null : {
-      ...workspace, mode, path: workspace?.path ?? await realpath(this.#options.cwd),
+      ...workspace, mode, tempGuidance:toolGuidanceVersion, path: workspace?.path ?? await realpath(this.#options.cwd),
       paths: workspace?.paths ?? [], home: await realpath(this.#options.env.HOME || homedir())
     }
     // A manual edit must take effect even when the old CLI thread is still live.
@@ -437,6 +438,7 @@ export class Desk {
       project.sensitiveTool = saved?.threadId && !rotate ? !!saved.sensitiveTool :
         project.paths.length>0 && project.sensitiveFiles==='ask'
       project.browserTool = policy.browserCheck && (!saved?.threadId || rotate || !!saved.browserTool)
+      project.browserDisableAudioOutput = policy.browserDisableAudioOutput
       project.webPort = this.#options.webPort?.()
       if (project.browserTool) project.proxyFor=proxySelector(policy,this.#options.env)
     }
@@ -491,7 +493,7 @@ export class Desk {
     signal.addEventListener('abort', interrupt, { once: true })
     const { rpc } = session
     try {
-      let restored, newNative
+      let restored, newNative, changes, verification, history
       emit({ type: 'status', fresh })
       if (fresh) {
         await rpc.initialize()
@@ -511,7 +513,7 @@ export class Desk {
         check(!revision || saved,'找不到原对话记录，请刷新列表或新建对话。',409,'historyMissing')
         session.record = saved
         const resume = project && saved?.threadId && !rotate
-        let history, previousName
+        let previousName
         if (saved) check(saved.revision === revision,'会话已有更新，请从侧栏重新打开后继续。',409,'historyChanged')
         if (resume) {
           await readNative(rpc,home,saved.threadId,defaultProvider)
@@ -544,7 +546,7 @@ export class Desk {
         check(provider.id === session.info.provider, '当前服务商与所选配置不一致，请检查配置。', 502)
         // Keep the CLI's own developer instructions. Apply web constraints as
         // visible, profile-scoped guidance before the user's first request.
-        const changedScope = !resume || saved.mode !== mode || saved.additional?.join() !== additional.join()
+        const changedScope = !resume || saved.tempGuidance!==toolGuidanceVersion || saved.mode !== mode || saved.additional?.join() !== additional.join()
           || saved.browserEnabled !== project?.browserTool || saved.browserOrigin !== undefined
           || saved.sensitiveFiles !== project?.sensitiveFiles
           || !!saved.coordinating!==!!coordinator || saved.agents !== policy.allowAgents || saved.nativeApproval !== project?.nativeApproval
@@ -564,9 +566,6 @@ export class Desk {
             await rpc.injectHistory(session.threadId,completedMessages(blocks.at(-1).messages))
           }
           restored = 'native'
-        } else if (history?.length) {
-          await rpc.injectHistory(session.threadId, history)
-          restored = 'messages'
         }
         newNative = project && !resume
         if (newNative && previousName) session.record = {...saved,name:previousName}
@@ -588,20 +587,36 @@ export class Desk {
       if (body.images) await checkImageModel(rpc,session.info.provider,options.model)
       if (workspace) await this.#workspace(projectId, additional)
       check(!signal.aborted && this.#sessions.get(id) === session, '已停止。')
+      // Check the directory only after the route has been confirmed and the
+      // potentially slow summary has finished. Reuse the pre-turn scan.
+      let previousChecks
+      if (project) {
+        session.files=new FileChanges(session.project,event=>{ changes=event.changes; emit(event) })
+        session.verification=new Verification(session.project)
+        await session.files.start()
+        check(!signal.aborted && this.#sessions.get(id)===session,'已停止。')
+        if (Array.isArray(saved?.verification)) {
+          const rows=rotate ? saved.verification : saved.verification.filter(r=>r?.revision===revision)
+          previousChecks=verificationNote(rows,session.files.initialVersion)
+        }
+      }
+      if (history?.length) {
+        if (previousChecks && session.handoffNote) {
+          session.handoffNote.text+='\n\n'+previousChecks
+          history[0].text=session.handoffNote.text
+        }
+        await rpc.injectHistory(session.threadId,history)
+        restored='messages'
+      }
       if (newNative) await bindThread(home,id,session)
       if (goal) {
-        const guidance=[goal.instructions(rotate),coordinator?.instructions(),team?.worker?.owner.workerGuidance(team.worker)].filter(Boolean).join('\n')
+        const guidance=[goal.instructions(rotate),!rotate && previousChecks,coordinator?.instructions(),team?.worker?.owner.workerGuidance(team.worker)].filter(Boolean).join('\n')
         await rpc.injectHistory(session.threadId,[{role:'user',text:guidance}])
         check(!signal.aborted,'已停止。')
       }
       emit({ type: 'ready', ...session.info, ...options,native:!!session.record?.threadId,sensitiveTool:!!session.record?.sensitiveTool,
         route: session.route, resumed: !!restored, restored, rotated:!!rotate, handoffNote:session.handoffNote, stats:{...stats},project:session.projectRef })
-      let usage, turn, changes, failure
-      if (project) {
-        session.files=new FileChanges(session.project,event=>{ changes=event.changes; emit(event) })
-        await session.files.start()
-        check(!signal.aborted && this.#sessions.get(id)===session,'已停止。')
-      }
+      let usage, turn, failure
       try {
         usage = await runTurn(session, body.prompt, {...options,images:body.images}, emit, () => {
           turn=session.activeTurn
@@ -623,14 +638,19 @@ export class Desk {
             if (changes) await saveChanges(home,id,turn,changes)
           }
         } catch { emit({type:'warning',message:'本轮文件变更记录未完整保存。'}) }
-        session.files=null
+        await checkpoint
+        if (turn && session.record && session.verification) {
+          const {initialVersion,finalVersion,lastWrite}=session.files
+          const changed=initialVersion!==finalVersion || !!(changes?.files.length || changes?.hidden || changes?.partial)
+          verification=session.verification.finish(session.record,finalVersion,changed,lastWrite)
+        }
+        session.files=session.verification=null
       }
-      await checkpoint
       if (coordinator?.unread.length && session.goalAnswer && session.goalAnswer.state!=='blocked') {
         // Give the lead one bounded review when it ends without collecting work.
         session.goalAnswer.state=coordinator.unread.some(e=>!e.reminded)?'continue':'blocked'
       }
-      if (goal) stats.goal=goal.finish(session.goalAnswer,session.interrupted || signal.aborted,session.forced)
+      if (goal) stats.goal=goal.finish(session.goalAnswer,session.interrupted || signal.aborted,session.forced,verification?.signature)
       session.lastOptions = options
       stats[callsKey] = stats.calls
       if (project) stats.nativeTotal = session.cliTotal
@@ -648,13 +668,13 @@ export class Desk {
         if (goal) stats.goal=goal.status('error')
         emit({type:'warning',message:'对话记录未完整保存，请在刷新前复制重要内容。'})
       }
-      if (stored && goal?.persistent) goal.record(progress())
+      if (stored && goal?.persistent) goal.record(progress(),verification?.note)
       if (stored && stats.goal?.state==='analyze') {
         // Persist the primary turn before involving another model. A queued
         // correction wins over both the analysis and its proposed next step.
         if (progress().queued) stats.goal=goal.status('continue')
         else {
-          emit({type:'activity',phase:'analysis',status:'正在准备独立分析…'})
+          emit({type:'activity',phase:'analysis',status:goal.repeatedChecks?'多轮验证结果相同，正在分析其他改进方向…':'正在准备独立分析…'})
           session.analyzing=true
           let result
           try {
@@ -805,5 +825,9 @@ export class Desk {
     this.#summaries.clear()
     for (const id of this.#sessions.keys()) this.forget(id)
     for (const rpc of this.#settings.values()) rpc.close()
+  }
+
+  async waitForCleanup() {
+    await Promise.all(this.#options.cleanups)
   }
 }

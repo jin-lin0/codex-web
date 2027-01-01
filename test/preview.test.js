@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { link, mkdir, readdir, realpath, rename, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import { readEvents } from '../public/api.js'
@@ -14,6 +15,17 @@ import { chromePath } from '../src/chrome.js'
 import { browserCheck } from '../src/browser.js'
 
 const chromium={skip:!chromePath() && '需要安装 Chrome 或设置 CHROME_PATH',timeout:45000}
+
+test('浏览器游戏按键发送字母、数字和功能键，遗漏选择器或组合键会明确报错',chromium,async()=>{
+  const run=actions=>browserCheck({actions,screenshot:false,
+    html:'<canvas tabindex="0"></canvas><output></output><script>document.onkeydown=e=>document.querySelector("output").textContent+=e.key+"/"+e.code+" "</script>'},
+    {browserTool:true},new AbortController().signal)
+  assert.match((await run([{type:'press',value:'q'}])).contentItems[0].text,/第 1 步.*selector/)
+  assert.match((await run([{type:'press',value:'Ctrl+R',selector:'canvas'}])).contentItems[0].text,/单个英文字母/)
+  const result=await run(['q','J','r','2','Enter'].map(value=>({type:'press',value,selector:'canvas'})))
+  assert.ok(result.success,result.contentItems[0].text)
+  assert.match(JSON.parse(result.contentItems[0].text).text,/q\/KeyQ j\/KeyJ r\/KeyR 2\/Digit2 Enter\/Enter/)
+})
 
 test('Python 预览不输出网址时，真实 CLI 只在浏览器核实服务归属并完成验证后交接',chromium,async t=>{
   // Do not print a URL: the CLI may deliver the first output only to the
@@ -247,14 +259,40 @@ test('移除手填站点后兼容旧策略，阻止不相关服务、敏感路�
   await writeFile(join(app.home,'.codex-demo','web-policy.json'),JSON.stringify({browserOrigin:app.address,keepAlive:9}))
   const {policy,version}=await api('policy',{profile})
   assert.equal(policy.browserCheck,true)
+  assert.equal(policy.browserDisableAudioOutput,true)
   assert.equal(policy.keepAlive,9)
   assert.equal(Object.hasOwn(policy,'browserOrigin'),false)
   assert.equal((await post('policy',{profile,version,policy:{...policy,browserOrigin:app.url}})).status,400)
   assert.equal((await post('testBrowser',{url:app.url})).status,400)
-  for (const args of [{url:app.address},{width:4097},{height:4097},{waitMs:15001},{method:'Page.navigate'},{html:'x',url:origin},
+  assert.equal((await post('testBrowser',{browserDisableAudioOutput:'false'})).status,400)
+  assert.equal((await post('policy',{profile,version,policy:{...policy,browserDisableAudioOutput:0}})).status,400)
+  for (const args of [{browserDisableAudioOutput:false},{url:app.address},{width:4097},{height:4097},{waitMs:15001},{method:'Page.navigate'},{html:'x',url:origin},
     {html:'a'.repeat(250001)},{actions:[{type:'eval',selector:'body'}]},{actions:[{type:'fill',selector:'input',value:'a'.repeat(4001)}]}]) {
     assert.equal((await browserCheck(args,{browserTool:true},new AbortController().signal)).success,false)
   }
+})
+
+test('验证浏览器默认禁用音频输出，关闭后只影响当前配置的 Chrome',chromium,async t=>{
+  const launches=[]
+  const observe=({process:child})=>child.once('spawn',()=>{
+    if (child.spawnfile===chromePath()) launches.push(child.spawnargs.filter(arg=>['--disable-audio-output','--mute-audio'].includes(arg)))
+  })
+  subscribe('child_process',observe)
+  t.after(()=>unsubscribe('child_process',observe))
+  const app=await fixture({respond:e=>e.n===1 && toolAction(e,'browser_check',{})})
+  t.after(()=>app.close())
+  const {api,post}=await client(app)
+  const profile='demo'
+  const {policy,version}=await api('policy',{profile})
+  assert.equal(policy.browserDisableAudioOutput,true)
+  await api('testBrowser')
+  await api('policy',{profile,version,policy:{...policy,browserDisableAudioOutput:false}})
+  assert.equal((await api('policy',{profile})).policy.browserDisableAudioOutput,false)
+  assert.equal((await api('policy',{profile:'ocean'})).policy.browserDisableAudioOutput,true)
+  const response=await post('ask',{profile,id:randomUUID(),mode:'ask',model:'',effort:'',prompt:'检测浏览器',revision:0,route:''})
+  const events=await Array.fromAsync(readEvents(response.body))
+  assert.equal(events.at(-1).type,'done')
+  assert.deepEqual(launches,[['--disable-audio-output','--mute-audio'],[]])
 })
 
 test('自动核对本地服务归属，支持站内跳转，阻止跨端口、持久状态和表单写入',chromium,async t=>{

@@ -176,6 +176,7 @@ export async function saveThread(home, id, session, prompt, images, steers) {
     Object.assign(record,{threadId,turnId,agents:session.policy.allowAgents,nativeApproval:session.project.nativeApproval})
     record.sensitiveFiles=session.project.sensitiveFiles
     record.browserEnabled=session.project.browserTool
+    record.tempGuidance=session.project.tempGuidance
     record.coordinating=!!session.coordinator
     record.avoidIdle=session.policy.avoidIdle
     delete record.browserOrigin

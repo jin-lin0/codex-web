@@ -9,12 +9,13 @@ function defaults(profile) {
   const pirten = profile.toLowerCase() === "pirten";
   return {
     auto: pirten,
-    prepare: 75,
-    force: 99,
+    prepare: pirten ? 58 : 75,
+    force: pirten ? 75 : 99,
     cliModels: pirten,
     workspaceOnly: false,
     sensitiveFiles: "deny",
     browserCheck: true,
+    browserDisableAudioOutput: true,
     browserProxy: "env",
     browserProxyUrl: "",
     disableApps: false,
@@ -170,6 +171,7 @@ export const handoffHeader =
 
 // Local handoffs also carry the last verified checkpoint during an outage.
 export function handoff(messages, count = 40, summary = "") {
+  messages = conversationMessages(messages);
   const lines = [handoffHeader];
   const first = messages.find((m) => m.role === "user");
   if (first) lines.push("最初需求：" + clip(redact(first.text), 1800));
@@ -197,4 +199,10 @@ export function handoff(messages, count = 40, summary = "") {
     lines.push(label + "：" + clip(redact(item.text), limit));
   }
   return lines.filter(Boolean).join("\n");
+}
+
+// Only drop scheduler prompts identified by the server's saved turn metadata.
+// A real user may quote the same text or add instructions within that turn.
+export function conversationMessages(messages) {
+  return messages.filter(m => m.role !== "user" || !m.goalStep);
 }

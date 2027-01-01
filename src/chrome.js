@@ -92,7 +92,7 @@ async function stop(child,exited) {
   }
 }
 
-export async function withChrome(signal,run) {
+export async function withChrome(signal,run,disableAudioOutput=true) {
   signal.throwIfAborted()
   const bin=chromePath()
   check(bin,'未找到 Chrome 或 Chromium，请安装浏览器或在启动时指定 CHROME_PATH。')
@@ -104,6 +104,8 @@ export async function withChrome(signal,run) {
     // Disable implicit loopback proxy bypass and non-proxied peer connections.
     child=spawn(bin,[
       '--headless=new','--no-first-run','--no-default-browser-check','--disable-sync',
+      // Request a fake output stream. Muting alone can still open the sound device.
+      ...(disableAudioOutput ? ['--disable-audio-output','--mute-audio'] : []),
       '--disable-background-networking','--disable-component-update','--disable-default-apps',
       '--disable-extensions','--disable-breakpad','--disable-quic','--disable-dev-shm-usage',
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp','--proxy-bypass-list=<-loopback>',

@@ -119,7 +119,7 @@
           <div id="pendingMessages" hidden></div>
           <form class="composer" id="composer">
             <div id="goalOptions" hidden>
-              <label title="完成或受阻后独立分析，建议交回主模型执行。分析沿用主任务权限，仅用提示词要求只读。"><input type="checkbox" id="goalPersistent" disabled>持续迭代优化</label>
+              <label title="完成、受阻或多轮验证重复时独立分析，建议交回主模型执行。分析沿用主任务权限，仅用提示词要求只读。"><input type="checkbox" id="goalPersistent" disabled>持续迭代优化</label>
               <label>最多自动续做 <input type="number" id="goalLimit" min="1" max="100" required disabled value="100"> 次</label>
             </div>
             <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
@@ -534,6 +534,8 @@
           <fieldset class="row-group" id="browserPolicy" hidden>
             <label class="switch-row">浏览器验证<input type="checkbox" role="switch" name="browserCheck"></label>
             <div id="browserOptions">
+              <label class="switch-row" id="browserAudioPolicy" hidden>禁用音频输出<input type="checkbox" role="switch" name="browserDisableAudioOutput" checked aria-describedby="browserAudioHint"></label>
+              <p id="browserAudioHint" class="muted"></p>
               <div class="option-row" id="proxyOptions">
                 <span>公网代理</span>
                 <div class="segments" role="group" aria-label="公网代理">
@@ -574,7 +576,7 @@
       <div class="dialog-body settings-scroll" id="iterationScroll">
         <p id="iterationLoading" class="muted" role="status"></p>
         <form id="iterationForm" hidden>
-          <p class="muted">主模型报告完成或受阻时，分析模型在独立会话中审查一次。有建议就交回主模型，沿用目标的剩余次数。没有可行方向或分析失败时停止。</p>
+          <p class="muted">主模型报告完成、受阻或多轮验证重复时，分析模型在独立会话中审查一次。有建议就交回主模型，沿用目标的剩余次数。没有可行方向或分析失败时停止。</p>
           <label>分析模型配置<select id="iterationProfile"></select></label>
           <div id="iterationTarget" hidden>
             <div class="model-field">

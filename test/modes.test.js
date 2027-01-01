@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { link, mkdir, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, readFile, realpath, rename, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Approvals } from '../src/approvals.js'
 import { readEvents } from '../public/api.js'
@@ -48,7 +48,7 @@ async function conversation(t) {
     body.revision = events.at(-1).revision
     return { ready, approvals:events.filter(e => e.type === 'approval'), warnings:events.filter(e=>e.type==='warning'), request:app.requests.at(-1) }
   }
-  return { home, ask, grant, command, outputs, body, post, api, actions, address:app.address }
+  return { home, ask, grant, command, outputs, body, post, api, actions, address:app.address, restart:app.restart }
 }
 
 test('无沙箱校验独立的服务商路由，允许联网和读写模拟敏感文件，切回增强访问立即收回权限', {timeout:45000}, async t=>{
@@ -83,6 +83,40 @@ test('无沙箱支持不挂载项目的对话',async t=>{
   command('echo sample > "'+file+'"')
   await ask('full')
   assert.equal(await readFile(file,'utf8'),'sample\n')
+})
+
+test('macOS 无沙箱默认命令沿用服务的 Node，并给 tsx 的本地套接字留足路径空间',
+  {skip:process.platform!=='darwin',timeout:30000},async t=>{
+    const {ask,actions,outputs}=await conversation(t)
+    // Omit login just like a model-issued command. A login shell can
+    // let path_helper put an older system-wide Node before the server's.
+    actions.push({name:'exec_command',args:{cmd:`node -e 'const path=require("node:path")
+      const socket=path.join(process.env.TMPDIR,"tsx-"+process.getuid(),"99999.pipe")
+      console.log(process.version,Buffer.byteLength(socket)<104?"fits":"too-long")'`}})
+    const {request}=await ask('full')
+    assert.ok(String(outputs.at(-1)).includes(process.version+' fits'))
+    assert.match(request.text,/pnpm exec tsx -e/)
+  })
+
+test('无沙箱工具使用私有临时目录，关闭 CLI 后回收临时文件且不跟随外部链接',async t=>{
+  const {home,ask,command,api,body,restart}=await conversation(t)
+  const {profile}=body
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,keepAlive:60}})
+  const file=join(home,'保留.txt')
+  const marker=join(home,'临时目录位置')
+  await writeFile(file,'keep')
+  command('test -d "$TMPDIR" && test "$TMPDIR" = "$TEMP" && test "$TMP" = "$TEMP" && '+
+    'printf %s "$TMPDIR" > "'+marker+'" && mkdir "$TMPDIR/preview" && '+
+    'ln -s "'+file+'" "$TMPDIR/preview/link" && echo test > "$TMPDIR/preview/log"')
+  const {request}=await ask('full')
+  assert.match(request.text,/\$TMPDIR/)
+  const temp=await readFile(marker,'utf8')
+  assert.match(temp,/codex-web-[^/]+\/tools-[^/]+$/)
+  assert.equal(await readFile(join(temp,'preview/log'),'utf8'),'test\n')
+  await restart()
+  await assert.rejects(stat(temp),{code:'ENOENT'})
+  assert.equal(await readFile(file,'utf8'),'keep')
 })
 
 test('无项目按需审批只授权指定目录，拒绝和下一轮都无法在该处写入', {timeout:45000}, async t => {

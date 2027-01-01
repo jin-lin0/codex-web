@@ -113,9 +113,16 @@ function supportsMacDenies(tools) {
 }
 
 async function projectMode(project,tools) {
+  const temp=tools?.env.TMPDIR
+  const temporary=temp && {TMPDIR:temp,TMPPREFIX:join(temp,'zsh'),TMP:temp,TEMP:temp}
   if (project.mode==='full') {
     return {cwd:project.path,runtimeWorkspaceRoots:project.paths,approvalPolicy:'never',
-      sandbox:'danger-full-access',config:{}}
+      sandbox:'danger-full-access',config:{
+        // macOS login shells run path_helper and can replace the selected
+        // Node with an older /usr/local/bin/node, including for pnpm children.
+        ...(process.platform==='darwin' && {allow_login_shell:false}),
+        ...(temporary && {shell_environment_policy:{set:temporary}})
+      }}
   }
   const permissions = 'desk-' + randomUUID()
   const attached = project.paths.length>0
@@ -175,17 +182,21 @@ async function projectMode(project,tools) {
     config: {
       permissions: { [permissions]: rules },
       // zsh here-documents use TMPPREFIX independently of TMPDIR.
-      shell_environment_policy: { inherit:'core', ...(tools && {set:{TMPPREFIX:join(tools.env.TMPDIR,'zsh')}}) },
+      shell_environment_policy: { inherit:'core', ...(temporary && {set:temporary}) },
       allow_login_shell: false
     }
   }
 }
 
+export const toolGuidanceVersion=2
+
 export function workspaceGuidance(project, allowAgents) {
   const root = project.home
-  const references=project.paths.length
+  const references=(project.paths.length
     ? ' Treat @path as a reference relative to the first workspace. For @"[N] folder/path", use workspace N (1-based), where folder is its name. File references do not grant permissions.'
-    : ''
+    : '')+' Keep disposable files under the current $TMPDIR. The service removes its private directory on CLI exit. Do not append rm -f or rm -rf cleanup to verification commands. Stop your own services, verify their ports closed and collect results before finishing. Temporary paths and process IDs do not carry across threads.'
+    +' For checks importing project packages, use the project’s runner from its directory (e.g. pnpm exec tsx -e with project-relative imports). Scripts under $TMPDIR do not resolve packages from the project by default. For a temporary CommonJS/tsx script, scope NODE_PATH="$PWD/node_modules" to that command only. For ESM, resolve imports from the project. Never bypass a rejected cleanup command.'
+    +(process.platform==='darwin' ? ' Use non-login commands (login: false) to keep the selected Node version. Use macOS-compatible shell syntax.' : '')
   const delegation=project.teamTools ? ' Delegate only through the authorized Web team tools for the current objective.' :
     allowAgents ? '' : ' Never delegate to other agents.'
   const preview=project.browserTool
@@ -229,7 +240,7 @@ export class CodexRpc {
   onEvent = () => {}
   onClose = () => {}
 
-  constructor(profile, { cwd, env }, project = null, history = false, policy = {}) {
+  constructor(profile, { cwd, env, cleanups }, project = null, history = false, policy = {}) {
     this.#project = project
     check(profileName(profile))
     this.#disableMcp = policy.disableMcp
@@ -256,7 +267,7 @@ export class CodexRpc {
     // Keep profile/credential selection entirely in codex-profile, including project mode.
     // Resolve the profile in a neutral directory before starting or resuming a project.
     let temp
-    if (project && (project.paths.length || project.mode==='enhanced' || process.platform==='darwin')) {
+    if (project && (project.paths.length || project.mode==='enhanced' || project.mode==='full' || process.platform==='darwin')) {
       temp = mkdtempSync(join(realpathSync(cwd),'tools-'))
       const bins = [dirname(process.execPath)]
       const appleTools = '/Library/Developer/CommandLineTools/usr/bin'
@@ -271,9 +282,20 @@ export class CodexRpc {
     child.once('error', () => this.close())
     child.stdin.on('error', () => this.close())
     child.stdout.on('error', () => this.close())
-    child.once('close', () => {
-      this.close()
-      if (temp) rm(temp,{recursive:true,force:true,maxRetries:3}).catch(()=>{})
+    // Shutdown must also wait for writers already evicted from the session
+    // map. A signalled process may still be releasing locks and temp files.
+    const cleanup=Promise.withResolvers()
+    cleanups?.add(cleanup.promise)
+    child.once('close', async () => {
+      try {
+        this.close()
+        if (temp) await rm(temp,{recursive:true,force:true,maxRetries:3})
+      } catch {
+        console.warn('工具临时目录未能清理，服务退出时将再次尝试。')
+      } finally {
+        cleanups?.delete(cleanup.promise)
+        cleanup.resolve()
+      }
     })
     const reader = createInterface({ input: child.stdout, crlfDelay: Infinity })
     reader.on('line', line => {

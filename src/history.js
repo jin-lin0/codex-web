@@ -57,6 +57,9 @@ export async function nativeHandoff(thread) {
   } finally { await file.close() }
 }
 
+// Older threads may contain the retired second reminder as a user steer.
+const legacyReminder='即将强制交接。请勿再启动长耗时检查或新改造。优先等待已启动的测试和构建返回最终退出码，避免频繁轮询，关闭本次预览并简述未完成项。新线程无法接收旧进程。'
+
 // Only project the same public text and summaries as the live event stream.
 // Never pass through raw tool parameters, output, patches or hidden instructions.
 function messagesFor(turn, scope, capture, goal, includeImages) {
@@ -68,7 +71,8 @@ function messagesFor(turn, scope, capture, goal, includeImages) {
       const parts = [], images = []
       for (const part of item.content) {
         // CLI records turn/steer as a user message, including our own reminder.
-        if (messages.length && part.type==='text' && part.text===(goal ? goalReminder : handoffReminder)) continue
+        if (messages.length && part.type==='text' &&
+            (goal ? part.text===goalReminder || part.text===legacyReminder : part.text===handoffReminder)) continue
         if (part.type === 'text' && typeof part.text === 'string') parts.push(part.text)
         if (part.type === 'image' && includeImages && imageCount<limits.images && validImage(part.url)) {
           images.push(part.url)

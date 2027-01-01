@@ -1,4 +1,5 @@
 import { lstat, opendir, realpath } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { isCurrentProject, projectPath } from './projects.js'
 import { displayablePath, localPath, visiblePath } from './finder.js'
@@ -7,6 +8,18 @@ import { isBuildOutput } from '../public/rules.js'
 // Compare metadata, never file contents. A directory comparison can also see
 // another writer; keep it distinguishable from a completed CLI patch.
 const maxEntries=30000, maxChanges=2000
+
+// Reuse the existing directory scans; never read source contents or infer
+// a revision from a truncated scan. Directory enumeration order can vary.
+function version(snapshot) {
+  if (!snapshot || snapshot.partial) return
+  const hash=createHash('sha256')
+  for (const path of [...snapshot.files.keys()].sort()) {
+    const {key,stamp}=snapshot.files.get(path)
+    hash.update(JSON.stringify([path,key,stamp]))
+  }
+  return hash.digest('hex')
+}
 const skipped=/^(?:\.git|\.svn|\.hg|node_modules|__pycache__|\.cache|\.next|\.venv|\.DS_Store)$/i
 
 // Display names only. Never treat a tool-supplied path as a workspace grant.
@@ -24,7 +37,7 @@ async function metadata(file) {
     const stat=await lstat(file,{bigint:true})
     if (!stat.isFile() || stat.nlink!==1n) return undefined
     return {key:stat.dev+':'+stat.ino+':'+stat.birthtimeNs, stamp:stat.size+':'+stat.mtimeNs+':'+stat.ctimeNs,
-      born:Number(stat.birthtimeMs),modified:Number(stat.mtimeMs)}
+      born:Number(stat.birthtimeMs),modified:Number(stat.mtimeMs),changed:Number(stat.ctimeMs)}
   } catch (error) { return error.code==='ENOENT' ? null : undefined }
 }
 
@@ -123,6 +136,7 @@ export class FileChanges {
 
   async start() {
     if (this.full && this.project.paths.length) this.before=await snapshot(this.project)
+    this.initialVersion=version(this.before)
   }
 
   record(source,kind,file,destination) {
@@ -217,6 +231,7 @@ export class FileChanges {
     if (this.before) {
       const after=await snapshot(this.project)
       this.partial ||= this.before.partial || after.partial
+      if (!this.partial) this.finalVersion=version(after)
       // A truncated scan or a replaced root must not turn missing observations
       // into a mass deletion or claim every existing file was added.
       if (this.partial) {
@@ -224,6 +239,13 @@ export class FileChanges {
         for (const key of after.files.keys()) if (!this.before.files.has(key)) after.files.delete(key)
       }
       compare(this.before.files,after.files,(...args)=>this.record('directory',...args))
+      // A removal doesn't leave a file timestamp to compare with the check.
+      // Leave the version unconfirmed when the order cannot be established.
+      if (this.finalVersion && !this.partial && !this.hidden &&
+        [...this.files.values()].every(f=>['add','update'].includes(f.kind))) {
+        this.lastWrite=0
+        for (const file of after.files.values()) this.lastWrite=Math.max(this.lastWrite,file.changed,file.modified)
+      }
     }
     this.publish()
   }

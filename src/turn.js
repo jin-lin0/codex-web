@@ -307,6 +307,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       }
       if (approvals) {
         approvals.observe(method, event)
+        session.verification?.observe(method,event.item)
         session.files?.observe(method,event.item)
         activity(method, event)
         const tool = event.item?.type

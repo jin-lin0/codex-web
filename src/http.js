@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pageHeaders, servePage } from './web.js'
@@ -37,7 +37,13 @@ async function readJson(req, allowImages) {
 
 export async function start({ port = 48621, env, choose, openEditor, openFinder } = {}) {
   const token = randomUUID()
-  const cwd = await mkdtemp(join(tmpdir(), 'codex-web-'))
+  // macOS sun_path holds 104 bytes including the terminator. Keep space
+  // for tool sockets below the private per-CLI directory (e.g. tsx).
+  let root=tmpdir()
+  if (process.platform==='darwin' && Buffer.byteLength(join(await realpath(root),'codex-web-XXXXXX','tools-XXXXXX'))+32>=104) {
+    root='/private/tmp'
+  }
+  const cwd = await mkdtemp(join(root, 'codex-web-'))
   const desk = new Desk({cwd, env, choose, openEditor, openFinder,webPort:()=>server.address()?.port})
   const jobs = new Jobs(desk)
   const teams = new Teams(desk,jobs)
@@ -80,8 +86,10 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
         case 'reveal': return json(res,await desk.reveal(body))
         case 'testBrowser': {
           // The settings diagnostic can only render the built-in offline probe.
-          fields(body,[])
-          const probe=browserCheck({},{browserTool:true},AbortSignal.any([control.signal,shutdown.signal]))
+          fields(body,['browserDisableAudioOutput'])
+          const {browserDisableAudioOutput=true}=body
+          check(typeof browserDisableAudioOutput==='boolean')
+          const probe=browserCheck({},{browserTool:true,browserDisableAudioOutput},AbortSignal.any([control.signal,shutdown.signal]))
           checks.add(probe)
           try {
             const {success,contentItems:[result]}=await probe
@@ -171,6 +179,7 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
       await Promise.all([tasks,...checks])
       server.closeAllConnections()
       await closed
+      await desk.waitForCleanup()
       await rm(cwd, {recursive: true, force: true})
     }
   }

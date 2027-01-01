@@ -142,6 +142,24 @@ test('构建、测试和后续有其他操作的命令即使打印本机网址�
   await result
 })
 
+test('58 次提醒一次，70 次不再提醒，75 次等构建结束后强制交接',async()=>{
+  const {session,requests,emit,start,complete,result}=turn(57)
+  Object.assign(session.policy,{prepare:58,force:75})
+  start('build','pnpm build')
+  await settle()
+  assert.deepEqual(requests,['turn/start','turn/steer'])
+  for (let calls=58;calls<=75;calls++) {
+    emit('thread/tokenUsage/updated',{tokenUsage:{}})
+    await settle()
+    assert.deepEqual(requests,['turn/start','turn/steer'])
+  }
+  emit('item/completed',{item:{type:'commandExecution',id:'build',status:'completed',exitCode:0}})
+  await settle()
+  assert.deepEqual(requests,['turn/start','turn/steer','turn/interrupt'])
+  complete('interrupted')
+  await result
+})
+
 test('第 99 次调用仍在等待前台测试，服务商确认已达 100 轮上限后交接',async()=>{
   const {session,requests,start,emit,complete,result}=turn(98)
   start('tests','pnpm test')

@@ -10,6 +10,20 @@ import { handoff } from '../src/policy.js'
 
 const chat = (profile,mode='chat')=>({profile,mode,id:randomUUID(),revision:0,route:'',effort:'',model:''})
 
+test('交接剔除服务端续做和交接指令，同时保留真实用户引用、补充和助手结果',()=>{
+  const messages=[{role:'user',text:'原始目标'},
+    {role:'user',text:'【网页强制交接】自动消息',goalStep:'handoff'},
+    {role:'assistant',text:'第一项成果'},
+    {role:'user',text:'【网页目标续做】自动消息',goalStep:'continue'},
+    {role:'user',text:'【网页目标续做】用户引用',steer:true},
+    {role:'assistant',text:'最新成果'}]
+  for (const prompt of [handoff(messages,2),summaryPrompt(messages),summaryPrompt(messages,{count:1,text:'旧摘要'})]) {
+    assert.doesNotMatch(prompt,/自动消息/)
+    assert.match(prompt,/用户引用/)
+    assert.match(prompt,/最新成果/)
+  }
+})
+
 async function ask(connection,body,prompt,options={}) {
   const response = await connection.post('ask',{...body,...options,prompt})
   const events = await Array.fromAsync(readEvents(response.body))

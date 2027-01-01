@@ -9,7 +9,7 @@ import { limits, relayHandoff, isElevatedMode } from '../public/rules.js'
 import { projectActivity } from './activity.js'
 import { check, fields, chatId, profileName, validImage, turnError } from './validation.js'
 import { providerData } from './profiles.js'
-import { checkThreadPath, indexes, readThread, removeThread, readChanges, supplements, writeIndex } from './threads.js'
+import { checkThreadPath, indexes, readThread, removeThread, readChanges, readAnalyses, supplements, writeIndex } from './threads.js'
 
 export function conversationRoute(profile, provider, projectId) {
   const target = projectId ? createHash('sha256').update(provider.route + projectId).digest('hex') : provider.route
@@ -113,15 +113,17 @@ function messagesFor(turn, scope, capture, goal, includeImages) {
 
 // Only reuse registered directories for labels. Older transcripts can
 // still show ordinary file names without a separate change log.
-async function activityOptions(home,record,projects) {
+async function activityOptions(home,record,projects,preview=false) {
+  const analyses=record?.hasAnalysis ? await readAnalyses(home,record.id).catch(()=>null) : null
+  if (preview) return {analyses}
   const changes=record ? await readChanges(home,record.id).catch(()=>null) : null
   const roots=await Promise.all((record?.additional || []).map(async id=>
     (await projects.resolve(id).catch(()=>null))?.path))
-  return {changes,roots,userHome:await realpath(dirname(home))}
+  return {analyses,changes,roots,userHome:await realpath(dirname(home))}
 }
 
 async function transcript(rpc, thread, blocks, previous, record, options) {
-  const {omitTurn,capture,includeNotes=!!capture,restoreImages,changes}=options
+  const {omitTurn,capture,includeNotes=!!capture,restoreImages,changes,analyses}=options
   // Keep the CLI's lightweight pages for previews, summaries and conversations
   // that never received image input from this app.
   const includeImages = !!record?.nativeImages && (!!capture || restoreImages)
@@ -160,6 +162,7 @@ async function transcript(rpc, thread, blocks, previous, record, options) {
       for (const turn of turns) {
         if (turn.id === omitTurn) continue
         const items = messagesFor(turn,scope,capture,record?.goalTurns?.[turn.id],includeImages)
+        if (items.length && analyses?.[turn.id]) items.at(-1).analysis=analyses[turn.id]
         if (items.length && changes?.[turn.id]) items.at(-1).changes=changes[turn.id]
         if (!items.length && messages.length && turn.items.some(item=>item.type==='contextCompaction')) {
           messages.at(-1).compacted = true
@@ -424,12 +427,12 @@ export class History {
     check(body.recent===undefined || Number.isSafeInteger(body.recent) && body.recent>=1 && body.recent<=10000)
     const blocks = await supplements(home,record)
     const preview = action === 'previewChat'
-    const activity=thread && !preview ? await activityOptions(home,record,projects) : {}
+    const activity=thread ? await activityOptions(home,record,projects,preview) : {}
     const {messages,last,historyCursor} = thread
       ? await readTranscript(rpc,home,thread,record,blocks,
           {capture:preview ? undefined : capture,includeNotes:true,...activity,recent:body.recent},archived)
       : {messages:blocks.flatMap(b=>b.messages)}
-    if (preview) return {messages:messages.map(({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState})=>({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState}))}
+    if (preview) return {messages:messages.map(({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState,analysis})=>({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState,analysis}))}
     // Older indexes didn't recognize rejected compaction. Recover only from
     // the latest native turn so a past failure cannot rotate a healthy thread.
     const recovered = record && last?.status==='failed' && !relayHandoff(record.stats) && relayHandoff(turnError(last.error))

@@ -300,7 +300,7 @@ export function messageNode(item, profile, retry) {
   if (item.goalStep) {
     const step=el('details','goal-step')
     const title=el('summary')
-    const label=({review:'自动核对目标',wait:'定时复查',retry:'自动重试',verify:'自动复核成果',replan:'重新规划'})[item.goalStep] || '自动续做'
+    const label=({review:'自动核对目标',wait:'定时复查',retry:'自动重试',verify:'自动复核成果',replan:'重新规划',suggestion:'按分析建议续做'})[item.goalStep] || '自动续做'
     title.append(icon('target'),label,icon('chevron'))
     step.append(title,el('div','plain',item.text.split('\n')[0]))
     node.append(step)
@@ -313,6 +313,16 @@ export function messageNode(item, profile, retry) {
     node.append(gallery)
   }
   node.append(body)
+  if (item.analysis) {
+    const {state,profile,model,text,usage}=item.analysis
+    const card=el('details','goal-step')
+    card.open=true
+    const title=el('summary')
+    const label=({error:'分析失败，已停止',suggestion:'分析建议',complete:'分析确认完成',blocked:'暂无可行方向'})[state]
+    title.append(icon('target'),[label,profile,model,usage && usage.toLocaleString()+' tokens'].filter(Boolean).join(' · '),icon('chevron'))
+    card.append(title,el('div','plain',text))
+    node.append(card)
+  }
   if (item.goalRetry) node.append(el('div','goal-result','服务暂时不可用，本轮未完成'))
   if (Object.hasOwn(goalStates,item.goalState)) {
     const status=el('div','goal-result '+item.goalState)

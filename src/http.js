@@ -11,7 +11,7 @@ import { browserCheck } from './browser.js'
 import { check, WebError, publicError, fields, chatId } from './validation.js'
 
 const historyRoutes = new Set(['listChats','openChat','earlier','renameChat','archiveChat','restoreChat','deleteChat','previewChat','attachChat','batchChats'])
-const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'taskSettings', 'summary', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'reveal', 'approval', 'testBrowser', 'team', 'teamRun','tasks','cancelQueued','notes','inspect', ...historyRoutes])
+const routes = new Set(['profiles', 'createProfile', 'openConfig', 'settings', 'defaults', 'models', 'save', 'endpoint', 'ask', 'running', 'watch', 'control', 'policy', 'taskSettings', 'summary', 'iteration', 'detail', 'forget', 'projects', 'project', 'workspace', 'projectFiles', 'reveal', 'approval', 'testBrowser', 'team', 'teamRun','tasks','cancelQueued','notes','inspect', ...historyRoutes])
 
 function json(res, value, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -106,6 +106,7 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
         case 'approval':
           return json(res, await desk.decide(body))
         case 'detail': return json(res,desk.details.read(body))
+        case 'iteration': return json(res,await desk.iteration(body))
         case 'summary': return json(res,await desk.summary(body))
         case 'policy': return json(res,await desk.policy(body))
         case 'taskSettings': {

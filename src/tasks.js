@@ -45,13 +45,14 @@ export function taskRow(job,terminal) {
   const stats=terminal?.stats || job.usage?.stats || job.ready?.stats
   const clock=job.clock.view(job.policy?.stallMinutes)
   const state=terminal ? terminal.interrupted || terminal.code==='interrupted'?'stopped':
-    terminal.type==='error' || terminal.stored===false?'failed':
+    terminal.type==='error' || terminal.stored===false || stats?.goal?.analysis?.state==='error'?'failed':
     ['blocked','limit','stalled','unclear','error'].includes(stats?.goal?.state)?'blocked':'done'
     :job.controller.signal.aborted?'stopping':job.pending.size || job.wait?.goal.state==='input' && !job.queue.length?'approval':clock.phase==='waiting'?'waiting':'running'
+  const goal=job.wait?.goal || stats?.goal
   return {id,profile,runId,mode,teamKey,teamRole,host:job.team?.host,project:job.team?.projectName || project?.name,
     name:displayText(name,80),since:job.since,finished:terminal?Date.now():undefined,
     state,clock,activity:terminal?terminal.message:job.pending.size?'需要你的审批或答复':job.progress?.status,
-    code:terminal?.code,context:stats?.context,calls:stats?.calls,goal:job.wait?.goal || stats?.goal,
+    code:terminal?.code,context:stats?.context,calls:stats?.calls,goal:goal?.analysis ? {...goal,analysis:undefined} : goal,
     conflicts:job.conflicts?.size||0,queued:job.queue.length}
 }
 

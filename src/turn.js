@@ -201,7 +201,8 @@ function executeTurn(session, prompt, options, emit, started, browser) {
 
     function clear() {
       finished = true
-      if (!session.project && turnId) {
+      if (session.analysis) session.answer={text:messages.get(lastMessage) || ''}
+      else if (!session.project && turnId) {
         session.answer = {role:'assistant',text:[...messages.values()].join('\n\n'),
           provider:session.info.providerName,model:options.model,effort:options.effort,usage:stats.turnTokens,
           ...(session.interrupted && {stopped:true})}
@@ -276,7 +277,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
 
     rpc.onClose = () => fail(session.stopReason ?? session.turnError ?? new WebError('Codex 已断开，重新发送即可恢复对话。', 502))
     rpc.onRequest = (request, reply) => {
-      if (!approvals || !turnId || request.params?.threadId !== threadId || request.params.turnId !== turnId) return false
+      if (session.analysis || !approvals || !turnId || request.params?.threadId !== threadId || request.params.turnId !== turnId) return false
       const name=request.params.tool
       if (request.method==='item/tool/call' && !request.params.namespace && (name===browserTool.name || teamToolNames.has(name))) {
         if (name!==browserTool.name && !session.coordinator && !session.worker) {
@@ -302,7 +303,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       if (turnId && id && turnId !== id) return
       if (method === 'turn/started') begin(id)
       if (method === 'model/rerouted' && session.pinnedModel) {
-        return fail(new WebError('指定的摘要模型不可用。',502))
+        return fail(new WebError(session.analysis?'指定的分析模型不可用。':'指定的摘要模型不可用。',502))
       }
       if (approvals) {
         approvals.observe(method, event)

@@ -24,7 +24,7 @@ function missing(error) {
 
 export async function checkThreadHome(home) {
   for (const name of await readdir(home)) {
-    if (['sessions', 'archived_sessions', 'web-threads', 'web-messages', 'web-summaries','web-changes','web-teams'].includes(name)) {
+    if (['sessions', 'archived_sessions', 'web-threads', 'web-messages', 'web-summaries','web-changes','web-analyses','web-teams'].includes(name)) {
       const dir = await lstat(join(home, name)).catch(missing)
       check(!dir || dir.isDirectory(), '会话目录为共享链接或不可用，请检查配置。', 409)
     } else if (/^state(_\d+)?\.sqlite(-wal|-shm|-journal)?$/.test(name)) {
@@ -215,7 +215,18 @@ export function saveCheckpoint(home,id,checkpoint) {
   return writeJson(home,id,checkpoint,'web-summaries')
 }
 
-// Kept out of the small thread index, summaries and model context.
+// Keep the full review text out of the small thread index.
+export async function readAnalyses(home,id) {
+  return await readJson(home,id,'web-analyses') || {}
+}
+
+export async function saveAnalysis(home,id,turn,result) {
+  chatId(turn)
+  const log=await readAnalyses(home,id)
+  log[turn]=result
+  await writeJson(home,id,log,'web-analyses')
+}
+
 export async function readChanges(home,id) {
   return await readJson(home,id,'web-changes') || {}
 }
@@ -228,7 +239,7 @@ export async function saveChanges(home,id,turn,changes) {
 }
 
 export async function removeThread(home, id) {
-  for (const folder of ['web-messages','web-summaries','web-changes','web-threads']) {
+  for (const folder of ['web-messages','web-summaries','web-changes','web-analyses','web-threads']) {
     const path = await fileFor(home, id, false, folder)
     if (path) await rm(path, {force:true})
   }

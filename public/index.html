@@ -119,7 +119,7 @@
           <div id="pendingMessages" hidden></div>
           <form class="composer" id="composer">
             <div id="goalOptions" hidden>
-              <label title="受阻时换方向优化，完成后独立复核。等待外部条件时最多连续复查两次。每次自动续做都会使用额度。"><input type="checkbox" id="goalPersistent" disabled>持续迭代优化</label>
+              <label title="完成或受阻后独立分析，建议交回主模型执行。分析沿用主任务权限，仅用提示词要求只读。"><input type="checkbox" id="goalPersistent" disabled>持续迭代优化</label>
               <label>最多自动续做 <input type="number" id="goalLimit" min="1" max="100" required disabled value="100"> 次</label>
             </div>
             <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
@@ -392,6 +392,7 @@
         <button type="button" role="tab" id="openAccount" aria-controls="accountPanel" aria-selected="true"><i data-icon="cube"></i><span>配置<span>管理</span></span></button>
         <button type="button" role="tab" id="openPolicy" aria-controls="policyPanel" aria-selected="false"><i data-icon="shield"></i><span><span>运行</span>策略</span></button>
         <button type="button" role="tab" id="openSummary" aria-controls="summaryPanel" aria-selected="false"><i data-icon="compare"></i><span><span>交接</span>摘要</span></button>
+        <button type="button" role="tab" id="openIteration" aria-controls="iterationPanel" aria-selected="false" hidden><i data-icon="target"></i><span><span>持续</span>迭代<span>优化</span></span></button>
         <button type="button" role="tab" id="openChats" aria-controls="chatsPanel" aria-selected="false"><i data-icon="archive"></i><span>对话<span>管理</span></span></button>
         <button type="button" role="tab" id="openTemplates" aria-controls="templatesPanel" aria-selected="false"><i data-icon="list"></i><span><span>快捷</span>模板</span></button>
         <button type="button" role="tab" id="openDisplay" aria-controls="displayPanel" aria-selected="false"><i data-icon="sliders"></i><span>偏好<span>设置</span></span></button>
@@ -569,6 +570,46 @@
         <button type="submit" form="policyForm" class="primary" id="savePolicy" disabled>保存策略</button>
       </footer>
     </section>
+    <section id="iterationPanel" class="settings-panel" role="tabpanel" aria-labelledby="openIteration" hidden>
+      <div class="dialog-body settings-scroll" id="iterationScroll">
+        <p id="iterationLoading" class="muted" role="status"></p>
+        <form id="iterationForm" hidden>
+          <p class="muted">主模型报告完成或受阻时，分析模型在独立会话中审查一次。有建议就交回主模型，沿用目标的剩余次数。没有可行方向或分析失败时停止。</p>
+          <label>分析模型配置<select id="iterationProfile"></select></label>
+          <div id="iterationTarget" hidden>
+            <div class="model-field">
+              <div class="field-head">
+                <label for="iterationModelList">分析模型</label>
+                <button type="button" id="iterationModelToggle" class="link-btn">手动输入</button>
+              </div>
+              <div class="field-row">
+                <select id="iterationModelList" aria-describedby="iterationModelStatus"></select>
+                <input id="iterationModel" hidden maxlength="120" autocomplete="off" spellcheck="false" aria-label="分析模型名称" placeholder="输入模型 ID">
+                <button type="button" id="iterationModelRefresh" class="outline" aria-label="获取分析模型列表"><i data-icon="refresh"></i>获取模型</button>
+              </div>
+              <p id="iterationModelStatus" class="muted" role="status"></p>
+            </div>
+            <label class="check" id="iterationConsentRow" hidden>
+              <input id="iterationConsent" type="checkbox"><span id="iterationConsentText"></span>
+            </label>
+          </div>
+          <label>推理强度<select id="iterationEffort"></select></label>
+          <div class="row-group">
+            <div class="field-head">
+              <label for="iterationPrompt">分析指令</label>
+              <button type="button" id="restoreIteration" class="link-btn">恢复默认指令</button>
+            </div>
+            <textarea id="iterationPrompt" rows="5" maxlength="4000" required></textarea>
+          </div>
+          <p class="muted iteration-notice">分析模型沿用主任务的文件权限。只读要求由提示词约束，无法保证不会写入。无沙箱时可访问项目外文件，命令无需审批。</p>
+        </form>
+      </div>
+      <footer>
+        <span class="muted" role="status" id="iterationStatus"></span>
+        <span class="error" role="alert" id="iterationError"></span>
+        <button type="submit" form="iterationForm" id="saveIteration" class="primary" disabled>保存分析设置</button>
+      </footer>
+    </section>
     <section id="summaryPanel" class="settings-panel" role="tabpanel" aria-labelledby="openSummary" hidden>
       <div class="dialog-body settings-scroll" id="summaryScroll">
         <p id="summaryLoading" class="muted" role="status"></p>
@@ -710,9 +751,9 @@
             <span><i data-icon="refresh"></i><label for="defaultGoalLimit">最多自动续做</label></span>
             <div class="start-limit"><input type="number" id="defaultGoalLimit" value="100" min="1" max="100" required disabled aria-describedby="defaultLimitError">次</div>
           </div>
-          <label class="option-row" id="defaultPersistentRow" for="defaultGoalPersistent" hidden>
+          <label class="option-row" id="defaultPersistentRow" for="defaultGoalPersistent">
             <span><i data-icon="target"></i>持续迭代优化</span>
-            <input type="checkbox" id="defaultGoalPersistent" role="switch" aria-describedby="defaultGoalHint" disabled>
+            <input type="checkbox" id="defaultGoalPersistent" role="switch" aria-describedby="defaultGoalHint">
           </label>
           <p class="muted" id="defaultGoalHint">工具对话默认使用目标模式，发送前可关闭。</p>
           <p id="defaultLimitError" class="error" role="alert" hidden>请输入 1 到 100 之间的整数。</p>

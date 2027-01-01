@@ -5,10 +5,11 @@ import { manageProfile, openInVSCode, providerData, threadInfo } from './profile
 import { workspaceGuidance, CodexRpc, listProfiles, cliEnvironment, initProfile } from './rpc.js'
 import { canWrite, checkHome, managed, matchesKey, profileHome, profileSnapshot, profileStamp, validateKey } from './credentials.js'
 import { confirmedUrl, previewModels, checkImageModel } from './models.js'
+import { analyze, iterationSettings, saveIterationSettings } from './iteration.js'
 import { saveSummarySettings, summarySettings, summarize } from './summary.js'
 import { readPolicy, savePolicy, shouldRotate, contextDue } from './policy.js'
 import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
-import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, saveChanges, supplements, readLocal, writeLocal } from './threads.js'
+import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, saveAnalysis, saveChanges, supplements, readLocal, writeLocal } from './threads.js'
 import { settingsFile } from './settings-file.js'
 import { FileChanges } from './changes.js'
 import { conversationRoute, History, readNative, textHistory, priorMessages, completedMessages } from './history.js'
@@ -36,6 +37,7 @@ export class Desk {
   #creating = new Set()
   #summaries = new Map()
   #stopped = false
+  #savingIteration = false
   #savingSummary = false
   #savingTasks = false
   #maxTasks = defaultMaxTasks
@@ -157,6 +159,15 @@ export class Desk {
     return { ok: true }
   }
 
+  async iteration(body) {
+    if (!Object.keys(body).length) return iterationSettings(this.#options.env)
+    check(!this.#savingIteration,'正在保存分析设置，请稍后重试。',409)
+    this.#savingIteration=true
+    try {
+      return await saveIterationSettings(this.#options.env,body,profile=>this.#summary(profile,true))
+    } finally { this.#savingIteration=false }
+  }
+
   async summary(body) {
     if (!Object.keys(body).length) return summarySettings(this.#options.env)
     check(!this.#savingSummary,'正在保存摘要设置，请稍后重试。',409)
@@ -224,10 +235,10 @@ export class Desk {
       })
     })
     const session = this.#sessions.get(id)
-    if (!session?.busy || !session.activeTurn || !session.record) return []
+    if (!session?.busy || (!session.activeTurn && !session.analyzing) || !session.record) return []
     const home = profileHome(session.profile,this.#options.env)
     return priorMessages(session.rpc,home,session.record,{
-      omitTurn:session.activeTurn,page,recent:page?.recent,projects:this.#projects,capture:this.details.capture(session.profile,id)
+      omitTurn:session.activeTurn || session.turnId,page,recent:page?.recent,projects:this.#projects,capture:this.details.capture(session.profile,id)
     })
   }
 
@@ -381,7 +392,7 @@ export class Desk {
     }
   }
 
-  async ask(body, signal, emit, onPolicy = ()=>{}, goal = null, team = null, steers = []) {
+  async ask(body, signal, emit, onPolicy = ()=>{}, goal = null, team = null, steers = [], progress = ()=>({})) {
     validateChat(body,256000)
     const { profile, id, model, effort, revision, route, projectId, additionalProjectIds: additional = [] } = body
     check(!this.#historyBusy.has(id),'该对话正在使用，请稍后重试。',409)
@@ -401,6 +412,7 @@ export class Desk {
     const saved = await readThread(home,id)
     check(!saved?.archived,'会话已归档，请先恢复。',409,'historyMissing')
     const {policy,version} = await readPolicy(home,profile)
+    if (goal?.persistent && !goal.settings) goal.settings=await iterationSettings(this.#options.env)
     if (team) check(team.version===version && stamp===team.stamp,'配置已变化，请核对后重新分派。',409)
     const guarded=!!team && (team.guard || policy.teamGuard)
     const coordinator=team?.coordinator
@@ -636,6 +648,36 @@ export class Desk {
         if (goal) stats.goal=goal.status('error')
         emit({type:'warning',message:'对话记录未完整保存，请在刷新前复制重要内容。'})
       }
+      if (stored && goal?.persistent) goal.record(progress())
+      if (stored && stats.goal?.state==='analyze') {
+        // Persist the primary turn before involving another model. A queued
+        // correction wins over both the analysis and its proposed next step.
+        if (progress().queued) stats.goal=goal.status('continue')
+        else {
+          emit({type:'activity',phase:'analysis',status:'正在准备独立分析…'})
+          session.analyzing=true
+          let result
+          try {
+            if (workspace) await this.#workspace(projectId,additional)
+            result=await analyze({options:this.#options,settings:goal.settings,main:session,goal,signal,emit,
+              available:name=>!this.#stopped && !this.#writing.has(name) && this.#sessions.get(id)===session})
+          } catch (error) {
+            result={state:'error',text:publicError(error)}
+          } finally { session.analyzing=false }
+          if (signal.aborted) {
+            session.interrupted=true
+            stats.goal=goal.status('stopped')
+          } else if (progress().queued && result.state!=='error') stats.goal=goal.status('continue')
+          else stats.goal=goal.analyzed(result)
+        }
+        if (stats.goal.analysis) {
+          await saveAnalysis(home,id,session.turnId,stats.goal.analysis)
+          session.record.hasAnalysis=true
+          session.record.stats={...stats,goal:{...stats.goal,analysis:undefined}}
+        }
+        session.record.goalTurns[session.turnId].state=stats.goal.state
+        await writeIndex(home,session.record)
+      }
       if (this.#sessions.get(id) !== session) return
       // Release the native writer by default. A profile can opt into a short lease.
       if (failure || session.interrupted || session.forced || !stored || ['wait','input'].includes(stats.goal?.state) || (project && !policy.keepAlive)) stop()
@@ -691,7 +733,7 @@ export class Desk {
         this.#history.action(action,rpc,home,body,this.#projects,this.details.capture(profile,body.id)))
       const session=this.#sessions.get(body.id)
       if (session?.busy) {
-        check(session.profile===profile && session.activeTurn && session.record,'正在切换任务，请稍后再试。',409)
+        check(session.profile===profile && (session.activeTurn || session.analyzing) && session.record,'正在切换任务，请稍后再试。',409)
         const home=profileHome(profile,this.#options.env)
         await checkThreadHome(home)
         return this.#history.action(action,session.rpc,home,body,this.#projects,this.details.capture(profile,body.id))

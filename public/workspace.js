@@ -5,7 +5,7 @@ import {notify} from './preferences.js'
 import {hideMobile} from './sidebar.js'
 
 const labels={queued:'排队',running:'执行中',stopping:'停止中',approval:'待处理',waiting:'等待中',failed:'失败',done:'完成',stopped:'停止',blocked:'需核对'}
-const phases={approval:'审批',waiting:'等待',tool:'工具',model:'模型与传输',connecting:'准备'}
+const phases={analysis:'独立分析',approval:'审批',waiting:'等待',tool:'工具',model:'模型与传输',connecting:'准备'}
 const reasons={rateLimit:'限流',auth:'认证',quota:'用量',context:'上下文',payload:'请求过大',unavailable:'服务异常',routeChanged:'连接已变化'}
 const attention=r=>['approval','failed','blocked'].includes(r.state) || !r.finished && (r.clock?.warning || r.conflicts || r.activity==='暂停派发')
 const time=ms=>ms>=3600000?Math.floor(ms/3600000)+'时'+Math.floor(ms%3600000/60000)+'分':

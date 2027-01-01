@@ -6,7 +6,7 @@ const assets = new Map([['/', ['index.html', 'text/html']]])
 for (const [type, files] of [
   ['text/css', ['styles.css', 'detail.css', 'teams.css','workspace.css']],
   ['text/javascript', ['app.js', 'api.js', 'chat.js', 'composer.js', 'sidebar.js', 'projects.js',
-    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'templates.js', 'history.js', 'choices.js', 'rules.js', 'attachments.js','changes.js','teams.js','workspace.js','inspector.js','preferences.js','notifications.js']],
+    'messages.js', 'activity.js', 'render.js', 'storage.js', 'settings.js', 'models.js', 'summary.js', 'iteration.js', 'templates.js', 'history.js', 'choices.js', 'rules.js', 'attachments.js','changes.js','teams.js','workspace.js','inspector.js','preferences.js','notifications.js']],
   ['image/svg+xml', ['icon.svg', 'desk.svg']],
   ['image/webp', ['terminal.webp']]
 ]) {

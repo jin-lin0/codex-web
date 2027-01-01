@@ -5,6 +5,7 @@ import { syncChoice } from './choices.js'
 import { $, copyButton, el } from './render.js'
 import { pref, saveView, viewPreferences, startPreferences, saveStartPreferences, themeChoice } from './storage.js'
 import { setTheme } from './sidebar.js'
+import { setupIterationPanel } from './iteration.js'
 import { setupSummaryPanel } from './summary.js'
 import { setupHistoryPanel } from './history.js'
 
@@ -58,7 +59,7 @@ function setupDisplayPanel(startChanged,lock) {
   showValue(mode,'auto',{auto:'跟随项目',...permissionModes})
   function startValues(saved) {
     return {mode:mode.value,goal:goal.checked,limit:goal.checked ? limit.valueAsNumber : saved.limit,
-      persistent:goal.checked ? persistent.checked : saved.persistent}
+      persistent:persistent.checked}
   }
   const names={log:'viewLog',tool:'viewTool',handoff:'viewHandoff'}
   function values() {
@@ -69,10 +70,10 @@ function setupDisplayPanel(startChanged,lock) {
     const start=startPreferences()
     $('defaultModeHint').textContent=modeHints[mode.value]
     limit.disabled=$('defaultLimitRow').hidden=!goal.checked
-    persistent.disabled=$('defaultPersistentRow').hidden=!goal.checked
-    $('defaultGoalHint').textContent=goal.checked && persistent.checked
-      ? '受阻时换方向优化，完成后独立复核。等待外部条件时最多连续复查两次。每次自动续做都会使用额度。'
-      : '工具对话默认使用目标模式，发送前可关闭。'
+    $('openIteration').hidden=!persistent.checked
+    $('defaultGoalHint').textContent=persistent.checked
+      ? '开启目标时预选持续优化。可在「持续迭代优化」中设置分析模型。只读要求仅由提示词约束。'
+      : '工具对话可在发送前开启目标，单独调整续做次数。'
     const dirty=extras.dirty() || tasksChanged() || scope.value!==optionScope() || form.elements.themeChoice.value!==themeChoice()
       || Object.entries(values()).some(([key,value])=>saved[key]!==value)
       || Object.entries(startValues(start)).some(([key,value])=>start[key]!==value)
@@ -479,6 +480,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
   orientation()
   const display=setupDisplayPanel(startChanged,lock)
   const summary=setupSummaryPanel(lock)
+  const iteration=setupIterationPanel(lock)
   const history=setupHistoryPanel(lock,historyActions)
   const strategy=setupPolicyPanel(lock,(profile,policy)=>{ if (profile===active) reloadDefaults(policy) })
   let page,locked=false
@@ -487,7 +489,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
     dialog.inert=value
   }
   function navigate(tab) {
-    if (saving || locked || tab.disabled) return
+    if (saving || locked || tab.disabled || tab.hidden) return
     page=tab
     for (const item of tabs) {
       const current=tab===item
@@ -498,7 +500,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
     const account=tab===$('openAccount')
     const policy=tab===$('openPolicy')
     $('settingsTitle').textContent=account&&creating?'新建配置':tab.textContent.trim()
-    $('settingsScope').textContent=tab===$('openTemplates') ? '此浏览器' : tab===$('openSummary')?'所有配置':''
+    $('settingsScope').textContent=tab===$('openTemplates') ? '此浏览器' : ['openSummary','openIteration'].includes(tab.id)?'所有配置':''
     reload.hidden=!account || creating
     if (account || policy) {
       const scroll=$(policy?'policyScroll':'configScroll')
@@ -506,12 +508,13 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
       if (policy) strategy.open(select.value)
       else if (!creating && !loading && !current) load()
     } else if (tab===$('openSummary')) summary.open()
+    else if (tab===$('openIteration')) iteration.open()
     else if (tab===$('openChats')) history.open(Array.from(select.options,o=>o.value),select.value)
   }
   for (const tab of tabs) tab.onclick=()=>navigate(tab)
   navigation.onkeydown=event=>{
     if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key)) return
-    const options=tabs.filter(tab=>!tab.disabled)
+    const options=tabs.filter(tab=>!tab.disabled && !tab.hidden)
     const dir=['ArrowLeft','ArrowUp'].includes(event.key)?-1:1
     const index=event.key==='Home'?0:event.key==='End'?options.length-1:(options.indexOf(page)+dir+options.length)%options.length
     event.preventDefault()
@@ -713,6 +716,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
     if (!dialog.open) {
       editingProfile=null
       summary.reset()
+      iteration.reset()
       history.reset()
       strategy.reset()
       reset()
@@ -778,6 +782,7 @@ export function setupSettings(toast, refresh, chooseProfile, reloadDefaults, tem
     display()
     templates.reset(chat)
     summary.reset()
+    iteration.reset()
     strategy.reset()
     createMode(!profiles.length,false)
     navigate(creating && firstTab==='openPolicy' ? $('openAccount') : $(firstTab))

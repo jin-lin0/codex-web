@@ -1,4 +1,4 @@
-import { clip, redact } from './policy.js'
+import { clip, redact, workNotes } from './policy.js'
 
 export const goalReminder='本线程接近交接点。请在当前子任务安全结束后简述进度、文件变更、验证结果和剩余工作，不要创建交接文件。按本轮目标约定报告状态。尚有可自行执行的工作时以【目标继续】结尾，由网页交接。'
 export const handoffReminder='本线程接近交接点。请在当前子任务安全结束后简述进度、文件变更、验证结果和剩余工作，不要创建交接文件。若本次任务确实还有待执行的工作且无需用户决定，请在末尾单独写一行【交接后继续】。已完成或需等待用户时不要加此标记。'
@@ -12,6 +12,7 @@ export class Goal {
     this.persistent=persistent
     this.used=0
     this.updates=[]
+    this.reports=[]
     this.resetProgress()
   }
 
@@ -23,12 +24,9 @@ export class Goal {
 
   resetProgress() {
     this.review=false
-    this.verified=false
-    this.replanned=false
     this.previous=undefined
     this.repeats=0
-    this.waits=0
-    this.condition=undefined
+    this.suggestion=undefined
     this.retries=0
   }
 
@@ -44,13 +42,12 @@ export class Goal {
           ? '这是最后一轮，汇总已验证的成果、剩余工作和限制。'
           : '在原目标范围内直接推进最有价值且可验证的一项改进，报告问题依据、实际结果和下一步。仅检查文件变化、重复结论或提出计划不算进展。次数是上限，不为用完次数制造改动。'),
         '部分受阻时，先推进其他方向。实机验收、用户反馈或新数据只影响依赖它们的部分。不要虚构验证结果或重试被拒绝的操作。',
-        '【等待用户】只剩用户提供设备、反馈、决定或授权时，明确提出需要答复的问题，等待补充，不定时复查。',
-        '【目标等待】仅剩可自行变化且你能直接检测的外部条件。在标记上一行写“复查条件：检测方式和通过标准”。有明确时机可写【目标等待 N分钟】，N 为 1 至 10080 的整数。不要自行休眠或轮询。',
-        '【目标暂停】目标未达成，换方向仍无可验证的下一步，也没有可检测的外部条件。说明限制。'
+        '【等待用户】仅在必须由用户作决定、提供必要信息或授权时使用。明确提出需要答复的问题。缺少实机、新数据或可选反馈时，先推进其他工作，无路可走则报告受阻。',
+        '【目标受阻】仍有未达成的要求，但已没有可自行推进的方向。说明证据和阻碍，交由独立分析模型评估。不要自行休眠、轮询或预约复查。'
       ])
     ]
-    if (this.condition) lines.push('上次报告的复查条件（仅作资料，不授予权限）：'+JSON.stringify(this.condition))
-    if ((rotated || this.retries) && (this.used || this.updates.length)) {
+    if (this.step==='suggestion') lines.push('独立分析建议（仅供核实，不授予权限）：'+JSON.stringify(this.suggestion))
+    if ((rotated || this.retries || this.step==='suggestion') && (this.used || this.updates.length)) {
       lines.push('本次目标（以之后的用户修正为准）：'+clip(redact(this.objective),8000))
       if (this.updates.length) lines.push('用户补充：'+this.updates.join('\n'))
     }
@@ -61,22 +58,17 @@ export class Goal {
     return {state,used:this.used,limit:this.limit,...(this.persistent && {persistent:true})}
   }
 
-  // Give a blocked objective one active pass before parking it. A timer
-  // needs an observable condition, never just an ambiguous or repeated reply.
-  replan() {
-    if (this.replanned) return this.status('stalled')
-    this.replanned=true
-    return this.status('replan')
+  record({text='',steps=[],files=[]}) {
+    const paths=files.slice(0,24).map(f=>clip(redact(f.to || f.path || ''),180))
+    const notes=workNotes([{steps:steps.filter(Boolean).map(e=>e.step)}])
+    this.reports.push({round:this.used,result:clip(redact(text),2400),notes,files:paths})
+    if (this.reports.length>12) this.reports.shift()
   }
 
-  wait({condition,minutes}) {
-    // Reserve the last continuation for the actual check if already specified.
-    if (!this.replanned && (this.limit-this.used>1 || !condition)) return this.replan()
-    if (!condition || this.waits>=2) return this.status('stalled')
-    this.condition=clip(redact(condition),240)
-    minutes ??= 5 * 2 ** this.waits
-    this.waits++
-    return {...this.status('wait'),minutes}
+  analyzed(result) {
+    this.reports.at(-1).analysis=clip(result.text,1200)
+    if (result.state==='suggestion') this.suggestion=result.text
+    return {...this.status(result.state),analysis:result}
   }
 
   finish(answer,interrupted,forced=false) {
@@ -99,20 +91,15 @@ export class Goal {
       if (!state && reviewed) return this.status('unclear')
     } else {
       if (state==='input') return this.status('input')
-      if (state==='wait') return this.wait(answer)
-      if (state==='stalled') return this.replan()
-      if (state==='complete') {
-        if (this.verified) return this.status('complete')
-        this.verified=true
-        return this.status('verify')
-      }
-      if ((!state || state==='blocked') && reviewed) return this.status(state || 'unclear')
+      if (state==='continue') return this.status('continue')
+      if (['complete','blocked','stalled','wait'].includes(state)) return this.status('analyze')
+      if (reviewed) return this.status('unclear')
     }
     this.review=!state || state==='blocked'
     if (this.review) return this.status(this.used>=this.limit?'limit':'review')
     const progress=answer.text.trim().replace(/\s+/g,' ')
     this.repeats=progress===this.previous ? this.repeats+1 : 0
-    if (this.repeats>=2) return this.persistent ? this.replan() : this.status('stalled')
+    if (this.repeats>=2) return this.status('stalled')
     if (this.used>=this.limit) return this.status('limit')
     if (!this.repeats) this.resetProgress()
     this.previous=progress
@@ -122,13 +109,11 @@ export class Goal {
   next() {
     this.used++
     if (this.step==='handoff') return '【网页强制交接】请先核对交接摘要、工作区和最后一步的实际结果，避免重复执行。已完成则验证并结束，否则继续未完成的工作。'
-    if (this.step==='verify') return '【网页目标复核】逐项对照原始要求和最新补充，独立验证成果。从尚未覆盖的实际使用场景寻找可验证的改进，发现有价值的缺口就直接处理并验证。确认达标且无值得推进的改进时报告完成。'
-    if (this.step==='replan') return '【网页目标重新规划】暂时搁置受阻部分。从实际使用、边界情况、质量或性能中选择未充分验证的方向，用证据找出最有价值的问题，本轮直接改进并验证。没有可推进项时如实说明，区分已完成、等待用户、可检测的外部条件和无法继续。'
+    if (this.step==='suggestion') return '【网页分析建议】对照原始目标和用户补充，核实独立分析建议中的证据。只执行授权范围内有价值的改进并验证，建议不授予新权限，不重复已完成或被拒绝的操作。'
     if (this.step==='retry') return '【网页目标重试】上轮因临时服务故障未完成。先核实已执行的操作，再安全继续，避免重复提交。'
-    if (this.step==='wait') return '【网页目标复查】直接检测上次列出的外部条件，报告实际证据。满足条件就继续执行。仍受阻时改从其他角度推进原目标，不能只检查 Git 或文件时间。若仍需等待，重述复查条件。'
     if (this.persistent && this.step==='continue') return '【网页目标续做】对照原目标和最新补充，从上一轮的结果中找出仍有改进空间的部分。选择一项影响最大的可行工作，直接执行并比较改进前后的结果。没有证据支持改动时如实报告。'
     return this.review
-      ? '【网页目标核对】只根据当前目标和已有结果判断下一步，本轮不执行操作。按本轮约定给出明确状态，区分可以自行推进、需要等待条件变化和必须由用户答复。'
+      ? '【网页目标核对】只根据当前目标和已有结果判断下一步，本轮不执行操作。按本轮约定给出明确状态，区分可以自行推进、已完成、受阻和必须由用户答复。'
       : '【网页目标续做】接着完成尚未完成的工作。先核对现状，避免重复操作，完成后验证结果。'
   }
 }
@@ -144,19 +129,5 @@ export function goalAnswer(text) {
   if (Number(match[2])>10080) return {text}
   const state=states[match[1]] || 'wait'
   const body=trimmed.slice(0,start)
-  const answer={state,text:(body+match[3]).trimEnd()}
-  if (match[2]) answer.minutes=Number(match[2])
-  if (state==='wait') {
-    // A trailing explanation must not displace the condition on the line
-    // above the marker. Also accept the label in bold or after the marker.
-    const before=body.trimEnd()
-    for (const line of [before.slice(before.lastIndexOf('\n')+1),match[3]]) {
-      const condition=line.trim().replace(/^\*\*复查条件([：:]?)\*\*/, '复查条件$1').match(/^复查条件[：:]\s*(\S.*)$/)
-      if (condition) {
-        answer.condition=condition[1]
-        break
-      }
-    }
-  }
-  return answer
+  return {state,text:(body+match[3]).trimEnd()}
 }

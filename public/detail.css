@@ -545,7 +545,7 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #settings .field-row .outline { white-space:nowrap; font-weight:500 }
 #settings .check { line-height:1.55; padding:10px 12px; overflow-wrap:anywhere }
 #settings .check input { flex:none }
-#settings :is(#policyForm,#summaryForm,#summaryTarget) { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; align-content:start }
+#settings :is(#policyForm,#summaryForm,#summaryTarget,#iterationForm,#iterationTarget) { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; align-content:start }
 #policyPanel #openConfig, #policyPanel #newProfile { display:none }
 #policyPanel #profileRow { padding-bottom:15px; border-bottom:1px solid var(--line) }
 #policyScroll { gap:5px }
@@ -589,8 +589,10 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #settings .settings-panel > footer .muted:empty { display:none }
 #settings .summary-method span { min-height:38px; font-size:14px }
 .summary-method :checked + span .icon { color:var(--accentText) }
-#settings #summaryConsentRow { align-items:flex-start }
-#summaryConsentRow input { margin-top:2px }
+#settings :is(#summaryConsentRow,#iterationConsentRow) { align-items:flex-start }
+:is(#summaryConsentRow,#iterationConsentRow) input { margin-top:2px }
+#iterationPrompt { width:100%; resize:vertical; padding:10px 12px; font:inherit; line-height:1.65; margin-top:6px }
+.iteration-notice { border-left:2px solid var(--accent); padding-left:10px }
 #summaryForm .row-group { border-top:1px solid var(--line); padding-top:18px }
 #summaryRange { margin-top:6px }
 .stepper { display:flex; align-items:center; background:var(--side); padding:3px; border-radius:10px; flex:none }
@@ -787,9 +789,9 @@ select.choice-source, .choice-source[hidden] + .choice-button { display: none }
 #goalLimit { font-variant-numeric:tabular-nums; background:var(--surface); border-radius:6px; width:52px; padding:4px; color:var(--ink); text-align:center }
 #goalLimit:focus-visible { outline:2px solid var(--accent) }
 .goal-step { align-self:stretch; color:var(--muted); font-size:13px }
-.goal-step summary { cursor:pointer; justify-content:center; list-style:none }
+.goal-step summary { overflow-wrap:anywhere; cursor:pointer; justify-content:center; list-style:none }
 .goal-step summary::-webkit-details-marker { display:none }
-.goal-step .plain { padding:10px 14px; line-height:1.6; background:var(--side); border-radius:10px; margin:8px 0 }
+.goal-step .plain { overflow-wrap:anywhere; padding:10px 14px; line-height:1.6; background:var(--side); border-radius:10px; margin:8px 0 }
 .goal-step[open] summary .icon:last-child { transform:rotate(180deg) }
 .goal-result { margin-top:12px; color:var(--accentText); font-weight:550 }
 .goal-result.complete { color:var(--ok) }

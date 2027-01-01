@@ -133,7 +133,7 @@ const needsReply=job=>!!job?.approvals.size || job?.goal?.state==='input' && !jo
 function jobLabel(job,chat) {
   if (!job && chat?.teamActive) return chat.teamWaiting?'待处理':'执行中'
   if (!job) return ''
-  if (job.goal?.state==='wait') return job.goal.retry?'待重试':'待复查'
+  if (job.goal?.state==='wait') return '待重试'
   if (job.goal?.state==='input') return job.queue.length?'排队中':'待回答'
   if (!job.approvals.size) return '生成中'
   return [...job.approvals.values()].some(item=>item.kind==='question') ? '待回答' : '待审批'

@@ -26,6 +26,7 @@ class Job {
     this.reset()
   }
   reset() {
+    this.analyzing=false
     this.runStarted = Promise.withResolvers()
     this.pending = new Map()
     this.steps = []
@@ -62,7 +63,7 @@ class Job {
       case 'step': this.steps[event.index] = event; break
       case 'changes': this.changes = event; break
       case 'compacted': this.compacted = true; break
-      case 'activity': this.progress = event; break
+      case 'activity': this.progress = event; this.analyzing=event.phase==='analysis'; break
       case 'usage': this.usage = event; break
       case 'approval': this.pending.set(event.requestId,event); break
       case 'resolved': this.pending.delete(event.requestId); break
@@ -150,7 +151,7 @@ export class Jobs {
     if (goal.state==='wait') {
       goal.resumeAt=Date.now()+goal.minutes*60000
       const at=new Date(goal.resumeAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})
-      status=at+(goal.retry?' 自动重试':' 自动复查')
+      status=at+' 自动重试'
     }
     const {promise,resolve}=Promise.withResolvers()
     job.wait={goal,resolve,status}
@@ -280,7 +281,7 @@ export class Jobs {
       if (job.wait) this.wake()
     } else {
       check(typeof text==='string' && text.trim() && text.length<=job.policy.promptLimit,'请输入有效的补充消息。')
-      if (action === 'queue' || (action==='steer' && job.wait)) {
+      if (action === 'queue' || (action==='steer' && (job.wait || job.analyzing))) {
         check(!job.team?.coordinator && !job.team?.worker,'自主调度期间请使用立即补充，避免把后续任务纳入本次授权。',409)
         check(job.queue.length < 10,'最多可排队 10 条消息。')
         check(job.queue.reduce((n,m)=>n+(m.images?.length || 0),images?.length || 0)<=limits.images,'排队中的图片最多 4 张。')
@@ -327,7 +328,9 @@ export class Jobs {
         },policy=>{
           job.policy = policy
           if (!policy.background && !job.listeners.size) job.controller.abort()
-        },job.goal,team,job.steers)
+        },job.goal,team,job.steers,()=>({
+          queued:job.queue.length>0,text:job.text,files:job.changes?.files,steps:job.steps
+        }))
         check(end,'任务连接已关闭。',409)
         if (end.type==='error') {
           job.publish({...end,...job.remaining()})
@@ -343,9 +346,9 @@ export class Jobs {
             end={...end,interrupted:true,stats:{...end.stats,goal:job.goal.status('stopped')}}
           }
         }
-        const continuing = waiting || ['continue','review','verify','replan','handoff'].includes(state)
+        const continuing = waiting || ['continue','review','suggestion','handoff'].includes(state)
         const automatic = !job.queue.length && (continuing || (end.continueTask && !job.automatic))
-        if ((!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
+        if (end.stats?.goal?.state==='error' || (!job.queue.length && !automatic) || end.interrupted || !end.stored || job.controller.signal.aborted) {
           if (team?.result && !end.interrupted && end.stored) team.result(assignmentResult(job,end))
           job.publish({...end,...job.remaining()})
           break

@@ -787,44 +787,82 @@ test('目标未到交接点时原线程续做，缺状态只核对一次，受�
   assert.equal(app.requests.length,6)
 })
 
-test('持续目标核对旧受阻标记，完成后复核，交接不重置预算，普通追问不继承',async t=>{
-  const replies=['暂时受阻\n【目标受阻】','还有其他工作\n【目标继续】','完成\n【目标完成】','已复核\n【目标完成】','普通问答']
-  const {app,send,api,key,post,body}=await setup(t,{respond:e=>replyText(e,replies[e.n-1] || '多余请求')})
+test('独立分析使用指定模型及强度，建议交回原会话，历史可重开，普通追问不继承',async t=>{
+  const replies=['暂时受阻\n【目标受阻】','检查触控边界。\n【建议继续】','完成修复\n【目标完成】','已核实。\n【确认完成】','普通问答']
+  let reasoning
+  const {app,send,api,key,post,body}=await setup(t,{respond:e=>{
+    if (e.n===2) reasoning=e.payload.reasoning?.effort
+    return replyText(e,replies[e.n-1] || '多余请求')
+  }})
   for (const extra of [{goalPersistent:true},{goalPersistent:'true',goalLimit:2},{goalPersistent:true,goalLimit:2,mode:'chat'}]) {
     assert.equal((await post('ask',{...body,...extra})).status,400)
   }
-  const {policy,version}=await api('policy',{profile:key.profile})
-  await api('policy',{profile:key.profile,version,policy:{...policy,auto:true,prepare:2,force:10}})
-  const {events,done}=await send('先执行',{goalLimit:3,goalPersistent:true})
-  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.goalStep),['review','continue','verify'])
-  assert.deepEqual(done.stats.goal,{state:'complete',used:3,limit:3,persistent:true})
-  assert.match(app.requests[1].text,/本轮不执行操作/)
-  assert.match(app.requests[3].text,/这是最后一轮/)
-  assert.equal(done.stats.segment,2)
+  const {version}=await api('iteration')
+  const {providers,provider}=await api('settings',{profile:'ocean'})
+  const settings={version,profile:'ocean',model:'reviewer',effort:'high',prompt:'侧重交互体验',route:providers.find(p=>p.id===provider).route,confirmed:true}
+  assert.equal((await post('iteration',{...settings,confirmed:false})).status,400)
+  assert.equal((await post('iteration',{...settings,effort:'invalid'})).status,400)
+  assert.equal((await post('iteration',{...settings,route:'0'.repeat(64)})).status,409)
+  await api('iteration',settings)
+  assert.equal((await post('iteration',settings)).status,409)
+  const {events,done}=await send('优化操作手感',{goalLimit:3,goalPersistent:true})
+  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.goalStep),['suggestion'])
+  assert.equal(done.stats.goal.state,'complete')
+  assert.equal(done.stats.goal.used,1)
+  assert.equal(reasoning,'high')
+  assert.deepEqual(app.requests.map(r=>r.profile),['demo','ocean','demo','ocean'])
+  assert.equal(app.requests[1].model,'reviewer')
+  assert.match(app.requests[1].text,/侧重交互体验/)
+  assert.match(app.requests[1].text,/只读检查/)
+  assert.match(app.requests[1].text,/暂时受阻/)
+  assert.doesNotMatch(app.requests[1].text,/【网页目标模式】/)
+  assert.match(app.requests[2].text,/检查触控边界/)
+  assert.match(app.requests[3].text,/检查触控边界/)
+  assert.equal((await api('listChats',{profile:'ocean'})).items.length,0)
   assert.equal((await send('普通追问')).done.stats.goal,undefined)
+  const chat=await api('openChat',key)
+  assert.deepEqual(chat.messages.filter(m=>m.analysis).map(m=>m.analysis.text),['检查触控边界。','已核实。'])
   assert.equal(app.requests.length,5)
+  const log=join(app.home,'.codex-demo','web-analyses',key.id+'.json')
+  assert.equal((await stat(log)).mode&0o777,0o600)
+  await app.restart()
+  const fresh=await client(app)
+  assert.equal((await fresh.api('iteration')).model,'reviewer')
+  assert.equal((await fresh.api('previewChat',key)).messages[1].analysis.text,'检查触控边界。')
+  await fresh.api('deleteChat',{...key,native:true})
+  await assert.rejects(stat(log),{code:'ENOENT'})
 })
 
-test('外部依赖先重新规划，换方向推进后复核达标即停，历史保留行尾说明',{timeout:30000},async t=>{
-  const replies=['等待下一批数据。\n【目标等待 4320分钟】','【目标继续】已用历史样本复现实验，继续验证。',
-    '验证完成。\n【目标完成】','【目标完成】复核通过。']
+test('外部等待交给单轮分析，跨线程交接保留建议和预算，继续不触发分析',async t=>{
+  const replies=['等待数据。\n【目标等待 4320分钟】','尝试历史验证。\n【建议继续】','【目标继续】已用历史样本复现实验。','验证完成。\n【目标完成】']
   const {app,send,api,key,index}=await setup(t,{respond:e=>replyText(e,replies[e.n-1] || '多余请求')})
   const {policy,version}=await api('policy',{profile:key.profile})
   await api('policy',{profile:key.profile,version,policy:{...policy,auto:true,prepare:1,force:10}})
-  const {events,done}=await send('优化现有数据分析',{goalLimit:10,goalPersistent:true})
-  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.goalStep),['replan','continue','verify'])
-  assert.deepEqual(done.stats.goal,{state:'complete',used:3,limit:10,persistent:true})
+  const {events,done}=await send('优化现有数据分析',{goalLimit:2,goalPersistent:true})
+  assert.deepEqual(events.filter(e=>e.type==='next').map(e=>e.goalStep),['suggestion','continue'])
+  assert.deepEqual(done.stats.goal,{state:'complete',used:2,limit:2,persistent:true})
   assert.ok((await index()).previous.length)
-  assert.match(app.requests[1].text,/网页目标重新规划/)
-  assert.match(app.requests[1].text,/优化现有数据分析/)
-  assert.ok(events.some(e=>e.type==='replace' && e.text==='已用历史样本复现实验，继续验证。'))
-  const chat=await api('openChat',key)
-  assert.deepEqual(chat.messages.filter(m=>m.goalStep).map(m=>m.goalStep),['replan','continue','verify'])
-  assert.equal(chat.messages.at(-1).text,'复核通过。')
+  assert.match(app.requests[1].text,/持续迭代分析/)
+  assert.match(app.requests[2].text,/尝试历史验证/)
+  assert.match(app.requests[2].text,/优化现有数据分析/)
+  assert.ok(events.some(e=>e.type==='replace' && e.text==='已用历史样本复现实验。'))
   assert.equal(app.requests.length,4)
 })
 
-test('复查到期后等空位，只续做一次，等待不占名额也不消耗次数',async t=>{
+test('分析无法继续与格式错误分别结束，不冒充完成、不额外请求',async t=>{
+  const replies=['无数据\n【目标受阻】','缺少独立数据\n【无可行方向】','完成\n【目标完成】','无法判断']
+  const {app,send,api,key}=await setup(t,{respond:e=>replyText(e,replies[e.n-1] || '多余请求')})
+  const options={goalLimit:10,goalPersistent:true}
+  assert.equal((await send('任务一',options)).done.stats.goal.state,'blocked')
+  const {done}=await send('任务二',options)
+  assert.equal(done.stats.goal.state,'error')
+  assert.match(done.stats.goal.analysis.text,/结论/)
+  const chat=await api('openChat',key)
+  assert.equal(chat.messages.at(-1).analysis.state,'error')
+  assert.equal(app.requests.length,4)
+})
+
+test('临时故障重试到期后等空位，只续做一次，等待不占名额也不消耗次数',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date']})
   const busy=Promise.withResolvers(),waiting=Promise.withResolvers(),calls=[]
   const jobs=new Jobs({maxTasks:1,async ask(body,signal,emit,onPolicy,goal) {
@@ -833,7 +871,7 @@ test('复查到期后等空位，只续做一次，等待不占名额也不消�
     emit({type:'started'})
     if (!goal) await busy.promise
     else calls.push(body.prompt)
-    const answer=goalAnswer(body.revision?'已完成\n【目标完成】':'复查条件：检查构建是否成功\n【目标等待 2分钟】')
+    const answer=body.revision?goalAnswer('已完成\n【目标完成】'):{state:'wait',retry:'unavailable',text:''}
     emit({type:'done',stored:true,revision:body.revision+1,stats:{goal:goal?.finish(answer)}})
   }})
   const body={id:randomUUID(),profile:'demo',model:'',effort:'',revision:0,route:'',mode:'ask',prompt:'验证',goalLimit:1,goalPersistent:true}
@@ -845,8 +883,8 @@ test('复查到期后等空位，只续做一次，等待不占名额也不消�
   await waiting.promise
   assert.equal(jobs.available,1)
   assert.equal(jobs.dashboard().active[0].state,'waiting')
-  assert.equal(jobs.dashboard().active[0].goal.resumeAt,120000)
-  t.mock.timers.tick(119999)
+  assert.equal(jobs.dashboard().active[0].goal.resumeAt,300000)
+  t.mock.timers.tick(299999)
   assert.equal(jobs.list({profile:'demo'})[0].goal.used,0)
   const other=jobs.start({...body,id:randomUUID(),goalLimit:undefined,goalPersistent:undefined},new AbortController().signal,()=>{})
   t.mock.timers.tick(1)
@@ -856,50 +894,19 @@ test('复查到期后等空位，只续做一次，等待不占名额也不消�
   await Promise.all([other,running])
   t.mock.timers.tick(600000)
   assert.equal(calls.length,2)
-  assert.match(calls[1],/网页目标复查/)
-  assert.equal(events.find(e=>e.type==='next').goalStep,'wait')
+  assert.match(calls[1],/网页目标重试/)
+  assert.equal(events.find(e=>e.type==='next').goalStep,'retry')
   assert.deepEqual(events.at(-1).stats.goal,{state:'complete',used:1,limit:1,persistent:true})
 })
 
-test('重新规划后只定时复查两次，连续无进展即释放任务，不再唤醒',async t=>{
-  t.mock.timers.enable({apis:['setTimeout','Date']})
-  const checks=[Promise.withResolvers(),Promise.withResolvers()]
-  const calls=[]
-  const jobs=new Jobs({maxTasks:1,async ask(body,signal,emit,onPolicy,goal) {
-    onPolicy({background:true})
-    emit({type:'ready',route:'demo'})
-    calls.push(goal.step)
-    const answer=goalAnswer('第 '+calls.length+' 轮。\n复查条件：检查构建是否成功\n【目标等待】')
-    emit({type:'done',stored:true,revision:body.revision+1,stats:{goal:goal.finish(answer)}})
-  }})
-  const body={id:randomUUID(),profile:'demo',model:'',effort:'',revision:0,route:'',mode:'ask',prompt:'验证',goalLimit:100,goalPersistent:true}
-  let end
-  const running=jobs.start(body,new AbortController().signal,e=>{
-    if (e.type==='activity' && e.goal?.state==='wait') checks[e.goal.used-1].resolve(e.goal)
-    if (e.type==='done') end=e
-  })
-  assert.equal((await checks[0].promise).resumeAt,300000)
-  assert.deepEqual(calls,[undefined,'replan'])
-  t.mock.timers.tick(300000)
-  assert.equal((await checks[1].promise).resumeAt,900000)
-  t.mock.timers.tick(600000)
-  await running
-  t.mock.timers.tick(24*60*60000)
-  assert.deepEqual(calls,[undefined,'replan','wait','wait'])
-  assert.equal(end.stats.goal.state,'stalled')
-  assert.equal(end.stats.goal.used,3)
-  assert.equal(jobs.dashboard().active.length,0)
-  assert.equal(jobs.dashboard().recent[0].state,'blocked')
-})
-
 test('等待时断线重连保留历史，补充立即唤醒，等待用户答复沿用原目标', {timeout:30000},async t=>{
-  const replies=['有进展\n【目标继续】','复查条件：检查构建是否成功\n【目标等待】','请选择\n【等待用户】','已核对\n【目标完成】','复核完成\n【目标完成】']
+  const replies=['有进展\n【目标继续】','需要环境信息\n【等待用户】','请选择\n【等待用户】','已核对\n【目标完成】','复核完成\n【确认完成】']
   const {app,post,api,body,job,key}=await setup(t,{respond:e=>replyText(e,replies[e.n-1])})
   const initial=await post('ask',{...body,goalLimit:2,goalPersistent:true})
-  for await (const e of readEvents(initial.body)) if (e.goal?.state==='wait') break
+  for await (const e of readEvents(initial.body)) if (e.goal?.state==='input') break
   const [active]=await api('running',{profile:key.profile})
-  assert.equal(active.goal.state,'wait')
-  assert.ok(active.goal.resumeAt>Date.now())
+  assert.equal(active.goal.state,'input')
+  assert.equal(active.goal.resumeAt,undefined)
   assert.equal((await api('tasks')).occupied,0)
   assert.equal((await post('deleteChat',key)).status,409)
   const stream=await post('watch',job)
@@ -908,34 +915,34 @@ test('等待时断线重连保留历史，补充立即唤醒，等待用户答�
     events.push(e)
     if (e.type==='snapshot') {
       assert.deepEqual(e.prior.map(m=>m.text),[body.prompt,'有进展'])
-      assert.equal(e.text,'复查条件：检查构建是否成功')
+      assert.equal(e.text,'需要环境信息')
       assert.equal(e.goal.resumeAt,active.goal.resumeAt)
     }
-    if (e.type==='activity' && e.goal?.state==='wait') {
-      assert.match(e.status,/自动复查/)
+    if (e.type==='activity' && e.goal?.state==='input' && app.requests.length===2) {
+      assert.match(e.status,/等待你的答复/)
       assert.equal(app.requests.length,2)
       await api('control',{...job,action:'steer',text:'条件已改变'})
-    }
-    if (e.type==='activity' && e.goal?.state==='input') {
+    } else if (e.type==='activity' && e.goal?.state==='input') {
       assert.equal((await api('tasks')).active[0].state,'approval')
       assert.equal(app.requests.length,3)
       await api('control',{...job,action:'queue',text:'选择第一项'})
     }
   }
-  assert.deepEqual(events.at(-1).stats.goal,{state:'complete',used:2,limit:2,persistent:true})
+  assert.equal(events.at(-1).stats.goal.state,'complete')
+  assert.equal(events.at(-1).stats.goal.used,1)
   assert.deepEqual(events.filter(e=>e.type==='next' && !e.goalStep).map(e=>e.prompt),['条件已改变','选择第一项'])
   assert.equal(app.requests.length,5)
   const chat=await api('openChat',key)
-  assert.deepEqual(chat.messages.slice(-7,-2).map(m=>m.text),['复查条件：检查构建是否成功','条件已改变','请选择','选择第一项','已核对'])
+  assert.deepEqual(chat.messages.slice(-5).map(m=>m.text),['需要环境信息','条件已改变','请选择','选择第一项','已核对'])
 })
 
-test('等待复查时停止立即结束，不启动额外调用',{timeout:20000},async t=>{
-  const {app,post,api,body,job}=await setup(t,{respond:e=>replyText(e,'复查条件：检查构建是否成功\n【目标等待 1分钟】')})
+test('等待用户时停止立即结束，不启动额外调用',{timeout:20000},async t=>{
+  const {app,post,api,body,job}=await setup(t,{respond:e=>replyText(e,'需要环境信息\n【等待用户】')})
   const stream=await post('ask',{...body,goalLimit:1,goalPersistent:true})
   const events=[]
   for await (const e of readEvents(stream.body)) {
     events.push(e)
-    if (e.goal?.state==='wait') await api('control',{...job,action:'stop'})
+    if (e.goal?.state==='input') await api('control',{...job,action:'stop'})
   }
   assert.equal(events.at(-1).interrupted,true)
   assert.deepEqual(events.at(-1).stats.goal,{state:'stopped',used:0,limit:1,persistent:true})
@@ -1093,4 +1100,96 @@ test('交接后只读更早的记录，运行中和完成后都能分页，不�
   assert.equal((await Array.fromAsync(events)).at(-1).type,'done')
   assert.equal(app.requests.length,5)
   assert.deepEqual((await api('openChat',key)).messages.filter(m=>m.role==='user').map(m=>m.text),['第一段','第二段','第三段','第四段'])
+})
+
+test('无沙箱主任务的分析可读项目外相关文件，工具调用不占主任务续做次数',{timeout:40000},async t=>{
+  let observed
+  const {app,send,api,key}=await setup(t,{respond:e=>{
+    if (e.n===1) return replyText(e,'实现已就绪。\n【目标完成】')
+    if (e.n===2) return toolAction(e,'exec_command',{cmd:'cat "'+file+'"',login:false})
+    observed=e.payload.input.find(item=>item.type==='function_call_output')?.output
+    return replyText(e,'已检查。\n【确认完成】')
+  }})
+  const file=join(app.home,'outside.txt')
+  await writeFile(file,'iteration-proof')
+  const project=join(app.home,'project')
+  await mkdir(project)
+  const projectId=(await api('project',{path:project})).project.id
+  const fullRoute=(await api('defaults',{profile:key.profile,projectId})).connection.route
+  const {done}=await send('检查项目外的验证记录',{mode:'full',fullRoute,projectId,goalPersistent:true,goalLimit:2})
+  assert.equal(done.stats.goal.state,'complete',JSON.stringify(done.stats.goal))
+  assert.equal(done.stats.goal.used,0)
+  assert.match(String(observed),/iteration-proof/)
+  assert.equal(app.requests.length,3)
+  assert.equal((await api('listChats',{profile:key.profile})).items.length,1)
+})
+
+test('独立分析中停止会取消临时会话，保留主模型答复，不再自动续做',{timeout:30000},async t=>{
+  const {app,post,api,body,job,key}=await setup(t,{respond:e=>{
+    if (e.n===1) return replyText(e,'已提交结果。\n【目标完成】')
+  }})
+  const stream=await post('ask',{...body,goalLimit:10,goalPersistent:true})
+  let end
+  for await (const e of readEvents(stream.body)) {
+    if (e.type==='activity' && e.status.startsWith('正在分析 ·')) await api('control',{...job,action:'stop'})
+    end=e
+  }
+  assert.equal(end.stats.goal.state,'stopped')
+  assert.ok(end.interrupted)
+  assert.equal(end.stats.goal.used,0)
+  assert.ok(app.requests.length<=2)
+  assert.equal((await api('openChat',key)).messages.at(-1).text,'已提交结果。')
+  assert.equal((await api('tasks')).occupied,0)
+})
+
+test('分析时的用户补充优先交给主模型，不转发失效建议，不占自动续做次数',{timeout:30000},async t=>{
+  const replies=['实现完成。\n【目标完成】','旧建议仅供测试。\n【建议继续】','已核实补充。\n【目标完成】','无需进一步处理。\n【确认完成】']
+  const {app,api,post,body,job}=await setup(t,{respond:e=>replyText(e,replies[e.n-1] || '多余请求')})
+  const stream=await post('ask',{...body,goalLimit:4,goalPersistent:true})
+  let queued=false,end
+  for await (const e of readEvents(stream.body)) {
+    if (!queued && e.phase==='analysis') {
+      queued=true
+      await api('control',{...job,action:'steer',text:'改为先核实数据来源'})
+    }
+    end=e
+  }
+  assert.equal(end.stats.goal.state,'complete')
+  assert.equal(end.stats.goal.used,0)
+  assert.match(app.requests[2].text,/改为先核实数据来源/)
+  assert.doesNotMatch(app.requests[2].text,/旧建议仅供测试/)
+  assert.match(app.requests[3].text,/改为先核实数据来源/)
+  assert.equal(app.requests.length,4)
+})
+
+test('启动后改变分析配置不向新连接发出历史内容',{timeout:30000},async t=>{
+  const {app,api,post,body,job}=await setup(t,{respond:e=>replyText(e,e.n===1?'需要答复。\n【等待用户】':'核对完成。\n【目标完成】')})
+  const stream=await post('ask',{...body,goalLimit:4,goalPersistent:true})
+  let end
+  for await (const e of readEvents(stream.body)) {
+    if (e.type==='activity' && e.goal?.state==='input') {
+      const {version,prompt}=await api('iteration')
+      const {providers,provider}=await api('settings',{profile:'ocean'})
+      await api('iteration',{version,profile:'ocean',model:'new-model',effort:'high',prompt,route:providers.find(p=>p.id===provider).route,confirmed:true})
+      await api('control',{...job,action:'queue',text:'继续'})
+    }
+    end=e
+  }
+  assert.equal(end.stats.goal.state,'error')
+  assert.match(end.stats.goal.analysis.text,/设置已变化/)
+  assert.deepEqual(app.requests.map(r=>r.profile),['demo','demo'])
+})
+
+test('分析服务报错保留主模型答复，任务记为失败，不发送下一轮',async t=>{
+  const {app,send,api,key}=await setup(t,{
+    respond:e=>replyText(e,'已完成初版。\n【目标完成】'),
+    failure:({n})=>n===2 && {status:400,error:{type:'invalid_request_error',message:'private-analysis-detail'}}
+  })
+  const {done}=await send('核对交付',{goalLimit:10,goalPersistent:true})
+  assert.equal(done.stats.goal.state,'error')
+  assert.equal(done.stats.goal.used,0)
+  assert.doesNotMatch(done.stats.goal.analysis.text,/private-analysis-detail/)
+  assert.equal((await api('tasks')).recent[0].state,'failed')
+  assert.equal((await api('openChat',key)).messages.at(-1).text,'已完成初版。')
+  assert.equal(app.requests.length,2)
 })

@@ -92,7 +92,32 @@ test('编辑和移除保存项目不会修改旧会话的工作区或删除文�
   assert.equal((await next.post('ask',body)).status,409)
 })
 
-test('同名替换、符号链接、越界或重复的目录不会自动获得旧会话授权',async t=>{
+test('原路径重建后，主目录和附加目录沿用原标识、侧栏项目和对话',async t=>{
+  const {app,paths,api,post}=await setup(t)
+  const roots=paths.slice(0,2)
+  const saved=await api('workspace',{action:'save',version:'',paths:roots})
+  const body=question(saved.dirs)
+  await ask(post,body)
+  const {route}=body
+  for (const path of roots) {
+    await rename(path,path+'-old')
+    await mkdir(path)
+  }
+  const again=await api('workspace',{action:'save',version:saved.version,paths:roots})
+  assert.equal(again.key,saved.key)
+  assert.equal(again.workspaces.length,1)
+  assert.deepEqual(again.dirs,saved.dirs)
+  await app.restart()
+  const next=await client(app)
+  assert.equal((await next.api('projects')).workspaces[0].missing,false)
+  const opened=await next.api('openChat',{id:body.id,profile:body.profile})
+  assert.equal(opened.project.id,body.projectId)
+  assert.deepEqual(opened.project.extra.map(p=>p.id),body.additionalProjectIds)
+  assert.equal((await ask(next.post,body)).restored,'native')
+  assert.equal(body.route,route)
+})
+
+test('缺失、符号链接、越界或重复的目录不会自动获得旧会话授权',async t=>{
   const {app,paths,api,post}=await setup(t)
   const [one,two]=paths
   for(const invalid of [[one,one],[one,'/'],[one,join(app.home,'.codex-demo')],[one,'~/missing']]){
@@ -102,16 +127,15 @@ test('同名替换、符号链接、越界或重复的目录不会自动获得�
   const saved=await api('workspace',{action:'save',paths:[one,two],version:''})
   const body=question(saved.dirs)
   await rename(two,two+'-old')
-  await mkdir(two)
   await app.restart()
   const next=await client(app)
   const info=await next.api('projects')
   assert.equal(info.workspaces[0].missing,true)
   assert.ok(!info.projects.some(p=>p.id===saved.dirs[1].id))
   assert.equal((await next.post('ask',body)).status,409)
-  await rename(two,two+'-new')
   await symlink(two+'-old',two)
   assert.equal((await next.api('projects')).workspaces[0].missing,true)
+  assert.equal((await next.post('ask',body)).status,409)
   assert.equal(app.requests.length,0)
 })
 

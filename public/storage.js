@@ -60,7 +60,7 @@ export function saveOptions(chat, remove = false) {
     return
   }
   const {model,effort,mode,project} = chat
-  pref.set(key,JSON.stringify({model,effort,mode:isElevatedMode(mode) ? null : mode,extra:project?.extra}))
+  pref.set(key,JSON.stringify({model,effort,mode:isElevatedMode(mode) ? null : mode,projectId:project?.id,extra:project?.extra}))
 }
 
 export function applyOptions(chat) {
@@ -70,7 +70,7 @@ export function applyOptions(chat) {
   chat.model = values.model || ''
   chat.effort = values.effort || ''
   chat.mode = isElevatedMode(values.mode) ? undefined : values.mode || undefined
-  if (chat.project && Array.isArray(values.extra)) chat.project.extra = values.extra
+  if (chat.project?.id && values.projectId===chat.project.id && Array.isArray(values.extra)) chat.project.extra = values.extra
   return chat
 }
 

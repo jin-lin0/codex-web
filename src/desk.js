@@ -119,8 +119,8 @@ export class Desk {
 
   selectProject(body, signal) { return this.#projects.select(body, signal) }
 
-  async #resolveProject(id) {
-    try { return await this.#projects.resolve(id) }
+  async #resolveProject(id, expectedStamp) {
+    try { return await this.#projects.resolve(id, expectedStamp) }
     catch (error) {
       for (const [chatId, session] of this.#sessions) {
         if (session.projectId !== id && !session.additional.includes(id)) continue
@@ -131,12 +131,13 @@ export class Desk {
     }
   }
 
-  async #workspace(primary, additional = []) {
+  async #workspace(primary, additional = [], expectedStamps) {
     if (!primary) return null
     const ids = [primary, ...additional]
-    const projects = await Promise.all(ids.map(id => this.#resolveProject(id)))
+    const projects = await Promise.all(ids.map((id,i) => this.#resolveProject(id, expectedStamps?.[i])))
     const refs = projects.map(({id,name})=>({id,name}))
-    return { ...projects[0], ids, paths: projects.map(item => item.path),ref:{...refs[0],extra:refs.slice(1)} }
+    return { ...refs[0], path:projects[0].path, paths:projects.map(item=>item.path),
+      stamps:projects.map(item=>item.stamp), ref:{...refs[0],extra:refs.slice(1)} }
   }
 
   async decide(body) {
@@ -147,7 +148,7 @@ export class Desk {
     const approvals = session?.approvals
     check(approvals, '此审批已失效。', 409)
     if (['accept','acceptOutside','acceptSensitive'].includes(body.decision)) {
-      await this.#workspace(session.projectId, session.additional)
+      await this.#workspace(session.projectId, session.additional, session.project.stamps)
       if (body.decision==='acceptSensitive') {
         const home=profileHome(session.profile,this.#options.env)
         const {policy}=await readPolicy(home,session.profile)
@@ -447,7 +448,8 @@ export class Desk {
     check(!session || session.projectId === projectId, '请新建对话以切换项目。', 409)
     check(!session || session.profile === profile, '请新建对话以切换配置。', 409)
     if (session && (rotate || session.policyVersion !== policyVersion || session.stamp !== stamp || session.mode !== mode || session.confirmedRoute !== confirmedRoute
-      || session.revision !== revision || session.additional.join() !== additional.join())) {
+      || session.revision !== revision || session.additional.join() !== additional.join()
+      || session.project?.stamps?.join() !== project?.stamps?.join())) {
       this.forget(id)
       session = null
     }
@@ -585,7 +587,7 @@ export class Desk {
       const options = { model: model || session.info.model, effort: effort || session.info.effort }
       session.activeModel = options.model
       if (body.images) await checkImageModel(rpc,session.info.provider,options.model)
-      if (workspace) await this.#workspace(projectId, additional)
+      if (workspace) await this.#workspace(projectId, additional, workspace.stamps)
       check(!signal.aborted && this.#sessions.get(id) === session, '已停止。')
       // Check the directory only after the route has been confirmed and the
       // potentially slow summary has finished. Reuse the pre-turn scan.
@@ -678,7 +680,7 @@ export class Desk {
           session.analyzing=true
           let result
           try {
-            if (workspace) await this.#workspace(projectId,additional)
+            if (workspace) await this.#workspace(projectId,additional,workspace.stamps)
             result=await analyze({options:this.#options,settings:goal.settings,main:session,goal,signal,emit,
               available:name=>!this.#stopped && !this.#writing.has(name) && this.#sessions.get(id)===session})
           } catch (error) {

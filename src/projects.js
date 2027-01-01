@@ -96,17 +96,22 @@ function allowedRoot(path, home) {
     && !/^\/Users\/[^/]+(?:\/Library(?:\/|$)|$)/i.test(path)
 }
 
-async function identify(path) {
-  try {
-    const stat = await lstat(path, { bigint: true })
-    check(stat.isDirectory() && await realpath(path) === path, unavailable)
-    // Bind the conversation to this specific directory, even after a server restart.
-    return createHash('sha256').update(JSON.stringify([path, String(stat.dev), String(stat.ino)])).digest('hex')
-  } catch { throw new WebError(unavailable) }
+// Only the canonical path identifies a saved project or conversation.
+function projectId(path) {
+  return createHash('sha256').update(path).digest('hex')
 }
 
-export async function isCurrentProject(path, id) {
-  return !!id && await identify(path).catch(()=>null) === id
+// Keep this stamp in memory to detect a replacement during a running operation.
+export async function directoryStamp(path) {
+  try {
+    const stat = await lstat(path, { bigint: true })
+    if (stat.isDirectory() && await realpath(path) === path) return stat.dev + ':' + stat.ino
+  } catch { /* Missing or inaccessible. */ }
+  return null
+}
+
+export async function sameDirectory(path, stamp) {
+  return !!stamp && await directoryStamp(path) === stamp
 }
 
 function title(value) {
@@ -163,7 +168,7 @@ export class Projects {
   async #restore() {
     const dirs=new Map(this.#saved.flatMap(item=>item.dirs.map(d=>[d.id,d])))
     for (const [id,dir] of dirs) {
-      if (await identify(dir.path).catch(()=>null)===id) this.#roots.set(id,dir)
+      if (projectId(dir.path)===id && await directoryStamp(dir.path)) this.#roots.set(id,dir)
       else this.#roots.delete(id)
     }
   }
@@ -241,7 +246,7 @@ export class Projects {
   }
 
   #register(dir) {
-    for (const [id,old] of this.#roots) if (old.path===dir.path) this.#roots.delete(id)
+    this.#roots.delete(dir.id)
     this.#roots.set(dir.id,dir)
     this.#suggestions.delete(dir.id)
   }
@@ -249,8 +254,8 @@ export class Projects {
   // Opening a transcript must not authorize the workspace recorded by the CLI.
   async describe(path) {
     if (!isAbsolute(path) || !allowedRoot(path,await realpath(this.#home))) return null
-    const id = await identify(path).catch(() => null)
-    return id ? {id,name:basename(path),extra:[]} : null
+    if (!await directoryStamp(path)) return null
+    return {id:projectId(path),name:basename(path),extra:[]}
   }
 
   // A known path is only a suggestion. Returning it to the confirmation
@@ -294,19 +299,20 @@ export class Projects {
     try { path = await realpath(path) }
     catch { throw new WebError(unavailable) }
     check(allowedRoot(path, await realpath(this.#home)), restricted)
-    const id = await identify(path)
-    return { id, name: basename(path), path }
+    check(await directoryStamp(path), unavailable)
+    return { id: projectId(path), name: basename(path), path }
   }
 
-  async resolve(id) {
+  async resolve(id, expectedStamp) {
     if (!id) return null
     await this.#load()
     const project = this.#roots.get(id)
-    if (!project || !await isCurrentProject(project.path,id)) {
+    const stamp = project && await directoryStamp(project.path)
+    if (!stamp || (expectedStamp && stamp !== expectedStamp)) {
       this.#roots.delete(id)
       throw new WebError('项目目录已失效，请重新选择原目录后继续。', 409, 'projectExpired')
     }
-    return project
+    return {...project,stamp}
   }
 
   async files(body, signal) {
@@ -315,13 +321,15 @@ export class Projects {
     check(body.projectId && typeof body.query==='string' && body.query.length<=256 && !unsafePath.test(body.query))
     const ids = [body.projectId,...(body.additionalProjectIds || [])]
     const query = body.query.normalize().toLowerCase().replace(/^\.\//,'')
-    const matches = []
+    const matches = [], stamps = []
     let partial = false
     for (const [index,id] of ids.entries()) {
       const root = await this.resolve(id)
+      stamps.push(root.stamp)
       let list = this.#fileLists.get(id)
-      if (!list || list.until < Date.now()) {
+      if (list?.stamp !== root.stamp || list.until < Date.now()) {
         list = await fileNames(root.path,signal)
+        list.stamp = root.stamp
         list.until = Date.now()+5000
         if (this.#fileLists.size>=16) this.#fileLists.delete(this.#fileLists.keys().next().value)
         this.#fileLists.set(id,list)
@@ -337,7 +345,7 @@ export class Projects {
     }
     matches.sort((a,b)=>a.rank-b.rank || a.path.length-b.path.length || a.index-b.index || a.path.localeCompare(b.path))
     const items = []
-    const roots = await Promise.all(ids.map(id=>this.resolve(id)))
+    const roots = await Promise.all(ids.map((id,i)=>this.resolve(id,stamps[i])))
     for (const {index,path} of matches) {
       signal.throwIfAborted()
       const file = join(roots[index].path,path)

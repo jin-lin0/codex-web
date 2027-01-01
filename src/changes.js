@@ -1,7 +1,7 @@
 import { lstat, opendir, realpath } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { isCurrentProject, projectPath } from './projects.js'
+import { sameDirectory, projectPath } from './projects.js'
 import { displayablePath, localPath, visiblePath } from './finder.js'
 import { isBuildOutput } from '../public/rules.js'
 
@@ -45,7 +45,7 @@ async function snapshot(project) {
   const files=new Map()
   let count=0, partial=false
   for (const [index,root] of project.paths.entries()) {
-    if (!await isCurrentProject(root,project.ids[index])) return {files,partial:true}
+    if (!await sameDirectory(root,project.stamps[index])) return {files,partial:true}
     const dirs=[root]
     for (const dir of dirs) {
       try {

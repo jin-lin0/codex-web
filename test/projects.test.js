@@ -12,7 +12,7 @@ function question(projectId) {
     route: '', revision: 0 }
 }
 
-test('选择项目支持取消、中文路径、空格和 ~/，问答只接受已登记且未替换的目录', async t => {
+test('选择项目支持取消、中文路径、空格和 ~/，问答只接受已登记且仍可用的目录', async t => {
   let selected = ''
   const app = await fixture({ choose: async () => selected })
   t.after(() => app.close())
@@ -33,7 +33,7 @@ test('选择项目支持取消、中文路径、空格和 ~/，问答只接受�
   assert.equal((await post('ask', question(selected))).status, 400)
   assert.equal((await post('ask', question('0'.repeat(64)))).status, 409)
   await rename(selected, selected + ' old')
-  await mkdir(selected)
+  await symlink(selected + ' old', selected)
   assert.equal((await post('ask', question(project.id))).status, 409)
   assert.equal(app.requests.length, 0)
 })

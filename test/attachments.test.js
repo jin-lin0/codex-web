@@ -62,6 +62,9 @@ test('@ 文件搜索限定已确认的多个项目，仅返回普通文件相对
   assert.deepEqual((await api('projectFiles',body)).items,[expected[1]])
   await rename(roots[1],roots[1]+' moved')
   await mkdir(roots[1])
+  await writeFile(join(roots[1],'new.js'),'new')
+  assert.deepEqual((await api('projectFiles',body)).items,[{index:1,path:'new.js'}])
+  await rename(roots[1],roots[1]+' removed')
   assert.equal((await post('projectFiles',body)).status,409)
 })
 

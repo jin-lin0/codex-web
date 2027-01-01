@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { readEvents } from '../public/api.js'
 import { fixture, client, toolAction, replyText } from './fixture.js'
 import { pageURL, pageAccess, publicAddress, publicHosts } from '../src/preview-access.js'
+import { directoryStamp } from '../src/projects.js'
 import { chromePath } from '../src/chrome.js'
 import { browserCheck } from '../src/browser.js'
 
@@ -130,15 +131,11 @@ test('同一批六个真实浏览器验证在三个空位上排队完成',chromi
 async function viteFixture(t) {
   const app=await fixture()
   t.after(()=>app.close())
-  const {api}=await client(app)
   const home=await realpath(app.home)
   const paths=[join(home,'my project'),join(home,'shared')]
   const [root,extra]=paths
-  const ids=[]
-  for (const path of paths) {
-    await mkdir(path)
-    ids.push((await api('project',{path})).project.id)
-  }
+  for (const path of paths) await mkdir(path)
+  const stamps=await Promise.all(paths.map(directoryStamp))
   const store=join(root,'node_modules/.pnpm/example@1.0/node_modules/example')
   await mkdir(store,{recursive:true})
   await symlink(store,join(root,'node_modules/example'))
@@ -148,7 +145,7 @@ async function viteFixture(t) {
   const secret=join(root,'.env.production')
   const outside=join(home,'outside.js')
   for (const path of [module,style,component,secret,outside]) await writeFile(path,'fixture')
-  const project={browserTool:true,paths,ids,cliPid:process.pid,webPort:Number(new URL(app.url).port)}
+  const project={browserTool:true,paths,stamps,cliPid:process.pid,webPort:Number(new URL(app.url).port)}
   const asset=path=>'/@fs'+encodeURI(path)
   return {project,asset,root,extra,component,style,module,secret,outside,origin:app.address}
 }

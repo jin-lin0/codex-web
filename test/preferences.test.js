@@ -88,6 +88,15 @@ test('打开已保存的项目对话时，显式默认模式和目标优先于�
   assert.equal(applyChatDefaults({mode:'ask'}).mode,'ask')
 })
 
+test('浏览器记住的附加目录只对同一主目录生效',t=>{
+  storage(t)
+  const chat=newChat('demo',{id:'main',extra:[{id:'local'}]})
+  saveOptions(chat)
+  const reopen=id=>applyOptions({...chat,project:{id,extra:[{id:'server'}]}})
+  assert.equal(reopen('main').project.extra[0].id,'local')
+  assert.equal(reopen('other').project.extra[0].id,'server')
+})
+
 test('仅聊天不会发送目标，跟随项目时只在工作区启用',t=>{
   storage(t)
   const project={id:'project'}

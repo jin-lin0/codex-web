@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fixture, client, toolAction } from './fixture.js'
 import { readEvents } from '../public/api.js'
 import { FileChanges } from '../src/changes.js'
+import { directoryStamp } from '../src/projects.js'
 import { projectActivity } from '../src/activity.js'
 import { Details } from '../src/details.js'
 
@@ -130,13 +131,11 @@ test('文件变更完整记录成功补丁，隐藏敏感路径并排除审批�
 test('目录对比能发现脚本间接写入，目录被替换时不会把整棵树报成删除',async t=>{
   const app=await fixture()
   t.after(()=>app.close())
-  const {api}=await client(app)
   const home=await realpath(app.home), path=join(home,'source')
   await mkdir(path)
   await writeFile(join(path,'previous'),'content')
   await writeFile(join(path,'removed'),'content')
-  const {project}=await api('project',{path})
-  const scope={mode:'full',home,path,paths:[path],ids:[project.id]}
+  const scope={mode:'full',home,path,paths:[path],stamps:[await directoryStamp(path)]}
   let result
   const tracker=new FileChanges(scope,e=>result=e.changes)
   await tracker.start()
@@ -158,15 +157,13 @@ test('目录对比能发现脚本间接写入，目录被替换时不会把整�
 test('自动对比跳过各层构建目录，保留同名文件、相似路径和明确的 CLI 补丁',async t=>{
   const app=await fixture()
   t.after(()=>app.close())
-  const {api}=await client(app)
   const home=await realpath(app.home),path=join(home,'demo')
   for (const dir of ['dist','packages/app/BUILD','coverage','src','dist-tools']) {
     await mkdir(join(path,dir),{recursive:true})
   }
   await writeFile(join(path,'dist/old.js'),'old')
-  const {project}=await api('project',{path})
   const reports=[]
-  const tracker=new FileChanges({mode:'full',home,path,paths:[path],ids:[project.id]},e=>reports.push(e.changes))
+  const tracker=new FileChanges({mode:'full',home,path,paths:[path],stamps:[await directoryStamp(path)]},e=>reports.push(e.changes))
   await tracker.start()
   const item={id:'build',type:'commandExecution',command:'tool dist/new.js packages/app/BUILD/app.js coverage/report.xml src/build'}
   tracker.observe('item/started',item)

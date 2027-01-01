@@ -7,7 +7,7 @@ import { networkInterfaces } from 'node:os'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { check, WebError } from './validation.js'
-import { isCurrentProject, projectPath } from './projects.js'
+import { sameDirectory, projectPath } from './projects.js'
 
 const execute=promisify(execFile)
 const lsof=['/usr/sbin/lsof','/usr/bin/lsof'].find(path=>existsSync(path))
@@ -71,12 +71,12 @@ async function viteIdentity(url,project) {
   function rootIndex(file) {
     check(!restricted.test(file) && !privateAsset.test(file),denied)
     const index=project.paths?.findIndex(root=>projectPath(root,file)!==null) ?? -1
-    check(index>=0 && project.ids?.[index],denied)
+    check(index>=0 && project.stamps?.[index],denied)
     return index
   }
   // Bound both the requested path and the resolved pnpm/symlink destination.
   const source=rootIndex(path)
-  const confirm=async index=>check(await isCurrentProject(project.paths[index],project.ids[index]),'项目目录已变化，请重新确认。')
+  const confirm=async index=>check(await sameDirectory(project.paths[index],project.stamps[index]),'项目目录已变化，请重新确认。')
   await confirm(source)
   const target=await realpath(path).catch(()=>null)
   check(target,'Vite 资源不存在或无法访问。')

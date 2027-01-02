@@ -49,6 +49,15 @@ export function newStats(previous, policy, reset = false) {
     segment:(previous?.segment || 1) + (reset ? 1 : 0) }
 }
 
+export function updateHandoffCounts(session, {prepare,force}) {
+  const {policy,stats}=session
+  if (policy.prepare===prepare && policy.force===force) return false
+  Object.assign(policy,{prepare,force})
+  stats.force=policy.auto ? force : null
+  session.refreshHandoff?.()
+  return true
+}
+
 // turn/start retains overrides on the thread. In particular, effort: null
 // keeps the previous effort. Only resetting the mode's reasoning_effort
 // restores an unspecified CLI default after a temporary choice.
@@ -159,6 +168,12 @@ function executeTurn(session, prompt, options, emit, started, browser) {
         delete stats.contextWindow
         delete stats.context
       }
+      refreshHandoff()
+    }
+    // A settings change rechecks the last measurements without counting a
+    // new response or disturbing the current tool, approval or answer.
+    session.refreshHandoff=refreshHandoff
+    function refreshHandoff() {
       stats.contextDue=contextDue(policy,stats)
       emit({type:'usage',stats:{...stats}})
       if (!notified && prepareDue(policy,stats)) {
@@ -211,6 +226,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       clearImmediate(scheduled)
       clearTimeout(session.killTimer)
       clearTimeout(errorTimer)
+      session.refreshHandoff = null
       session.activeTurn = null
       session.approvals = null
       rpc.onRequest = () => false

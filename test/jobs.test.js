@@ -223,6 +223,47 @@ test('策略隔离和版本检查，Pirten 的本地权限可以独立设置',as
   assert.equal(app.requests.length,0)
 })
 
+test('运行中可单独调整交接次数，保留待答问题和当前线程，下一轮沿用新阈值',async t=>{
+  const {api,post,body,job,send,index}=await setup(t,{respond(e){
+    if (e.n===2) return toolAction(e,'request_user_input',{questions:[
+      {header:'核对',id:'scope',question:'继续吗？',options:[
+        {label:'是',description:'继续'},{label:'否',description:'暂停'}]}
+    ]})
+    return replyText(e,'已核对')
+  }})
+  const {profile}=body
+  const initial=await api('policy',{profile})
+  const {policy,version}=await api('policy',{profile,version:initial.version,
+    policy:{...initial.policy,auto:true,keepAlive:60}})
+  await send('第一轮')
+  const {threadId}=await index()
+  const stream=await post('ask',{...body,prompt:'确认后继续'})
+  const events=[]
+  for await (const event of readEvents(stream.body)) {
+    events.push(event)
+    if (event.kind!=='question') continue
+    const update={profile,version,policy:{...policy,prepare:1,force:2}}
+    assert.equal((await post('policy',{...update,policy:{...update.policy,allowAgents:true}})).status,409)
+    assert.equal((await post('policy',{...update,policy:{...update.policy,prepare:2}})).status,400)
+    const saved=await api('policy',update)
+    assert.deepEqual(saved.policy,update.policy)
+    assert.equal((await post('policy',update)).status,409)
+    assert.deepEqual(await api('policy',{profile}),saved)
+    await api('control',{...job,action:'answer',requestId:event.requestId,answers:['继续']})
+  }
+  assert.ok(events.some(e=>e.kind==='question'))
+  assert.equal(events.find(e=>e.type==='status').fresh,false)
+  assert.ok(events.some(e=>e.type==='usage' && e.stats.force===2 && e.stats.calls===2))
+  const done=events.at(-1)
+  assert.equal(done.type,'done')
+  assert.equal(done.interrupted,false)
+  assert.equal(done.stats.force,2)
+  assert.equal((await index()).threadId,threadId)
+  const next=await send('下一轮',{revision:done.revision})
+  assert.equal(next.done.stats.segment,2)
+  assert.deepEqual((await index()).previous,[threadId])
+})
+
 test('主动问题只允许普通文本问答，回答后不可重放',()=>{
   const events=[],replies=[]
   const approvals=new Approvals(e=>events.push(e),[])
@@ -940,6 +981,26 @@ test('等待时断线重连保留历史，补充立即唤醒，等待用户答�
   assert.equal(app.requests.length,5)
   const chat=await api('openChat',key)
   assert.deepEqual(chat.messages.slice(-5).map(m=>m.text),['需要环境信息','条件已改变','请选择','选择第一项','已核对'])
+})
+
+test('持续目标等待答复期间修改提醒次数，唤醒时按新次数交接',{timeout:30000},async t=>{
+  const replies=['等确认\n【等待用户】','已完成\n【目标完成】','复核完成\n【确认完成】']
+  const {api,post,body,job}=await setup(t,{respond:e=>replyText(e,replies[e.n-1])})
+  const {profile}=body
+  const initial=await api('policy',{profile})
+  const {policy,version}=await api('policy',{profile,version:initial.version,policy:{...initial.policy,auto:true}})
+  const stream=await post('ask',{...body,goalLimit:1,goalPersistent:true})
+  const events=[]
+  for await (const e of readEvents(stream.body)) {
+    events.push(e)
+    if (e.goal?.state==='input') {
+      await api('policy',{profile,version,policy:{...policy,prepare:1,force:10}})
+      await api('control',{...job,action:'queue',text:'继续'})
+    }
+  }
+  assert.equal(events.find(e=>e.type==='next').end.stats.force,10)
+  assert.equal(events.at(-1).stats.segment,2)
+  assert.equal(events.at(-1).stats.goal.state,'complete')
 })
 
 test('等待用户时停止立即结束，不启动额外调用',{timeout:20000},async t=>{

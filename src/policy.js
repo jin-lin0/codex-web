@@ -78,6 +78,12 @@ function version(policy) {
   return createHash("sha256").update(JSON.stringify(policy)).digest("hex");
 }
 
+// The editor checks the full version. Only these two counters can change
+// without replacing a CLI session or invalidating a team's authorization.
+export function executionVersion({ prepare, force, ...fixed }) {
+  return version(fixed);
+}
+
 export async function readPolicy(home, profile) {
   const stored = await readLocal(join(home, "web-policy.json"));
   // Migrate on read without changing any files until the next explicit save.
@@ -102,12 +108,14 @@ export async function readPolicy(home, profile) {
   return { policy, version: version(policy) };
 }
 
-export async function savePolicy(home, profile, input, previous) {
+export async function savePolicy(home, profile, input, previous, beforeRestart) {
   const policy = validate(profile, input);
   const current = await readPolicy(home, profile);
   check(previous === current.version, "策略已变更，请重新读取。", 409);
+  const countsOnly = executionVersion(policy) === executionVersion(current.policy);
+  if (!countsOnly) beforeRestart?.();
   await writeLocal(join(home, "web-policy.json"), policy);
-  return { policy, version: version(policy) };
+  return { policy, version: version(policy), countsOnly };
 }
 
 export function shouldRotate(policy, calls) {

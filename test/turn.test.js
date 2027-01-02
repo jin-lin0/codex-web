@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as settle } from 'node:timers/promises'
-import { runTurn } from '../src/turn.js'
+import { runTurn, updateHandoffCounts } from '../src/turn.js'
 
 // Replay CLI notifications deterministically. No shell commands are executed.
 function turn(calls=98) {
@@ -158,6 +158,30 @@ test('58 次提醒一次，70 次不再提醒，75 次等构建结束后强制�
   assert.deepEqual(requests,['turn/start','turn/steer','turn/interrupt'])
   complete('interrupted')
   await result
+})
+
+test('运行中调整次数不会重复计数或提醒，强制交接仍等工具结束并复核新阈值',async()=>{
+  const {session,events,requests,emit,start,complete,result}=turn(50)
+  const change=(prepare,force)=>updateHandoffCounts(session,{prepare,force})
+  start('build','pnpm build')
+  change(51,60)
+  change(50,51)
+  await settle()
+  assert.equal(session.stats.calls,51)
+  assert.equal(session.stats.force,51)
+  assert.equal(events.filter(e=>e.status?.includes('交接提醒')).length,1)
+  assert.deepEqual(requests,['turn/start','turn/steer'])
+  emit('item/completed',{item:{type:'commandExecution',id:'build',status:'completed',exitCode:0}})
+  change(58,75)
+  await settle()
+  assert.deepEqual(requests,['turn/start','turn/steer'])
+  change(50,51)
+  await settle()
+  assert.deepEqual(requests,['turn/start','turn/steer','turn/interrupt'])
+  complete('interrupted')
+  await result
+  assert.equal(session.forced,true)
+  assert.equal(session.refreshHandoff,null)
 })
 
 test('第 99 次调用仍在等待前台测试，服务商确认已达 100 轮上限后交接',async()=>{

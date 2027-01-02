@@ -116,7 +116,11 @@ export async function start({ port = 48621, env, choose, openEditor, openFinder 
         case 'detail': return json(res,desk.details.read(body))
         case 'iteration': return json(res,await desk.iteration(body))
         case 'summary': return json(res,await desk.summary(body))
-        case 'policy': return json(res,await desk.policy(body))
+        case 'policy': {
+          const {countsOnly,...result}=await desk.policy(body)
+          if (countsOnly) jobs.updateWaitingCounts(body.profile,result.policy)
+          return json(res,result)
+        }
         case 'taskSettings': {
           const result=await desk.taskSettings(body)
           jobs.wake()

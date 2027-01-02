@@ -92,6 +92,39 @@ test('总并发限制下团队任务排队，可单独取消，且不能重复�
   assert.equal(app.requests.length,1)
 })
 
+test('只改交接次数不影响团队续做和已排队成员，成员使用新阈值',{timeout:45000},async t=>{
+  const {api,post,base,load,add,run}=await teamSetup(t,{respond(e){
+    if (e.n===1) return toolAction(e,'request_user_input',{questions:[{header:'核对',id:'scope',question:'继续吗？',
+      options:[{label:'是',description:'继续'},{label:'否',description:'停止'}]}]})
+    return replyText(e,e.n===2?'还有一项。\n【目标继续】':'已完成。\n【目标完成】')
+  }})
+  await api('taskSettings',{previous:10,maxTasks:1})
+  const {profile}=base
+  const initial=await api('policy',{profile})
+  const {policy,version}=await api('policy',{profile,version:initial.version,policy:{...initial.policy,auto:true}})
+  const team=await add(await add(await load(),'A'),'B')
+  const [a,b]=team.members
+  const stream=await run(team,[[a,'检查第一项'],[b,'检查第二项']],{goalLimit:2})
+  const finished=[]
+  for await (const event of readEvents(stream.body)) {
+    if (event.type==='finished') finished.push(event.state)
+    if (event.type!=='attention') continue
+    await api('policy',{profile,version,policy:{...policy,prepare:1,force:8}})
+    const [active,queued]=(await load()).members
+    assert.equal(active.stats.force,8)
+    assert.equal(queued.state,'queued')
+    const job={profile,id:a.id,runId:active.runId}
+    const watch=await post('watch',job)
+    for await (const e of readEvents(watch.body)) {
+      if (e.kind==='question') await api('control',{...job,action:'answer',requestId:e.requestId,answers:['继续']})
+    }
+  }
+  assert.deepEqual(finished,['done','done'])
+  const [first,second]=(await load()).members
+  assert.equal(first.stats.segment,2,JSON.stringify(first.stats))
+  assert.equal(second.stats.force,8)
+})
+
 test('Pirten 团队拒绝重复任务和疑似凭证，首个失败暂停后续任务，明确恢复才继续',async t=>{
   const {app,api,load,add,run,change}=await teamSetup(t,{failure:({n})=>n===1?{status:400,
     error:{code:'invalid_request_error',message:'本站不支持上下文压缩'}}:undefined},'pirten')

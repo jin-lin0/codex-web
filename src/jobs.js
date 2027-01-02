@@ -5,6 +5,7 @@ import { validateChat, validateImages, check, chatId, fields, profileName, publi
 import { limits } from '../public/rules.js'
 import { TaskClock, taskRow } from './tasks.js'
 import { prepareDue } from './policy.js'
+import { updateHandoffCounts } from './turn.js'
 import { displayText } from './details.js'
 
 // A job owns the CLI run. HTTP streams subscribe to a bounded projection of the
@@ -125,6 +126,16 @@ export class Jobs {
   waiting({id,profile}) {
     const job=this.#active.get(id)
     return !!job?.wait && job.body.profile===profile
+  }
+
+  // A sleeping goal has released its CLI session. Its last stats and policy
+  // still decide whether to hand off when a reply or a timer wakes it.
+  updateWaitingCounts(profile,policy) {
+    for (const job of this.#active.values()) {
+      if (!job.wait || job.body.profile!==profile) continue
+      const {stats}=job.usage
+      if (updateHandoffCounts({policy:job.policy,stats},policy)) job.publish({type:'usage',stats})
+    }
   }
 
   // Reserve the slot synchronously before resolving. Several timers or

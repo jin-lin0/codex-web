@@ -7,8 +7,8 @@ import { canWrite, checkHome, managed, matchesKey, profileHome, profileSnapshot,
 import { confirmedUrl, previewModels, checkImageModel } from './models.js'
 import { analyze, iterationSettings, saveIterationSettings } from './iteration.js'
 import { saveSummarySettings, summarySettings, summarize } from './summary.js'
-import { readPolicy, savePolicy, shouldRotate, contextDue } from './policy.js'
-import { interruptTurn, steerTurn, newStats, runTurn } from './turn.js'
+import { readPolicy, savePolicy, executionVersion, shouldRotate, contextDue } from './policy.js'
+import { interruptTurn, steerTurn, newStats, runTurn, updateHandoffCounts } from './turn.js'
 import { bindThread, writeIndex, checkThreadHome, checkThreadPath, readThread, saveThread, saveAnalysis, saveChanges, supplements, readLocal, writeLocal } from './threads.js'
 import { settingsFile } from './settings-file.js'
 import { FileChanges } from './changes.js'
@@ -35,6 +35,7 @@ export class Desk {
   #historyBusy = new Set()
   #settings = new Set()
   #writing = new Set()
+  #policyWrites = new Map()
   #creating = new Set()
   #summaries = new Map()
   #stopped = false
@@ -58,8 +59,8 @@ export class Desk {
     const {workspaces}=await this.projects()
     const group=workspaces.find(item=>item.key===key)
     check(group && !group.missing,'项目已移除或工作目录已变化，请重新确认。',409)
-    const {policy,version}=await readPolicy(home,profile)
-    return {profile,key,home,policy,version,name:group.name,dirs:group.dirs.map(d=>d.id)}
+    const {policy}=await readPolicy(home,profile)
+    return {profile,key,home,policy,version:executionVersion(policy),name:group.name,dirs:group.dirs.map(d=>d.id)}
   }
 
   get maxTasks() { return this.#maxTasks }
@@ -185,15 +186,26 @@ export class Desk {
     await this.#verify(profile)
     const home = profileHome(profile,this.#options.env)
     if (!policy) return readPolicy(home,profile)
-    check(!this.#writing.has(profile),'正在保存配置。',409)
-    for (const s of this.#sessions.values()) check(s.profile !== profile || !s.busy,'请等待当前配置的任务结束。',409)
-    this.#writing.add(profile)
+    check(!this.#writing.has(profile) && !this.#policyWrites.has(profile),'正在保存配置。',409)
+    const saving=savePolicy(home,profile,policy,version,()=>{
+      for (const s of this.#sessions.values()) check(s.profile !== profile || !s.busy,
+        '任务运行中只能调整交接提醒和强制交接次数。请还原其他改动后再保存。',409)
+      this.#writing.add(profile)
+    })
+    this.#policyWrites.set(profile,saving)
     try {
-      const result = await savePolicy(home,profile,policy,version)
-      this.#summaries.delete(profile)
-      for (const [id,s] of this.#sessions) if (s.profile === profile) this.forget(id)
+      const result = await saving
+      if (!result.countsOnly) this.#summaries.delete(profile)
+      for (const [id,s] of this.#sessions) {
+        if (s.profile !== profile) continue
+        if (result.countsOnly) updateHandoffCounts(s,result.policy)
+        else this.forget(id)
+      }
       return result
-    } finally { this.#writing.delete(profile) }
+    } finally {
+      this.#policyWrites.delete(profile)
+      this.#writing.delete(profile)
+    }
   }
 
   async follow(id, action, {text, images, requestId, answers}) {
@@ -355,6 +367,7 @@ export class Desk {
     check(this.#settings.size < 8, '操作过于频繁，请稍后再试。', 429)
     const writing = action === 'save' || action === 'endpoint'
     if (writing) {
+      check(!this.#policyWrites.has(profile),'正在保存策略，请稍后再试。',409)
       for (const item of this.#sessions.values()) {
         check(item.profile !== profile || !item.busy, '此配置正在回答问题，请完成或停止后再保存。', 409)
       }
@@ -447,8 +460,16 @@ export class Desk {
     const stamp = await profileStamp(home)
     const saved = await readThread(home,id)
     check(!saved?.archived,'会话已归档，请先恢复。',409,'historyMissing')
-    const {policy,version} = await readPolicy(home,profile)
     if (goal?.persistent && !goal.settings) goal.settings=await iterationSettings(this.#options.env)
+    // An automatic continuation racing a save must use the committed policy,
+    // not fail the job or start with thresholds read before the rename.
+    let {policy} = await readPolicy(home,profile)
+    const saving=this.#policyWrites.get(profile)
+    if (saving) {
+      const written=await saving.catch(()=>null)
+      if (written) policy={...written.policy}
+    }
+    const version=executionVersion(policy)
     if (retry) {
       check(!team && saved?.threadId && (saved.additional || []).join()===additional.join(),
         '请在原对话和原工作目录中重新分析。',409)
@@ -495,11 +516,12 @@ export class Desk {
     const fresh = !session
     if (fresh) {
       this.#trimIdle(1)
-      session = { rpc: new CodexRpc(profile, this.#options, retry ? null : project, true,policy), policy,policyVersion,projectId, additional, project, profile,
+      session = { rpc: new CodexRpc(profile, this.#options, retry ? null : project, true,policy), policyVersion,projectId, additional, project, profile,
         stamp, revision, mode, projectRef:workspace?.ref ?? null, confirmedRoute }
       this.#sessions.set(id, session)
     }
     clearTimeout(session.timer)
+    session.policy = policy
     session.busy = true
     session.teamGuard=guarded
     session.coordinator=coordinator

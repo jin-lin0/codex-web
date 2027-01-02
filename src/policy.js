@@ -1,12 +1,12 @@
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { check, fields } from "./validation.js";
+import { check, fields, isPirtenProfile } from "./validation.js";
 import { readLocal, writeLocal } from "./threads.js";
 import { validateProxy } from "./preview-proxy.js";
 
 function defaults(profile) {
   // Profile names select editable starting values, never permission checks.
-  const pirten = profile.toLowerCase() === "pirten";
+  const pirten = isPirtenProfile(profile);
   return {
     auto: pirten,
     prepare: pirten ? 58 : 75,

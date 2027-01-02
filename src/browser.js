@@ -1,7 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import { check, fields, WebError } from './validation.js'
 import { withChrome } from './chrome.js'
-import { displayText } from './details.js'
+import { browserReport, displayText } from './details.js'
 import { navigate } from './preview.js'
 import { pageAccess, pageURL } from './preview-access.js'
 import { PreviewQueue, withDeadline } from './preview-queue.js'
@@ -19,7 +19,8 @@ export const browserTool={
     width:{type:'integer',minimum:240,maximum:4096},height:{type:'integer',minimum:180,maximum:4096},
     mobile:{type:'boolean'},screenshot:{type:'boolean'},waitMs:{type:'integer',minimum:0,maximum:15000},
     selectors:{type:'array',items:selector,maxItems:50,description:'CSS selectors to measure after actions.'},
-    actions:{type:'array',maxItems:48,items:{type:'object',additionalProperties:false,required:['type','selector'],
+    actions:{type:'array',description:'Sequential actions, up to 1 MiB of JSON. The entire check has a 60 second timeout.',
+      items:{type:'object',additionalProperties:false,required:['type','selector'],
       properties:{type:{type:'string',enum:actions},selector,value:{type:'string',maxLength:4000,
         description:'Text for fill. For press, specify a target selector and a single letter A-Z, digit 0-9, or one of '+Object.keys(keys).join(', ')+'.'}}}}
   }}
@@ -39,13 +40,17 @@ function options(args,project) {
   check(html===undefined || (url===undefined && typeof html==='string'),'请指定 HTML 或网址中的一项。')
   check(!html || html.length<=schema.html.maxLength,'离线 HTML 超过 250000 字符，请改用本地项目网址。')
   check(Array.isArray(selectors) && selectors.length<=schema.selectors.maxItems && selectors.every(valid),'请选择最多 50 个有效的 CSS 选择器。')
-  check(Array.isArray(steps) && steps.length<=schema.actions.maxItems,'一次验证最多执行 48 步。')
+  check(Array.isArray(steps),'浏览器操作 actions 必须是数组。')
+  let actionBytes=2 // JSON array brackets
   for (const [index,step] of steps.entries()) {
     fields(step,['type','selector','value'])
     check(actions.includes(step.type) && valid(step.selector),'第 '+(index+1)+' 步需要支持的操作和有效的目标选择器 selector。')
-    if (step.type==='fill') check(typeof step.value==='string' && step.value.length<=schema.actions.items.properties.value.maxLength)
     if (step.type==='press') check(typeof step.value==='string' && (Object.hasOwn(keys,step.value) || /^[a-zA-Z0-9]$/.test(step.value)),
       '第 '+(index+1)+' 步请使用单个英文字母、数字或 '+Object.keys(keys).join('、')+'。')
+    if (step.type==='fill' || step.value!==undefined) check(typeof step.value==='string' && step.value.length<=schema.actions.items.properties.value.maxLength,
+      '第 '+(index+1)+' 步需要 4000 字符以内的文本。')
+    actionBytes+=Buffer.byteLength(JSON.stringify(step))+(index ? 1 : 0)
+    check(actionBytes<=1024*1024,'浏览器操作参数合计超过 1 MiB，请缩短填写内容或选择器。')
   }
   const page=url===undefined ? null : pageURL(url,project.webPort)
   return {width,height,mobile,steps,selectors,waitMs,screenshot,source:{url:page,
@@ -212,7 +217,7 @@ async function render(client,input,signal,stage) {
   const incomplete=validate()
   if (incomplete) failure=[failure,'页面加载不完整 · '+incomplete].filter(Boolean).join('。')
   const reportData={...page,actions:performed,failure,diagnostics}
-  const contentItems=[{type:'inputText',text:JSON.stringify(reportData,(key,value)=>
+  const contentItems=[{type:'inputText',text:browserReport(reportData,(key,value)=>
     key==='selector'?displayText(value,selector.maxLength):value)}]
   if (image) contentItems.push(image)
   return {success:!failure,contentItems}

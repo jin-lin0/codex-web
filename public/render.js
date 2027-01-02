@@ -1,5 +1,5 @@
 import { defaultOpen } from './storage.js'
-import { effortText } from './rules.js'
+import { effortText, sessionLimitLabel } from './rules.js'
 
 export const $ = id => document.getElementById(id)
 
@@ -328,7 +328,7 @@ export function messageNode(item, profile, retry) {
   if (Object.hasOwn(goalStates,item.goalState)) {
     const status=el('div','goal-result '+item.goalState)
     const reason = item.compactionUnsupported ? '中转站不支持上下文压缩'
-      : item.sessionLimit ? '已达单会话 ' + item.sessionLimit + ' 次调用上限' : ''
+      : item.sessionLimit ? '已达' + sessionLimitLabel(item.sessionLimit) : ''
     const label = reason && item.goalState==='handoff' ? reason : [reason,goalStates[item.goalState]].filter(Boolean).join(' · ')
     status.append(icon(item.goalState==='complete'?'check':item.goalState==='handoff'?'compare':'alert'),label)
     node.append(status)

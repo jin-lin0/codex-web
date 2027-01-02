@@ -62,7 +62,7 @@ const legacyReminder='即将强制交接。请勿再启动长耗时检查或新�
 
 // Only project the same public text and summaries as the live event stream.
 // Never pass through raw tool parameters, output, patches or hidden instructions.
-function messagesFor(turn, scope, capture, goal, includeImages) {
+function messagesFor(turn, scope, {capture,goal,includeImages,profile}={}) {
   const messages = [], replies = [], steps = []
   let imageCount = 0
   const observe = projectActivity(scope, e => { steps[e.index] = e.step },capture)
@@ -101,7 +101,7 @@ function messagesFor(turn, scope, capture, goal, includeImages) {
     answer.goalState=goal.state
   }
   if (turn.status==='failed') {
-    const failure=turnError(turn.error)
+    const failure=turnError(turn.error,false,profile)
     const reason=relayHandoff(failure)
     if (reason) {
       if (goal?.state==='handoff' || goal?.state==='limit') Object.assign(answer,reason)
@@ -165,7 +165,7 @@ async function transcript(rpc, thread, blocks, previous, record, options) {
       }
       for (const turn of turns) {
         if (turn.id === omitTurn) continue
-        const items = messagesFor(turn,scope,capture,record?.goalTurns?.[turn.id],includeImages)
+        const items = messagesFor(turn,scope,{capture,goal:record?.goalTurns?.[turn.id],includeImages,profile:rpc.profile})
         if (items.length && analyses?.[turn.id]) items.at(-1).analysis=analyses[turn.id]
         if (items.length && changes?.[turn.id]) items.at(-1).changes=changes[turn.id]
         if (!items.length && messages.length && turn.items.some(item=>item.type==='contextCompaction')) {
@@ -481,7 +481,7 @@ export class History {
     if (preview) return {messages:messages.map(({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState,analysis})=>({role,text,steer,handoff,handoffNote,stopped,goalStep,goalState,analysis}))}
     // Older indexes didn't recognize rejected compaction. Recover only from
     // the latest native turn so a past failure cannot rotate a healthy thread.
-    const recovered = record && last?.status==='failed' && !relayHandoff(record.stats) && relayHandoff(turnError(last.error))
+    const recovered = record && last?.status==='failed' && !relayHandoff(record.stats) && relayHandoff(turnError(last.error,false,profile))
     if (recovered) record.stats={...record.stats,...recovered}
     const chat = {...summarize(record,thread,profile),messages,model:'',effort:'',
       revision:record?.revision ?? messages.filter(endsTurn).length,route:record?.route,stats:record?.stats}

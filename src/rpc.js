@@ -243,6 +243,7 @@ export class CodexRpc {
   constructor(profile, { cwd, env, cleanups }, project = null, history = false, policy = {}) {
     this.#project = project
     check(profileName(profile))
+    this.profile = profile
     this.#disableMcp = policy.disableMcp
     // Profile-local credentials are loaded by Codex after codex-profile selects CODEX_HOME.
     const args = ['cli', profile, 'app-server', '--stdio']

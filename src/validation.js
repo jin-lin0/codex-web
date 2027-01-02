@@ -1,6 +1,10 @@
-import { effortText, limits, modelName, relayUrl, permissionModes, isElevatedMode } from '../public/rules.js'
+import { effortText, limits, modelName, relayUrl, permissionModes, isElevatedMode, sessionLimitLabel } from '../public/rules.js'
 export { modelName }
 export { profileName } from '../public/rules.js'
+
+export function isPirtenProfile(profile) {
+  return typeof profile==='string' && profile.toLowerCase()==='pirten'
+}
 
 export class WebError extends Error {
   constructor(message, status = 400, code) {
@@ -140,9 +144,15 @@ function httpStatus(info) {
   return info && typeof info === 'object' ? Object.values(info)[0]?.httpStatusCode : null
 }
 
+function sessionCallLimit(limit) {
+  const failure = new WebError('已达' + sessionLimitLabel(limit) + '，请交接到新线程或新建对话继续。',502,'sessionCallLimit')
+  failure.sessionLimit = limit
+  return failure
+}
+
 // The CLI can wrap an invalid request in a string classified as "other".
 // Only match known thread errors. Never forward the relay's raw message.
-function relayMessage({codexErrorInfo:info, message}) {
+function relayFailure({codexErrorInfo:info, message},profile) {
   if (info != null && info !== 'other' && info !== 'badRequest' && httpStatus(info) !== 400) return
   if (typeof message !== 'string' || message.length > 8192) return
   message = message.trim().replace(/^Error running remote compact task:\s*/, '')
@@ -151,34 +161,37 @@ function relayMessage({codexErrorInfo:info, message}) {
     try { body = JSON.parse(message) } catch { return }
     if (body.status != null && body.status !== 400) return
     const error = body.error
+    if ([error?.code,error?.type].some(value=>value != null && value !== 'invalid_request_error')) return
+    // Only Pirten defines this field for us. Other relays keep their existing
+    // error handling even if they use the same field for something else.
+    if (isPirtenProfile(profile) && Object.hasOwn(body,'repair_code')) {
+      if (body.repair_code !== 'session_calls_limit') return
+      const count = typeof error?.message === 'string' && error.message.match(/已达到?\s*([1-9]\d{0,5})\s*(?:次|轮)上限/)
+      return sessionCallLimit(count ? Number(count[1]) : true)
+    }
     if (typeof error?.message !== 'string') return
-    if ([error.code,error.type].some(value=>value != null && value !== 'invalid_request_error')) return
     message = error.message.trim()
   }
-  // Relays may append an instruction to start a new chat and an account note.
-  return message.replace(/[。.]$/, '').replace(/[（(][^()（）\n]*[）)]$/, '')
+  // Generic messages and older Pirten responses.
+  message = message.replace(/[。.]$/, '').replace(/[（(][^()（）\n]*[）)]$/, '')
     .replace(/[，,。]\s*请(?:直接)?新开(?:一个)?会话继续$/, '')
-}
-
-export function turnError(error, images = false) {
-  const message = relayMessage(error ?? {})
   // Pirten may append several sentences about counting and scoring. Only
   // ignore them after an explicit, complete instruction to start a new chat.
   // Keep the actual limit fully anchored and the status/code checks above.
-  const limitMessage = message?.split(/[，,。]\s*请(?:直接)?新开(?:一个)?会话继续[。.]/,1)[0]
-  const match = limitMessage?.match(/^本会话累计调用已达到?\s*([1-9]\d{0,5})\s*次上限$/)
-    ?? limitMessage?.match(/^当前会话已达到?\s*([1-9]\d{0,5})\s*轮上限$/)
-  if (match) {
-    const limit = Number(match[1])
-    const failure = new WebError('当前会话已达 ' + limit + ' 次调用上限，请交接到新线程或新建对话继续。',502,'sessionCallLimit')
-    failure.sessionLimit = limit
-    return failure
-  }
+  const limitMessage = message.split(/[，,。]\s*请(?:直接)?新开(?:一个)?会话继续[。.]/,1)[0]
+  const match = limitMessage.match(/^本会话累计调用已达到?\s*([1-9]\d{0,5})\s*次上限$/)
+    ?? limitMessage.match(/^当前会话已达到?\s*([1-9]\d{0,5})\s*轮上限$/)
+  if (match) return sessionCallLimit(Number(match[1]))
   if (/^(?:本站|(?:当前)?(?:中转站|服务商))?不支持上下文压缩$/.test(message)) {
     const failure = new WebError('中转站不支持上下文压缩，请交接到新线程或新建对话继续。',502,'compactionUnsupported')
     failure.compactionUnsupported = true
     return failure
   }
+}
+
+export function turnError(error, images = false, profile) {
+  const relay = relayFailure(error ?? {},profile)
+  if (relay) return relay
   const info=error?.codexErrorInfo
   const status=httpStatus(info)
   const code=info==='rateLimitExceeded' || status===429 ? 'rateLimit' :

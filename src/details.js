@@ -20,6 +20,27 @@ export function displayText(value,limit=24000) {
   return safe.length>limit ? clip(safe,limit).replace('\n…\n','\n…（内容已截取）…\n') : safe
 }
 
+// Keep the same size bound for the tool response and the saved detail. A
+// long action trace must not hide the page measurements or the failing step.
+export function browserReport(report,redactField) {
+  const limit=96000
+  let text=JSON.stringify(report,redactField)
+  if (text.length<=limit) return text
+  const compact=JSON.parse(text)
+  compact.omitted={}
+  for (const key of ['actions','diagnostics','elements']) {
+    const entries=compact[key]
+    if (!Array.isArray(entries)) continue
+    while (compact[key].length) {
+      compact[key]=compact[key].slice(Math.ceil(compact[key].length/2))
+      compact.omitted[key]=entries.length-compact[key].length
+      text=JSON.stringify(compact)
+      if (text.length<=limit) return text
+    }
+  }
+  return '验证报告过大。'
+}
+
 export function failureReason(item) {
   if (item.status==='declined') return '审批未通过'
   if (item.status!=='failed') return ''
@@ -49,8 +70,7 @@ export class Details {
             // the rest of the JSON and hide layout/graphics results.
             try {
               const parsed=JSON.parse(part.text)
-              output=JSON.stringify(parsed,(_,v)=>typeof v==='string'?displayText(v,3200):v)
-              if (output.length>96000) output='验证报告过大。'
+              output=browserReport(parsed,(_,v)=>typeof v==='string'?displayText(v,3200):v)
             } catch { output=displayText(part.text) }
           }
           if (part.type==='inputImage' && typeof part.imageUrl==='string' && part.imageUrl.length<4*1024*1024+24

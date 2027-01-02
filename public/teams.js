@@ -3,7 +3,7 @@ import { $,el } from './render.js'
 import {nameOf} from './chat.js'
 import {workspaceKey} from './projects.js'
 import {syncChoice} from './choices.js'
-import {permissionModes,providerNote,effortText} from './rules.js'
+import {permissionModes,providerNote,effortText,sessionLimitLabel} from './rules.js'
 import {startPreferences} from './storage.js'
 
 const labels={idle:'待分派',queued:'排队中',running:'执行中',approval:'等待处理',stopping:'停止中',stopped:'已停止',
@@ -199,7 +199,7 @@ export function setupTeams({profile,profiles,chats,openChat,refresh,confirm,toas
     if (g) parts.push('续做 '+g.used+'/'+g.limit)
     if (m.progress?.files) parts.push('补丁 '+m.progress.files+' 个文件')
     if (m.progress?.checks) parts.push('验证通过 '+m.progress.passed+'/'+m.progress.checks)
-    if (stats.sessionLimit) parts.push('服务商单会话上限 '+stats.sessionLimit)
+    if (stats.sessionLimit) parts.push('已达'+sessionLimitLabel(stats.sessionLimit))
     if (stats.compactionUnsupported) parts.push('不支持上下文压缩')
     $('teamMetrics').hidden=!parts.length
     $('teamMetricLabel').textContent='执行详情'+(stats.calls!=null?' · 约 '+stats.calls+' 次调用':'')

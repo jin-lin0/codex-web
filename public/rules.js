@@ -14,6 +14,10 @@ export function relayHandoff(source) {
   if (source?.compactionUnsupported) return {compactionUnsupported:true}
   if (source?.sessionLimit) return {sessionLimit:source.sessionLimit}
 }
+// A relay can confirm the limit without reporting the number of calls.
+export function sessionLimitLabel(limit) {
+  return Number.isSafeInteger(limit) ? '单会话 '+limit+' 次调用上限' : '单会话调用上限'
+}
 export function handoffDue({stats,mode,project}) {
   return !!stats?.force && (stats.calls>=stats.force || stats.contextDue || (!!relayHandoff(stats) && (mode || defaultMode(project))!=='chat'))
 }

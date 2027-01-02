@@ -40,6 +40,46 @@ test('原始 CLI 失败内容不会返回网页', () => {
   assert.match(turnFailure('modelNotFound'),/模型/)
 })
 
+test('仅 pirten 按 repair_code 识别单会话上限，次数仅用于显示，未知错误码不能靠文案触发交接',()=>{
+  const capped={status:400,type:'error',repair_code:'session_calls_limit',repair_hint:'private-hint',
+    error:{type:'invalid_request_error',code:'invalid_request_error',
+      message:'GPT 本会话累计 API 调用次数已达 100 次上限。工具和重试分别计次。请新开会话继续，private-note。'}}
+  const parse=(body,info='other')=>turnError({message:JSON.stringify(body),codexErrorInfo:info},true,'pirten')
+  const same={message:JSON.stringify(capped),codexErrorInfo:'other'}
+  for (const profile of [undefined,'default','demo','pirten-test','notpirten']) {
+    assert.equal(relayHandoff(turnError(same,false,profile)),undefined)
+  }
+  assert.equal(turnError(same,false,'Pirten').sessionLimit,100)
+  for (const info of ['other','badRequest',{httpConnectionFailed:{httpStatusCode:400}}]) {
+    const failure=parse(capped,info)
+    assert.equal(failure.code,'sessionCallLimit')
+    assert.deepEqual(relayHandoff(failure),{sessionLimit:100})
+    assert.match(publicError(failure),/100 次调用上限/)
+    assert.doesNotMatch(JSON.stringify(failure)+publicError(failure),/private-|repair_code|图片/)
+  }
+  for (const message of ['private-note',undefined]) {
+    const failure=parse({...capped,error:{...capped.error,message}})
+    assert.deepEqual(relayHandoff(failure),{sessionLimit:true})
+    assert.match(publicError(failure),/单会话调用上限/)
+    assert.doesNotMatch(publicError(failure),/true|100|private-/)
+  }
+  for (const info of ['unauthorized','usageLimitExceeded','rateLimitExceeded',{httpConnectionFailed:{httpStatusCode:503}}]) {
+    assert.equal(relayHandoff(parse(capped,info)),undefined)
+  }
+  for (const status of [401,403,429,500]) assert.equal(relayHandoff(parse({...capped,status})),undefined)
+  for (const patch of [{code:'insufficient_quota'},{type:'rate_limit_error'}]) {
+    assert.equal(relayHandoff(parse({...capped,error:{...capped.error,...patch}})),undefined)
+  }
+  for (const repair_code of ['account_limit','session_calls_limit_extra',null,42]) {
+    const error={...capped.error,message:'本会话累计调用已达 100 次上限，请新开会话继续'}
+    assert.equal(relayHandoff(parse({...capped,repair_code,error})),undefined)
+  }
+  const legacy={message:'本会话累计调用已达 80 次上限，请新开会话继续'}
+  assert.equal(parse({status:400,error:legacy}).sessionLimit,80)
+  const other={message:JSON.stringify({status:400,repair_code:'unrelated',error:legacy})}
+  assert.equal(turnError(other,false,'demo').sessionLimit,80)
+})
+
 test('单会话调用上限仅提取次数，不能把其他额度、鉴权或参数错误当成交接信号',()=>{
   const text='本会话累计调用已达 100 次上限，请新开会话继续（private-test-detail）'
   const rounds='当前会话已达到 80 轮上限，请新开会话继续（private-test-detail）'

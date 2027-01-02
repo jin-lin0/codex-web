@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { readFile, writeFile, mkdir, stat } from 'node:fs/promises'
+import { copyFile, readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fixture, client, toolAction, replyText } from './fixture.js'
 import { readEvents } from '../public/api.js'
@@ -12,14 +12,18 @@ import { Approvals } from '../src/approvals.js'
 import { Jobs } from '../src/jobs.js'
 import { beginTurn, newChat, runTurn } from '../public/chat.js'
 
-async function setup(t,options={}) {
+async function setup(t,options={},profile='demo') {
   const app = await fixture(options)
   t.after(()=>app.close())
   const {post,api} = await client(app)
-  const key = {id:randomUUID(),profile:'demo'}
+  const key = {id:randomUUID(),profile}
   const job = {...key,runId:randomUUID()}
   const body = {...job,model:'',effort:'',revision:0,route:'',mode:'ask',prompt:'停止测试'}
-  const home = join(app.home,'.codex-demo')
+  const home = join(app.home,'.codex-'+profile)
+  if (profile==='pirten') {
+    await mkdir(home)
+    await copyFile(join(app.home,'.codex-demo','config.toml'),join(home,'config.toml'))
+  }
   const index = async ()=>JSON.parse(await readFile(join(home,'web-threads',key.id+'.json'),'utf8'))
   async function send(prompt,extra={}) {
     const stream = await post('ask',{...body,prompt,runId:randomUUID(),...extra})
@@ -350,6 +354,75 @@ const capped = {status:400,type:'error',error:{code:'invalid_request_error',type
 
 const noCompaction = {status:400,type:'error',error:{code:'invalid_request_error',type:'invalid_request_error',
   message:'本站不支持上下文压缩，请直接新开一个会话继续（此前已完成的轮次会自动保留计入通过率）',detail:'private-relay-detail'}}
+
+const sessionCallsLimit = {status:400,type:'error',repair_code:'session_calls_limit',repair_hint:'private-hint',
+  error:{type:'invalid_request_error',code:'invalid_request_error',
+    message:'GPT 本会话累计 API 调用次数已达 100 次上限。工具调用或重试都会分别计次。请新开会话继续，private-note。'}}
+
+test('pirten 持续迭代收到 session_calls_limit 后保存工具结果，带原目标换线程并沿用剩余次数',async t=>{
+  const {app,api,send,index,key}=await setup(t,{
+    failure:({n})=>n===3 && sessionCallsLimit,
+    respond(e) {
+      if (e.n===1) return replyText(e,'第一阶段完成。\n【目标继续】')
+      if (e.n===2) return toolAction(e,'exec_command',{cmd:'pwd',login:false})
+      return replyText(e,'核对完成。\n【目标完成】')
+    }
+  },'pirten')
+  const {events,done}=await send('分阶段检查工作区',{goalLimit:2,goalPersistent:true})
+  const next=events.filter(e=>e.type==='next')
+  assert.deepEqual(next.map(e=>e.goalStep),['continue','handoff'])
+  const end=next[1].end
+  assert.equal(end.stored,true)
+  assert.equal(end.stats.sessionLimit,100)
+  assert.deepEqual(end.stats.goal,{state:'handoff',used:1,limit:2,persistent:true})
+  assert.deepEqual(done.stats.goal,{state:'complete',used:2,limit:2,persistent:true})
+  assert.equal(done.stats.segment,2)
+  assert.equal(done.stats.sessionLimit,undefined)
+  assert.equal(app.requests.length,4)
+  assert.match(app.requests[3].text,/历史摘要/)
+  assert.match(app.requests[3].text,/分阶段检查工作区/)
+  const saved=await index()
+  assert.equal(saved.previous.length,1)
+  const chat=await api('openChat',key)
+  const prior=chat.messages.find(m=>m.goalState==='handoff')
+  assert.equal(prior.sessionLimit,100)
+  assert.equal(prior.steps[0].status,'completed')
+  assert.doesNotMatch(JSON.stringify({events,chat,saved}),/private-hint|private-note|Codex 未完成回答/)
+})
+
+test('其他配置启用自动交接也不按 pirten 错误码续做或改写历史',async t=>{
+  const {app,api,post,body,key,index}=await setup(t,{failure:()=>sessionCallsLimit})
+  const {profile}=key
+  const {version,policy}=await api('policy',{profile})
+  await api('policy',{profile,version,policy:{...policy,auto:true}})
+  const events=await Array.fromAsync(readEvents((await post('ask',{...body,goalLimit:2,goalPersistent:true})).body))
+  assert.equal(events.at(-1).type,'error')
+  assert.notEqual(events.at(-1).code,'sessionCallLimit')
+  assert.ok(!events.some(e=>e.type==='next'))
+  const chat=await api('openChat',key)
+  assert.equal(handoffDue(chat),false)
+  assert.equal((await index()).stats.sessionLimit,undefined)
+  assert.equal(app.requests.length,1)
+  assert.doesNotMatch(JSON.stringify({events,chat}),/private-hint|private-note|单会话调用上限|100 次调用上限/)
+})
+
+test('打开 pirten 旧索引时从错误码恢复单会话上限，不猜次数也不自动重发',async t=>{
+  const {app,api,post,body,key,home,index}=await setup(t,{
+    failure:()=>({...sessionCallsLimit,error:{...sessionCallsLimit.error,message:'private-note'}})
+  },'pirten')
+  const events=await Array.fromAsync(readEvents((await post('ask',body)).body))
+  assert.equal(events.at(-1).code,'sessionCallLimit')
+  const saved=await index()
+  delete saved.stats.sessionLimit
+  await writeFile(join(home,'web-threads',key.id+'.json'),JSON.stringify(saved))
+  const chat=await api('openChat',key)
+  assert.equal(chat.stats.sessionLimit,true)
+  assert.equal(handoffDue(chat),true)
+  assert.match(chat.messages.at(-1).error,/单会话调用上限/)
+  assert.doesNotMatch(chat.messages.at(-1).error,/private-|100|true/)
+  assert.equal((await index()).stats.sessionLimit,true)
+  assert.equal(app.requests.length,1)
+})
 
 test('CLI 在工具执行后远程压缩被拒，目标带着摘要交接，保留执行记录和原续做预算',async t=>{
   const {app,api,send,index,home,key}=await setup(t,{

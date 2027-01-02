@@ -13,9 +13,47 @@ import { fixture, client, toolAction, replyText } from './fixture.js'
 import { pageURL, pageAccess, publicAddress, publicHosts } from '../src/preview-access.js'
 import { directoryStamp } from '../src/projects.js'
 import { chromePath } from '../src/chrome.js'
-import { browserCheck } from '../src/browser.js'
+import { browserCheck, browserTool } from '../src/browser.js'
+import { browserReport } from '../src/details.js'
 
 const chromium={skip:!chromePath() && '需要安装 Chrome 或设置 CHROME_PATH',timeout:45000}
+
+test('浏览器操作不限制步数，仍逐步校验并限制参数总字节数',async()=>{
+  assert.equal(Object.hasOwn(browserTool.inputSchema.properties.actions,'maxItems'),false)
+  const reject=async(actions,reason)=>{
+    const result=await browserCheck({actions},{browserTool:true},new AbortController().signal)
+    assert.equal(result.success,false)
+    assert.match(result.contentItems[0].text,reason)
+  }
+  await reject({},/数组/)
+  const clicks=Array(1000).fill({type:'click',selector:'button'})
+  await reject([...clicks,{type:'press',selector:'button',value:'Ctrl+R'}],/第 1001 步.*单个英文字母/)
+  await reject(Array(90).fill({type:'fill',selector:'input',value:'字'.repeat(4000)}),/1 MiB/)
+})
+
+test('超过 48 步的操作在同一页面按顺序完成',chromium,async()=>{
+  const actions=Array(50).fill({type:'click',selector:'button'})
+  const html='<button onclick="this.textContent=Number(this.textContent)+1">0</button>'
+  const result=await browserCheck({html,actions,screenshot:false},{browserTool:true},new AbortController().signal)
+  assert.ok(result.success,result.contentItems[0].text)
+  const report=JSON.parse(result.contentItems[0].text)
+  assert.equal(report.text,'50')
+  assert.deepEqual(report.actions,actions)
+})
+
+test('长验证报告保留最近操作、页面结果和失败位置，标记省略的记录',()=>{
+  const actions=Array.from({length:400},(_,i)=>({type:'click',selector:'#'+'a'.repeat(280)+i}))
+  const failure='第 401 步 · 目标未出现或被遮挡'
+  const text=browserReport({actions,failure,text:'已完成 400 次点击',elements:[{selector:'button',count:1}]})
+  assert.ok(text.length<=96000)
+  const report=JSON.parse(text)
+  assert.ok(report.omitted.actions>0)
+  assert.deepEqual(report.actions,actions.slice(report.omitted.actions))
+  assert.deepEqual(report.actions.at(-1),actions.at(-1))
+  assert.equal(report.failure,failure)
+  assert.equal(report.text,'已完成 400 次点击')
+  assert.equal(report.elements[0].count,1)
+})
 
 test('浏览器游戏按键发送字母、数字和功能键，遗漏选择器或组合键会明确报错',chromium,async()=>{
   const run=actions=>browserCheck({actions,screenshot:false,

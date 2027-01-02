@@ -242,7 +242,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       // An explicit final error takes precedence over that earlier report.
       const info = turn.error?.codexErrorInfo
       const reported = turn.error?.message || (info && info !== 'other')
-      const failure = !reported && session.turnError || turnError(turn.error,session.hasImages)
+      const failure = !reported && session.turnError || turnError(turn.error,session.hasImages,rpc.profile)
       const reason = relayHandoff(failure)
       if (turn.status!=='failed' || !session.project || !session.activeTurn) return fail(failure)
       if (session.analysis) {
@@ -396,7 +396,7 @@ function executeTurn(session, prompt, options, emit, started, browser) {
       if (method === 'error') {
         if (event.willRetry) emit({ type: 'retry' })
         else {
-          session.turnError = turnError(event.error,session.hasImages)
+          session.turnError = turnError(event.error,session.hasImages,rpc.profile)
           // A terminal error normally precedes turn/completed. Some older
           // CLIs omit completion on transport failures.
           errorTimer ??= setTimeout(()=>fail(session.turnError),3000)
